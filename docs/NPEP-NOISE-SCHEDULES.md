@@ -1,6 +1,6 @@
 # 学校噪音排程（N4.3b–c）
 
-当前任务卡与下发协议见 [N4.3c 跨端说明](../../NPEduTools/docs/npep/N4.3c-SCHEDULE-EXECUTION-20261001.md)。本地实现与合成音频闭环完成，尚未部署。更新后的配对桌面会接收有效规则并按学校时间执行；保存不等于设备已应用或正在采集。
+当前任务卡与下发协议见 [N4.3c 跨端说明](https://github.com/tempChanghong/NPEduTools/blob/main/docs/archive/npep/N4.3c-SCHEDULE-EXECUTION-20261001.md)。本地实现与合成音频闭环完成，尚未部署。更新后的配对桌面会接收有效规则并按学校时间执行；保存不等于设备已应用或正在采集。
 
 - `routes/v2/npep.js`：0.7 管理路由及严格 JSON 边界。
 - `domain/npep/noiseSchedules.js`：管理请求校验；`noiseScheduleRules.js`：共享纯规则。

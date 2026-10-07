@@ -67,7 +67,7 @@
 
 联调发现并修复：Prisma 无法反序列化 advisory-lock 的 void 返回列（改为显式 text）；Prisma 普通 upsert 在并发创建限流桶时存在竞争（改为原生 PostgreSQL 原子语句）。
 
-对端可复现 harness：`../NPEduTools/tests/NPEduTools.Npep.Acceptance/Program.cs`；对端详细报告：`../NPEduTools/docs/npep/NPEP-N1-IMPLEMENTATION-REPORT.md`。
+对端可复现 harness：`../NPEduTools/tests/NPEduTools.Npep.Acceptance/Program.cs`；对端详细报告：`../NPEduTools/docs/archive/npep/NPEP-N1-IMPLEMENTATION-REPORT.md`。
 
 ## 下一阶段
 

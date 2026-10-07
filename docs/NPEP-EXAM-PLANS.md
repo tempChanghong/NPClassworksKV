@@ -18,4 +18,4 @@
 
 单测 `node --test tests/npepExamPlans.test.js`；原生数据库及真实 .NET HTTP 联调 `node scripts/run-native-npep-tests.js`。均不部署、不连接生产；后者启动并清理独立临时 PostgreSQL，播放器动作用测试替身。
 
-用户操作和代码图见 [NPEduTools 一页流程](../../NPEduTools/docs/npep/EXAMAWARE-PLAN-REMOTE.md)。
+用户操作和代码图见 [NPEduTools 一页流程](https://github.com/tempChanghong/NPEduTools/blob/main/docs/archive/npep/EXAMAWARE-PLAN-REMOTE.md)。
