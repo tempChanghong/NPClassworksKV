@@ -98,8 +98,8 @@ test('actual seating HTTP routes and default SQL repository store, preview, read
   };
   const app=express();app.use('/npep',createNpepSeatingRouter({base:f.base,study:f.study,authenticate:()=>f.claims,rateLimits:false}));
   const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});t.after(()=>{server.closeAllConnections();server.close();});
-  async function request(path,body,auth='Bearer token') {
-    const id=body?.requestId??randomUUID();const res=await fetch(`http://127.0.0.1:${server.address().port}/npep${path}`,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-NPEP-Version':'0.14','X-Request-Id':id,Authorization:auth},...(body?{body:JSON.stringify(body)}:{})});
+  async function request(path,body,auth='Bearer token',headers={}) {
+    const id=body?.requestId??randomUUID();const res=await fetch(`http://127.0.0.1:${server.address().port}/npep${path}`,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-NPEP-Version':'0.14','X-Request-Id':id,Authorization:auth,...headers},...(body?{body:JSON.stringify(body)}:{})});
     const response=await res.json();assert.equal(response.requestId,id);assert.equal(res.headers.get('cache-control'),'no-store');return {status:res.status,...response};
   }
   const body=write();assert.equal((await request('/schools/school/seating',body)).status,200);
@@ -107,10 +107,50 @@ test('actual seating HTTP routes and default SQL repository store, preview, read
   assert.equal((await request('/schools/school/seating?termId=term&classId=one')).data.current.revision,1);
   const manifestBody={requestId:randomUUID(),context:f.context,version:f.version,observation:null,downloaded:null};
   const auth=`Bearer npep1.${f.device.id}.${'A'.repeat(43)}`;const m=await request('/device/study-settings/seating',manifestBody,auth);assert.equal(m.status,200);assert.ok(validateSeating('manifest',m.data));
+  assert.equal(Object.hasOwn(m.data,'supportsHostSequence'),false);
+  const negotiated=await request('/device/study-settings/seating',manifestBody,auth,{'X-NPEP-Seating-Sequence':'1'});
+  assert.equal(negotiated.status,200);assert.equal(negotiated.data.supportsHostSequence,true);
   const c=await request('/device/study-settings/seating/chunk',{requestId:randomUUID(),context:f.context,version:f.version,revision:1,hash:m.data.asset.hash,index:0},auth);
   assert.equal(c.status,200);assert.equal(c.data.data,body.image);
   await request('/schools/school/seating',write({expectedRevision:1,action:'withdraw',image:undefined}));
   assert.equal((await request('/device/study-settings/seating',{...manifestBody,requestId:randomUUID()},auth)).data.asset,null);
+});
+
+test('host arbitration supports one hundred new Apps with a single bounded cursor and ignores old or downgraded packets',async()=>{
+  const f=fixture();
+  const body={requestId:randomUUID(),version:f.version,context:f.context,downloaded:null,observation:null};
+  const observation=(sequence)=>({appInstanceId:randomUUID(),sequence:1,hostSequence:sequence,revision:0,appliedHash:null,visible:false,renderAgeMs:null});
+  for(let sequence=1;sequence<=100;sequence++) {
+    const o=observation(sequence); assert.ok(validateSeating('manifestRequest',{...body,observation:o}));
+    await f.service.manifest({id:f.device.id},{...body,observation:o},true);
+    const data=f.receipts.get(f.device.id);
+    assert.equal(data.hostSequence,sequence); assert.equal(data.appInstanceId,o.appInstanceId);
+    assert.deepEqual(data.cursors,{});
+  }
+  const current=structuredClone(f.receipts.get(f.device.id));
+  current.receivedAt=new Date(0).toISOString();f.receipts.set(f.device.id,current);
+  for(const o of [observation(99),observation(100),{...observation(101),hostSequence:undefined}]) {
+    await f.service.manifest({id:f.device.id},{...body,observation:o});
+    assert.equal(f.receipts.get(f.device.id).receivedAt,current.receivedAt);
+    assert.equal(f.receipts.get(f.device.id).appInstanceId,current.appInstanceId);
+  }
+  // Newer Host data recovers even if a legacy context had already exhausted all 16 cursors.
+  const old=fixture();
+  for(let i=0;i<16;i++) await old.service.manifest({id:old.device.id}, {...body,context:old.context,observation:{...observation(i+1),hostSequence:undefined}});
+  assert.equal(Object.keys(old.receipts.get(old.device.id).cursors).length,16);
+  await old.service.manifest({id:old.device.id},{...body,context:old.context,observation:observation(1)},true);
+  assert.deepEqual(old.receipts.get(old.device.id).cursors,{});
+  assert.equal(old.receipts.get(old.device.id).hostSequence,1);
+});
+
+test('host sequence negotiation is opt-in and rejects invalid sequence values',async()=>{
+  const f=fixture();const body={requestId:randomUUID(),version:f.version,context:f.context,downloaded:null,observation:null};
+  const legacy=await f.service.manifest({id:f.device.id},body);
+  assert.equal(Object.hasOwn(legacy,'supportsHostSequence'),false);
+  const modern=await f.service.manifest({id:f.device.id},body,true);
+  assert.equal(modern.supportsHostSequence,true);assert.ok(validateSeating('manifest',modern));
+  for(const hostSequence of [0,-1,1.5,9007199254740992]) assert.equal(validateSeating('manifestRequest',{...body,
+    observation:{appInstanceId:randomUUID(),sequence:1,hostSequence,revision:0,appliedHash:null,visible:false,renderAgeMs:null}}),false);
 });
 
 for(const c of seatingCases)test(`shared seating contract: ${c.name}`,()=>assert.equal(validateSeating(c.definition,c.value),c.expected));

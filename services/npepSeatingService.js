@@ -111,20 +111,26 @@ export function createNpepSeatingService(base, study, repo = seatingRepository) 
       await tx.npepAudit.create({data: {id: randomUUID(), schoolId: s.schoolId, actorId: actor, action: 'DEVICE_SEATING_PUBLISHED', objectId: s.classId}});
       return deviceResult(tx, s, body.version, row);
     }),
-    manifest: (auth, body) => base.withRuntimeDevice(auth, async (tx, device) => {
+    manifest: (auth, body, supportsHostSequence = false) => base.withRuntimeDevice(auth, async (tx, device) => {
       const s = await deviceScope(tx, device, body), row = await repo.current(tx, s.schoolId, s.termId, s.classId);
       const old = await repo.receipt(tx, device.id);
       const data = old && digest(old.context) === digest(body.context) ? {...old} : {context: body.context, cursors: {}};
       data.downloaded = body.downloaded; data.downloadedVersion = body.version; data.downloadedReceivedAt = new Date().toISOString();
       const o = body.observation;
-      if (o && (!data.cursors[o.appInstanceId] || o.sequence > data.cursors[o.appInstanceId]) &&
-          (Object.hasOwn(data.cursors, o.appInstanceId) || Object.keys(data.cursors).length < 16)) {
+      // Updated Hosts arbitrate all App observations and assign one monotonic sequence
+      // per authenticated context. This bounds storage without evicting replay fences.
+      const sequenced = o && Number.isSafeInteger(o.hostSequence) && o.hostSequence > 0;
+      const accepted = sequenced ? o.hostSequence > (data.hostSequence ?? 0) :
+        data.hostSequence === undefined && o && (!data.cursors[o.appInstanceId] || o.sequence > data.cursors[o.appInstanceId]) &&
+          (Object.hasOwn(data.cursors, o.appInstanceId) || Object.keys(data.cursors).length < 16);
+      if (accepted) {
         Object.assign(data, o, {observationVersion: body.version, receivedAt: new Date().toISOString()});
-        data.cursors = {...data.cursors, [o.appInstanceId]: o.sequence};
+        data.cursors = sequenced ? {} : {...data.cursors, [o.appInstanceId]: o.sequence};
       }
       await repo.saveReceipt(tx, device, s, data); // Transfer acknowledgement never refreshes WPF observation time.
       const byteCount = row?.byteCount;
       return {version: body.version, classId: s.classId, revision: row?.revision ?? 0,
+        ...(supportsHostSequence ? {supportsHostSequence: true} : {}),
         asset: byteCount && row.hash ? {hash: row.hash, width: row.width, height: row.height, byteCount, chunks: Math.ceil(byteCount / 16384)} : null};
     }),
     chunk: (auth, body) => base.withRuntimeDevice(auth, async (tx, device) => {

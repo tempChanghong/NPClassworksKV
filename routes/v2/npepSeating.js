@@ -44,7 +44,8 @@ export function createNpepSeatingRouter({base, study, authenticate, rateLimits})
   router.post('/schools/:schoolId/seating', query([]), send(r => service.publish(r.seatClaims, r.params.schoolId, r.body)));
   router.get('/schools/:schoolId/seating/image', query(['termId', 'classId', 'revision']), send(r => service.preview(r.seatClaims, r.params.schoolId, r.query.termId, r.query.classId, Number(r.query.revision))));
   const body = name => (r, _s, next) => next(validateSeating(name, r.body) ? undefined : new NpepError(400, 'INVALID_REQUEST'));
-  router.post('/device/study-settings/seating', query([]), body('manifestRequest'), send(r => service.manifest(r.seatAuth, r.body)));
+  router.post('/device/study-settings/seating', query([]), body('manifestRequest'), send(r => service.manifest(r.seatAuth, r.body,
+    r.get('X-NPEP-Seating-Sequence') === '1')));
   router.post('/device/study-settings/seating/chunk', query([]), body('chunkRequest'), send(r => service.chunk(r.seatAuth, r.body)));
   router.post('/device/study-settings/seating/upload-status', query([]), body('uploadStatusRequest'), send(r => service.uploadStatus(r.seatAuth, r.body)));
   router.post('/device/study-settings/seating/upload', query([]), body('uploadRequest'), send(r => service.upload(r.seatAuth, r.body)));
