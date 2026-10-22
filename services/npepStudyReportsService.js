@@ -7,7 +7,7 @@ export const studyReportsRepository = {
   async groups(tx, school, term, classroom, mode, date, before, selected = null) {
     return tx.$queryRaw`WITH reports AS (
       SELECT "deviceId", r AS report,
-        "deviceId"::text||':'||(r->'study'->>'mode')||':'||(r->'study'->>'policyVersion')||':'||
+        "deviceId"::text||':'||(r->'study'->>'mode')||':'||
         (r->'study'->'window'->>'start')||':'||(r->'study'->'window'->>'end') AS key,
         r->'study'->'window'->>'start' AS start
       FROM "NpepNoiseDevice", LATERAL jsonb_array_elements(COALESCE(data->'reports','[]'::jsonb)) r

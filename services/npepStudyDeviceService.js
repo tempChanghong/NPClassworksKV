@@ -46,7 +46,9 @@ export function createNpepStudyDeviceService(base, repo = studyDeviceRepository)
     const identity = identityOf(device);
     const revisions = {grade: grade?.revision ?? 0, classroom: local?.revision ?? 0};
     const result = {identity, scope, revisions, effective,
-      version: digest({identity, scope, revisions, effective, presentationRevision: 2}),
+      // Administrative revisions fence edits, not execution. An unchanged effective
+      // policy (including an overridden grade edit) must keep its device version.
+      version: digest({identity, scope, effective, presentationRevision: 2}),
       executionState: 'NOT_VERIFIED', limits: STUDY_LIMITS,
       presentationTiming: {prepareSeconds: 120, preparationUntilStart: false, startNoticeSeconds: 5, endNoticeSeconds: 5,
         displayLeadSeconds: STUDY_LIMITS.displayLeadSeconds, preparationNoticeSeconds: 10, seatingDismissAfterStartSeconds: 120}};
