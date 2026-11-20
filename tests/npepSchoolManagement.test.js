@@ -148,3 +148,35 @@ test('new capability and local endpoint fields are strict, observations never gr
   await f.service.observe({}, inventory(f, {supportsLocalMicrophoneChange:true,localMicrophoneOverride:'backup'}));
   assert.equal((await f.service.devicePolicy({})).equipment.allowLocalMicrophoneChange, false);
 });
+
+test('devices skipping camera-only updates see the last microphone decision, including on old rows and retries', async () => {
+  const f = fixture();
+  const send = body => f.service.setEquipment(claims, 'school', f.d.id, body);
+  const changes = {allowLocalMicrophoneChange:true, locked:true, microphoneId:'mic', cameraId:'cam'};
+  f.equipment.set(f.d.id, {revision:7, ...changes});
+  assert.equal((await f.service.devicePolicy({})).equipment.microphonePolicyRevision, 7);
+  await f.service.observe({}, inventory(f, {supportsLocalMicrophoneChange:true,localMicrophoneOverride:'backup',
+    cameras:[{id:'cam',name:'One'},{id:'cam2',name:'Two'}]}));
+  const first = equipmentCommand(7, {cameraId:'cam2'});
+  const second = equipmentCommand(8, {cameraId:null, allowLocalMicrophoneChange:true});
+  assert.equal((await send(first)).microphonePolicyRevision, 7);
+  const latest = await send(second);
+  assert.equal(latest.revision, 9);
+  assert.equal(latest.microphonePolicyRevision, 7);
+  assert.deepEqual((await f.service.devicePolicy({})).equipment, latest);
+  assert.deepEqual((await f.service.equipment(claims, 'school', f.d.id)).policy, latest);
+  assert.equal((await send(first)).revision, 8);
+  assert.deepEqual(await send(second), latest);
+  const reselect = equipmentCommand(9, {cameraId:null});
+  const selected = await send(reselect);
+  assert.equal(selected.microphonePolicyRevision, 10);
+  const afterReselect = await send(equipmentCommand(10, {cameraId:'cam'}));
+  assert.equal(afterReselect.microphonePolicyRevision, 10);
+  assert.equal((await send(equipmentCommand(11, {allowLocalMicrophoneChange:false}))).microphonePolicyRevision, 12);
+  assert.equal((await send(equipmentCommand(12, {locked:false, cameraId:'cam2'}))).microphonePolicyRevision, 13);
+  assert.throws(() => send(equipmentCommand(13, {microphonePolicyRevision:7})), {code:'INVALID_REQUEST'});
+
+  // An old request log did not have a marker; its own revision is the safe fallback.
+  delete f.requests.get(reselect.requestId).result.microphonePolicyRevision;
+  assert.equal((await send(reselect)).microphonePolicyRevision, 10);
+});

@@ -29,7 +29,8 @@ export const schoolManagementRepository = {
 
 export function createSchoolManagementService(base, repo=schoolManagementRepository) {
   const publicCredential = row => ({configured:!!row,revision:row?.revision ?? 0,updatedAt:row?.updatedAt ?? null});
-  const publicPolicy = row => ({...row, allowLocalMicrophoneChange: row.allowLocalMicrophoneChange === true});
+  const publicPolicy = row => ({...row, allowLocalMicrophoneChange: row.allowLocalMicrophoneChange === true,
+    microphonePolicyRevision: row.microphonePolicyRevision ?? row.revision});
   const publicInventory = row => row ? {...row, supportsLocalMicrophoneChange: row.supportsLocalMicrophoneChange === true,
     localMicrophoneOverride: row.localMicrophoneOverride ?? null} : null;
   async function audit(tx, schoolId, actorId, action, objectId) { await tx.npepAudit.create({data:{id:randomUUID(),schoolId,actorId,action,objectId}}); }
@@ -64,21 +65,21 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
       return base.withRuntimeAdmin(claims,schoolId,deviceId,async(tx,d)=>{
         const hash=digest(body), previous=await repo.request(tx,schoolId,body.requestId);
         if(previous){if(previous.target!==deviceId || previous.digest!==hash)fail(409,'IDEMPOTENCY_CONFLICT');return publicPolicy(previous.result);}
-        const old=await repo.equipment(tx,d.id), inventory=await repo.inventory(tx,d.id);
+        const old=publicPolicy(await repo.equipment(tx,d.id)), inventory=await repo.inventory(tx,d.id);
         if(old.revision!==body.expectedRevision || old.revision>=Number.MAX_SAFE_INTEGER)fail(409,'REVISION_CONFLICT');
         const wasAllowed = old.allowLocalMicrophoneChange === true;
         const allowLocalMicrophoneChange = body.allowLocalMicrophoneChange ?? wasAllowed;
-        const permissionOnly = wasAllowed !== allowLocalMicrophoneChange && old.locked === body.locked &&
-          old.microphoneId === body.microphoneId && old.cameraId === body.cameraId;
+        const micChanged = body.microphoneId !== old.microphoneId;
+        const cameraChanged = body.cameraId !== old.cameraId;
+        const lockChanged = body.locked !== old.locked;
+        const permissionChanged = wasAllowed !== allowLocalMicrophoneChange;
+        const permissionOnly = permissionChanged && !lockChanged && !micChanged && !cameraChanged;
         // A school can withdraw an existing grant even while the device is offline.
         if (!permissionOnly || allowLocalMicrophoneChange) {
           const age = Date.now() - Date.parse(inventory?.receivedAt);
           if (!Number.isFinite(age) || age < 0 || age > 60000) fail(409,'EQUIPMENT_INVENTORY_STALE');
         }
         if (!permissionOnly) {
-          const micChanged = body.microphoneId !== old.microphoneId;
-          const cameraChanged = body.cameraId !== old.cameraId;
-          const lockChanged = body.locked !== old.locked;
           // Republishing the same microphone ends a local override. An unchanged,
           // unplugged camera must not prevent publishing a valid microphone.
           if (body.microphoneId !== null && (micChanged || lockChanged || !cameraChanged) &&
@@ -90,12 +91,14 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
           if (!body.locked) fail(409,'LOCAL_MICROPHONE_CHANGE_UNAVAILABLE');
           if (inventory.supportsLocalMicrophoneChange !== true) fail(409,'LOCAL_MICROPHONE_CHANGE_UNSUPPORTED');
         }
-        const result={revision:old.revision+1,microphoneId:body.microphoneId,cameraId:body.cameraId,locked:body.locked,
-          allowLocalMicrophoneChange,updatedAt:new Date().toISOString()};
+        const revision = old.revision + 1;
+        const cameraOnly = cameraChanged && !micChanged && !lockChanged && !permissionChanged;
+        const result={revision, microphonePolicyRevision:cameraOnly ? old.microphonePolicyRevision : revision,
+          microphoneId:body.microphoneId,cameraId:body.cameraId,locked:body.locked,allowLocalMicrophoneChange,updatedAt:new Date().toISOString()};
         await repo.saveEquipment(tx,d.id,result);
         await repo.saveRequest(tx,schoolId,body.requestId,{target:deviceId,digest:hash,result});
         await audit(tx,schoolId,claims.accountId,'EQUIPMENT_POLICY_UPDATED',d.id);
-        if (allowLocalMicrophoneChange !== wasAllowed) {
+        if (permissionChanged) {
           await audit(tx,schoolId,claims.accountId,allowLocalMicrophoneChange ? 'LOCAL_MICROPHONE_CHANGE_ALLOWED' : 'LOCAL_MICROPHONE_CHANGE_DISABLED',d.id);
         }
         return result;
