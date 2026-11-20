@@ -59,7 +59,10 @@ export function createSoftwareUpdateService(base,repo=repository,catalogProvider
     await tx.npepAudit.create({data:{id:randomUUID(),schoolId:d.schoolId,actorId,action,objectId:d.id}});
   }
   function overview(row,catalog) {
+    const invited=row.enrollment==='INVITED';
     return {...snapshot(row,false),catalogStatus:catalog.status,catalog:catalog.releases.map(({version})=>({version})),
+      canWithdrawInvitation:invited,
+      invitationLastExchangeAt:invited && row.observation?.invitationId===row.enrollmentId ? row.observation.at : null,
       observedVersion:row.observation?.version??null,lastSeenAt:row.observation?.at??null};
   }
   return {
@@ -79,6 +82,9 @@ export function createSoftwareUpdateService(base,repo=repository,catalogProvider
         if (body.action==='ENROLL') {
           if (row.enrollment!=='UNMANAGED') fail(409,'UPDATE_ALREADY_ENROLLED');
           row.enrollment='INVITED'; row.enrollmentId=randomUUID();
+        } else if (body.action==='WITHDRAW_INVITATION') {
+          if (row.enrollment!=='INVITED' || row.enrollmentId!==body.enrollmentId) fail(409,'UPDATE_ENROLLMENT_CHANGED');
+          row.enrollment='UNMANAGED'; row.enrollmentId=null;
         } else if (body.action==='CANCEL') {
           if (!row.plan || !preparing.has(row.plan.state)) fail(409,'UPDATE_NOT_CANCELLABLE');
           stamp(row.plan,'CANCELLED');
@@ -118,6 +124,7 @@ export function createSoftwareUpdateService(base,repo=repository,catalogProvider
         // process cannot turn its target into the observed running version.
         if (old?.epoch===d.statusEpoch && old.version!==body.runningVersion) fail(409,'UPDATE_VERSION_CHANGED');
         if (body.localConsent && body.consentEnrollmentId!==row.enrollmentId) fail(409,'UPDATE_ENROLLMENT_CHANGED');
+        const invitationId=row.enrollment==='INVITED' ? row.enrollmentId : null;
         if (row.enrollment==='INVITED' && body.localConsent) {
           row.enrollment='MANAGED'; advance(row); await audit(tx,d,'SOFTWARE_UPDATE_CONSENT_GRANTED');
         } else if (row.enrollment==='MANAGED' && !body.localConsent) {
@@ -151,7 +158,7 @@ export function createSoftwareUpdateService(base,repo=repository,catalogProvider
           stamp(p,'SUCCEEDED');
         }
         if (p && prior!==p.state) await audit(tx,d,'SOFTWARE_UPDATE_'+p.state);
-        row.observation={version:body.runningVersion,epoch:d.statusEpoch,sequence:body.sequence,digest:signature,at:new Date().toISOString()};
+        row.observation={version:body.runningVersion,epoch:d.statusEpoch,sequence:body.sequence,digest:signature,at:new Date().toISOString(),invitationId};
         await repo.save(tx,d.id,row);
         return snapshot(row,true);
       });

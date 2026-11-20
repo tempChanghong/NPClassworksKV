@@ -39,7 +39,8 @@ function fixture() {
   const d={id:randomUUID(),schoolId:'school',administrativeClassId:'class',screenBindingId:'screen',bindingRevision:1,
     serverInstanceId:randomUUID(),deploymentEpoch:randomUUID(),sessionId:randomUUID(),statusEpoch:1};
   const runId=randomUUID(), claims={accountId:'admin'};
-  const tx={npepAudit:{create:async()=>{}},npepSessionReceipt:{findUnique:async()=>({deviceId:d.id,runId,statusEpoch:d.statusEpoch,expiresAt:new Date(Date.now()+10000)})}};
+  const audits=[];
+  const tx={npepAudit:{create:async({data})=>audits.push(data)},npepSessionReceipt:{findUnique:async()=>({deviceId:d.id,runId,statusEpoch:d.statusEpoch,expiresAt:new Date(Date.now()+10000)})}};
   const base={withRuntimeAdmin:async(_claims,_school,_id,fn)=>fn(tx,d),withRuntimeDevice:async(_auth,fn)=>fn(tx,d)};
   let row,sequence=0;
   const log=new Map();
@@ -52,8 +53,68 @@ function fixture() {
     requestId:randomUUID(),context:{identity:{serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,
       deviceId:d.id,bindingRevision:d.bindingRevision,credentialGeneration:1},sessionId:d.sessionId,runId,statusEpoch:d.statusEpoch},
     sequence:++sequence,runningVersion:current,receipt:null,localConsent:!!enrollmentId,consentEnrollmentId:enrollmentId,...extra});
-  return {write,exchange,read:()=>service.read(claims,d.schoolId,d.id),d,catalog};
+  return {write,exchange,read:()=>service.read(claims,d.schoolId,d.id),d,catalog,audits};
 }
+
+test('withdrawal is bound to the displayed invitation and has a distinct wire contract',()=>{
+  const command={action:'WITHDRAW_INVITATION',requestId:randomUUID(),expectedRevision:1,enrollmentId:randomUUID()};
+  assert.ok(validAdminUpdate(command));
+  for (const change of [{action:'CANCEL'},{action:'ENROLL'},{targetVersion:target},{enrollmentId:null},
+    {enrollmentId:'not an invitation'},{expectedRevision:-1}]) assert.equal(validAdminUpdate({...command,...change}),false);
+  const {enrollmentId,...withoutId}=command;
+  assert.equal(validAdminUpdate(withoutId),false);
+});
+
+test('an invitation has its own maintenance observation, and withdrawal retries cannot affect a new invitation',async()=>{
+  const f=fixture();
+  const earlier={requestId:randomUUID(),sequence:1};
+  await f.exchange(null,earlier);
+  const a=await f.write('ENROLL',0);
+  assert.equal(a.canWithdrawInvitation,true);
+  assert.equal(a.observedVersion,current);
+  assert.equal(a.invitationLastExchangeAt,null);
+  await f.exchange(null,earlier);
+  assert.equal((await f.read()).invitationLastExchangeAt,null);
+  await f.exchange(null);
+  const seen=await f.read();
+  assert.ok(seen.invitationLastExchangeAt);
+  assert.equal(seen.invitationLastExchangeAt,seen.lastSeenAt);
+
+  const withdrawal={requestId:randomUUID(),enrollmentId:a.enrollmentId};
+  const removed=await f.write('WITHDRAW_INVITATION',a.revision,withdrawal);
+  assert.equal(removed.canWithdrawInvitation,false);
+  assert.equal(removed.enrollment,'UNMANAGED');
+  assert.equal(removed.enrollmentId,null);
+  assert.equal(removed.invitationLastExchangeAt,null);
+  assert.equal(removed.lastSeenAt,seen.lastSeenAt);
+  assert.equal(removed.revision,a.revision+1);
+  const b=await f.write('ENROLL',removed.revision);
+  assert.notEqual(b.enrollmentId,a.enrollmentId);
+  assert.equal(b.invitationLastExchangeAt,null);
+  assert.deepEqual(await f.write('WITHDRAW_INVITATION',a.revision,withdrawal),removed);
+  assert.equal(f.audits.filter(entry=>entry.action==='SOFTWARE_UPDATE_WITHDRAW_INVITATION').length,1);
+  await assert.rejects(f.write('WITHDRAW_INVITATION',b.revision,{enrollmentId:a.enrollmentId}),{code:'UPDATE_ENROLLMENT_CHANGED'});
+  await assert.rejects(f.exchange(a.enrollmentId),{code:'UPDATE_ENROLLMENT_CHANGED'});
+  assert.deepEqual(await f.read(),b);
+  await f.exchange(b.enrollmentId);
+  const managed=await f.read();
+  assert.equal(managed.canWithdrawInvitation,false);
+  await assert.rejects(f.write('WITHDRAW_INVITATION',b.revision,{enrollmentId:b.enrollmentId}),{code:'REVISION_CONFLICT'});
+  await assert.rejects(f.write('WITHDRAW_INVITATION',managed.revision,{enrollmentId:b.enrollmentId}),{code:'UPDATE_ENROLLMENT_CHANGED'});
+  assert.equal((await f.read()).enrollment,'MANAGED');
+});
+
+test('withdrawing a pending invitation preserves the recorded outcome of an earlier update',async()=>{
+  const f=fixture();
+  const invitation=await f.write('ENROLL',0);
+  await f.exchange(invitation.enrollmentId);
+  await f.write('APPROVE',2,{targetVersion:target});
+  const pending=await f.exchange(null);
+  assert.equal(pending.plan.reason,'CONSENT_WITHDRAWN');
+  const before=await f.read();
+  const after=await f.write('WITHDRAW_INVITATION',pending.revision,{enrollmentId:pending.enrollmentId});
+  assert.deepEqual(after.plan,before.plan);
+});
 
 test('consent belongs to the invitation and binding, and cannot be replayed on another class',async()=>{
   const f=fixture();

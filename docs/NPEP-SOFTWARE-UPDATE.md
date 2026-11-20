@@ -17,6 +17,9 @@ NPEP 0.18 仅管理已有有效绑定的单台 NPEduTools。学校管理端发�
 
 ## 审批和回执
 
-- 管理 API 为 `/api/v2/npep/schools/{schoolId}/devices/{deviceId}/software-update`。GET 返回纳管状态、最近观察版本、可选版本和任务。POST 接受 `ENROLL`、`APPROVE`、`CANCEL`，均要求当前策略版本与独立请求 ID。只有 `APPROVE` 包含 `targetVersion`。安装已开始时无法撤销任务。
+- 管理 API 为 `/api/v2/npep/schools/{schoolId}/devices/{deviceId}/software-update`。GET 返回纳管状态、最近观察版本、可选版本和任务。POST 接受 `ENROLL`、`WITHDRAW_INVITATION`、`APPROVE`、`CANCEL`，均要求当前修订号 `expectedRevision` 与独立请求 ID。`APPROVE` 另传 `targetVersion`，`CANCEL` 用于取消尚未开始安装的升级任务。
+- 邀请发错大屏时，管理员可在教室确认前撤回。管理端读取到 `canWithdrawInvitation: true` 后，使用同一快照的 `enrollmentId` 和修订号提交 `WITHDRAW_INVITATION`。撤回生效后状态为 `UNMANAGED`，原配对和任务记录保留。大屏离线也可撤回。重新邀请会生成新的邀请 ID，旧的现场确认会收到 `UPDATE_ENROLLMENT_CHANGED`。
+- 撤回与现场同意使用同一事务锁，先提交的操作生效。管理端遇到 `REVISION_CONFLICT` 或 `UPDATE_ENROLLMENT_CHANGED` 时重新读取状态。如果已纳管，显示当前结果；如已换发邀请，由管理员核对新邀请后决定是否撤回。
+- 管理视图的 `invitationLastExchangeAt` 记录本次待确认邀请存续期间最近一次有效的终端维护上报时间。它不能证明老师已看到邀请。旧数据、尚无本次上报、或邀请已结束时为 `null`。普通设备心跳和以往的版本上报仍按原用途显示。较早的 KV 不提供这两个邀请字段。
 - 设备使用 `POST /api/v2/npep/device/software-update/exchange`。会话、绑定、请求、顺序号及当前运行版本均由 KV 核对。现场同意对应当前学校的邀请 ID。设备应在本次 `INSTALLING` 回执获得当前任务的确认后再启动安装器，收到超时或冲突时重新核对。
 - KV 需要两份证据才能记录 `SUCCEEDED`。首先，同一任务的安装器必须明确报告完成（`AWAITING_RESTART` 且 `reason` 为 null）。其次，新的有效 Host 会话必须报告目标版本，并与可识别的 N1 版本相符。完成回执可在重启前或重启后送达。仅获得安装占用或仅发现版本升级时，任务继续等待证据；明确的失败或回滚回执优先记录为 `FAILED`。

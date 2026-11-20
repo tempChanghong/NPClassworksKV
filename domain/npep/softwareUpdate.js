@@ -24,10 +24,17 @@ export function statusVersionMatches(label,runningVersion) {
   return short ? runningVersion.startsWith(version+'.') : runningVersion===version;
 }
 
-export const validAdminUpdate = body => exact(body, body?.action === 'APPROVE'
-  ? ['requestId','expectedRevision','action','targetVersion'] : ['requestId','expectedRevision','action']) &&
-  uuid(body.requestId) && uint(body.expectedRevision) && ['ENROLL','APPROVE','CANCEL'].includes(body.action) &&
-  (body.action !== 'APPROVE' || validVersion(body.targetVersion));
+export function validAdminUpdate(body) {
+  if (!object(body) || !uuid(body.requestId) || !uint(body.expectedRevision)) return false;
+  const keys=['requestId','expectedRevision','action'];
+  switch (body.action) {
+    case 'ENROLL':
+    case 'CANCEL': return exact(body,keys);
+    case 'APPROVE': return exact(body,[...keys,'targetVersion']) && validVersion(body.targetVersion);
+    case 'WITHDRAW_INVITATION': return exact(body,[...keys,'enrollmentId']) && uuid(body.enrollmentId);
+    default: return false;
+  }
+}
 
 export function validUpdateExchange(body) {
   if (!exact(body,['requestId','context','sequence','runningVersion','localConsent','consentEnrollmentId','receipt']) ||

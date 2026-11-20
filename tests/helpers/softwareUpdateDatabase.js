@@ -4,6 +4,121 @@ import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
 export async function verifySoftwareUpdateDatabase(t,{fixture,request,activate,open,sample,directory,identity}) {
+  const {prisma} = await import('../../utils/prisma.js');
+  const headers = {'X-NPEP-Version': '0.18'};
+  const action = (name, expectedRevision, fields = {}) => ({requestId: randomUUID(), action: name, expectedRevision, ...fields});
+  const withdraw = (invite, expectedRevision = invite.revision) =>
+    action('WITHDRAW_INVITATION', expectedRevision, {enrollmentId: invite.enrollmentId});
+  function ok(response) {
+    assert.equal(response.status, 200, response.error?.code);
+    return response.data;
+  }
+  function conflict(response, code) {
+    assert.equal(response.status, 409, response.error?.code);
+    assert.equal(response.error.code, code);
+  }
+  async function invitationFixture() {
+    const home = await fixture(), device = await activate(home), session = await open(device);
+    const path = `/schools/${home.school.id}/devices/${device.deviceId}/software-update`;
+    const manage = (body, auth = home.admin) => request(path, {body, auth, headers});
+    const context = {identity: {...identity, deviceId: device.deviceId, bindingRevision: device.bindingRevision, credentialGeneration: 1},
+      runId: session.body.runId, sessionId: session.sessionId, statusEpoch: session.statusEpoch};
+    let sequence = 0;
+    const exchangeBody = (consentEnrollmentId = null) => ({requestId: randomUUID(), sequence: ++sequence, context,
+      runningVersion: '1.1.10.1', localConsent: consentEnrollmentId !== null, consentEnrollmentId, receipt: null});
+    const exchange = body => request('/device/software-update/exchange', {auth: device.auth, body, headers});
+    return {home, device, session, manage, exchangeBody, exchange};
+  }
+
+  await t.test('software update: withdraw an offline invitation, preserve teaching and isolate a reissued invitation', async () => {
+    const {home, device, session, manage, exchangeBody, exchange} = await invitationFixture();
+    const beforeInvite = exchangeBody();
+    ok(await exchange(beforeInvite));
+    const initial = ok(await manage());
+    assert.equal(initial.canWithdrawInvitation, false);
+    assert.equal(initial.invitationLastExchangeAt, null);
+    const first = ok(await manage(action('ENROLL', initial.revision)));
+    assert.equal(first.canWithdrawInvitation, true);
+    assert.equal(first.invitationLastExchangeAt, null);
+    assert.ok(first.lastSeenAt, 'a previous ordinary exchange is visible in general history');
+    ok(await exchange(beforeInvite));
+    assert.equal(ok(await manage()).invitationLastExchangeAt, null, 'pre-invitation retry is not a new exchange');
+    const firstPoll = exchangeBody();
+    ok(await exchange(firstPoll));
+    const seen = ok(await manage());
+    assert.ok(Number.isFinite(Date.parse(seen.invitationLastExchangeAt)));
+    assert.equal(seen.invitationLastExchangeAt, seen.lastSeenAt);
+
+    const removal = withdraw(first);
+    const foreign = await fixture();
+    assert.equal((await manage(removal, foreign.admin)).status, 403);
+    await prisma.schoolMember.create({data: {schoolId: home.school.id, accountId: foreign.account.id, role: 'VIEWER'}});
+    assert.equal((await manage(removal, foreign.admin)).status, 403);
+    assert.equal((await manage(removal, device.auth)).status, 401);
+    assert.equal((await manage(action('WITHDRAW_INVITATION', first.revision))).status, 400);
+    assert.equal((await manage({...removal, enrollmentId: 'invalid'})).status, 400);
+    assert.equal(ok(await manage()).revision, first.revision);
+
+    await prisma.npepDevice.update({where: {id: device.deviceId}, data: {lastSeenAt: new Date(Date.now() - 120000)}});
+    const overview = ok(await request(`/schools/${home.school.id}/device-overview`, {auth: home.admin}));
+    assert.equal(overview.items.find(item => item.deviceId === device.deviceId).connectivity, 'OFFLINE');
+    const removed = ok(await manage(removal));
+    assert.equal(removed.enrollment, 'UNMANAGED');
+    assert.equal(removed.revision, first.revision + 1);
+    assert.equal(removed.enrollmentId, null);
+    assert.equal(removed.invitationLastExchangeAt, null);
+    assert.equal(removed.canWithdrawInvitation, false);
+    assert.deepEqual(ok(await manage(removal)), removed, 'lost response can be replayed');
+    conflict(await manage({...removal, enrollmentId: randomUUID()}), 'IDEMPOTENCY_CONFLICT');
+    conflict(await exchange(exchangeBody(first.enrollmentId)), 'UPDATE_ENROLLMENT_CHANGED');
+    ok(await request('/device/status', {auth: device.auth, body: sample(session)}));
+    const teaching = ok(await request('/device/notifications', {auth: device.auth, headers: {'X-NPEP-Version': '0.2'}}));
+    assert.ok(Array.isArray(teaching.items));
+
+    const second = ok(await manage(action('ENROLL', removed.revision)));
+    assert.notEqual(second.enrollmentId, first.enrollmentId);
+    assert.equal(second.invitationLastExchangeAt, null);
+    ok(await exchange(firstPoll));
+    assert.equal(ok(await manage()).invitationLastExchangeAt, null, 'retry for first invitation cannot acknowledge the second');
+    ok(await manage(removal));
+    conflict(await manage(withdraw(first, second.revision)), 'UPDATE_ENROLLMENT_CHANGED');
+    conflict(await exchange(exchangeBody(first.enrollmentId)), 'UPDATE_ENROLLMENT_CHANGED');
+    const pending = ok(await manage());
+    assert.equal(pending.enrollmentId, second.enrollmentId);
+    assert.equal(pending.canWithdrawInvitation, true);
+    assert.equal(pending.invitationLastExchangeAt, null);
+    ok(await exchange(exchangeBody()));
+    assert.ok(Number.isFinite(Date.parse(ok(await manage()).invitationLastExchangeAt)));
+    const granted = ok(await exchange(exchangeBody(second.enrollmentId)));
+    assert.equal(granted.enrollment, 'MANAGED');
+    conflict(await manage(withdraw(second)), 'REVISION_CONFLICT');
+    conflict(await manage(withdraw(second, granted.revision)), 'UPDATE_ENROLLMENT_CHANGED');
+    const managed = ok(await manage());
+    assert.equal(managed.canWithdrawInvitation, false);
+    assert.equal(managed.invitationLastExchangeAt, null);
+    assert.equal(managed.revision, second.revision + 1);
+    assert.equal(await prisma.npepAudit.count({where: {objectId: device.deviceId, action: 'SOFTWARE_UPDATE_WITHDRAW_INVITATION'}}), 1);
+  });
+
+  await t.test('software update: racing local consent and school withdrawal commit only the winning transition', async () => {
+    const {device, manage, exchangeBody, exchange} = await invitationFixture();
+    const pending = ok(await manage(action('ENROLL', 0)));
+    const [consent, removal] = await Promise.all([exchange(exchangeBody(pending.enrollmentId)), manage(withdraw(pending))]);
+    assert.deepEqual([consent.status, removal.status].sort(), [200, 409]);
+    const consentWon = consent.status === 200;
+    if (consentWon) conflict(removal, 'REVISION_CONFLICT');
+    else conflict(consent, 'UPDATE_ENROLLMENT_CHANGED');
+    const final = ok(await manage());
+    assert.equal(final.enrollment, consentWon ? 'MANAGED' : 'UNMANAGED');
+    assert.equal(final.enrollmentId, consentWon ? pending.enrollmentId : null);
+    assert.equal(final.revision, pending.revision + 1);
+    assert.equal(final.canWithdrawInvitation, false);
+    assert.equal(final.invitationLastExchangeAt, null);
+    const actions = await prisma.npepAudit.findMany({where: {objectId: device.deviceId,
+      action: {in: ['SOFTWARE_UPDATE_CONSENT_GRANTED','SOFTWARE_UPDATE_WITHDRAW_INVITATION']}}, select: {action: true}});
+    assert.deepEqual(actions, [{action: consentWon ? 'SOFTWARE_UPDATE_CONSENT_GRANTED' : 'SOFTWARE_UPDATE_WITHDRAW_INVITATION'}]);
+  });
+
   await t.test('software update: consent, concurrent approval, immutable releases and receipt from a new running Host', async () => {
     const home=await fixture(), foreign=await fixture(), device=await activate(home);
     const command=async (path,auth,body) => request(path,{auth,body,headers:{'X-NPEP-Version':'0.18'}});
