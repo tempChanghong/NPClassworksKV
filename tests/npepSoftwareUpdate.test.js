@@ -35,16 +35,20 @@ test('release catalog is deployment-controlled, canonical, unique, HTTPS and fre
   } finally { await rm(path,{force:true}); await rm(dir,{recursive:true}); }
 });
 
-function fixture() {
+function fixture({legacyHandoff=false}={}) {
   const d={id:randomUUID(),schoolId:'school',administrativeClassId:'class',screenBindingId:'screen',bindingRevision:1,
     serverInstanceId:randomUUID(),deploymentEpoch:randomUUID(),sessionId:randomUUID(),statusEpoch:1};
-  const runId=randomUUID(), claims={accountId:'admin'};
+  let runId=randomUUID();
+  const claims={accountId:'admin'};
   const audits=[];
   const tx={npepAudit:{create:async({data})=>audits.push(data)},npepSessionReceipt:{findUnique:async()=>({deviceId:d.id,runId,statusEpoch:d.statusEpoch,expiresAt:new Date(Date.now()+10000)})}};
   const base={withRuntimeAdmin:async(_claims,_school,_id,fn)=>fn(tx,d),withRuntimeDevice:async(_auth,fn)=>fn(tx,d)};
   let row,sequence=0;
   const log=new Map();
-  const repo={load:async()=>structuredClone(row),save:async(_tx,_id,data)=>{row=structuredClone(data);},
+  const repo={load:async()=>structuredClone(row),save:async(_tx,_id,data)=>{
+    row=structuredClone(data);
+    if (legacyHandoff && row.plan?.state==='INSTALLING') delete row.plan.installRunId;
+  },
     request:async(_tx,_school,id)=>log.get(id),remember:async(_tx,_school,id,data)=>{log.set(id,data);}};
   const catalog={status:'AVAILABLE',releases:[release(current),release(target)]};
   const service=createSoftwareUpdateService(base,repo,async()=>catalog);
@@ -53,8 +57,79 @@ function fixture() {
     requestId:randomUUID(),context:{identity:{serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,
       deviceId:d.id,bindingRevision:d.bindingRevision,credentialGeneration:1},sessionId:d.sessionId,runId,statusEpoch:d.statusEpoch},
     sequence:++sequence,runningVersion:current,receipt:null,localConsent:!!enrollmentId,consentEnrollmentId:enrollmentId,...extra});
-  return {write,exchange,read:()=>service.read(claims,d.schoolId,d.id),d,catalog,audits};
+  function openSession(restart) {
+    d.statusEpoch++; d.sessionId=randomUUID(); sequence=0;
+    if (restart) runId=randomUUID();
+  }
+  return {write,exchange,openSession,read:()=>service.read(claims,d.schoolId,d.id),d,catalog,audits};
 }
+
+test('rollback proof requires a plan receipt, its approved baseline and a different Host run',async()=>{
+  const f=fixture(), {enrollmentId}=await f.write('ENROLL',0);
+  await f.exchange(enrollmentId);
+  const {plan}=await f.write('APPROVE',2,{targetVersion:target});
+  assert.equal(plan.previousVersion,current);
+  const receipt=(state,reason=null)=>({planId:plan.id,state,reason});
+  await f.exchange(enrollmentId,{receipt:receipt('INSTALLING')});
+  await f.exchange(enrollmentId,{receipt:receipt('FAILED','RECOVERY_REQUIRED')});
+  f.openSession(false);
+  assert.equal((await f.exchange(enrollmentId)).plan.canReportRollback,true);
+  await assert.rejects(f.exchange(enrollmentId,{receipt:{...receipt('FAILED','ROLLED_BACK'),planId:randomUUID()}}),{code:'UPDATE_PLAN_CHANGED'});
+  assert.equal((await f.exchange(enrollmentId,{receipt:receipt('FAILED','ROLLED_BACK')})).plan.rollbackConfirmedAt,null);
+  f.openSession(true);
+  assert.equal((await f.exchange(enrollmentId,{runningVersion:target})).plan.rollbackConfirmedAt,null);
+  f.openSession(true);
+  f.d.status={appVersion:target};
+  assert.equal((await f.exchange(enrollmentId)).plan.rollbackConfirmedAt,null);
+  f.d.status={appVersion:current};
+  const replay={requestId:randomUUID(),sequence:10};
+  const response=await f.exchange(enrollmentId,replay);
+  assert.ok(Number.isFinite(Date.parse(response.plan.rollbackConfirmedAt)));
+  assert.deepEqual(await f.exchange(enrollmentId,replay),response);
+  f.openSession(true);
+  await f.exchange(enrollmentId,{runningVersion:target});
+  const now=await f.read();
+  assert.equal(now.observedVersion,target);
+  assert.equal(now.plan.state,'FAILED');
+  assert.equal(now.plan.reason,'ROLLED_BACK');
+  assert.equal(now.plan.failureBeforeRollback.reason,'RECOVERY_REQUIRED');
+  assert.ok(Number.isFinite(Date.parse(now.plan.failureBeforeRollback.at)));
+  assert.equal(now.plan.rollbackConfirmedAt,response.plan.rollbackConfirmedAt);
+  assert.equal(f.audits.filter(a=>a.action==='SOFTWARE_UPDATE_ROLLBACK_CONFIRMED').length,1);
+});
+
+test('old-version startup alone and failure before installation provide no rollback proof',async()=>{
+  const f=fixture(), {enrollmentId}=await f.write('ENROLL',0);
+  await f.exchange(enrollmentId);
+  let {plan}=await f.write('APPROVE',2,{targetVersion:target});
+  await f.exchange(enrollmentId,{receipt:{planId:plan.id,state:'FAILED',reason:'ROLLED_BACK'}});
+  f.openSession(true);
+  assert.equal((await f.exchange(enrollmentId)).plan.rollbackConfirmedAt,null);
+  ({plan}=await f.write('APPROVE',3,{targetVersion:target}));
+  await f.exchange(enrollmentId,{receipt:{planId:plan.id,state:'INSTALLING',reason:null}});
+  f.openSession(true);
+  assert.equal((await f.exchange(enrollmentId)).plan.rollbackConfirmedAt,null);
+  const back=await f.exchange(enrollmentId,{receipt:{planId:plan.id,state:'FAILED',reason:'ROLLBACK_SUCCEEDED'}});
+  assert.ok(back.plan.rollbackConfirmedAt);
+  assert.equal((await f.write('APPROVE',4,{targetVersion:target})).plan.rollbackConfirmedAt,null);
+});
+
+test('a legacy handoff and a device without current maintenance consent cannot supply new recovery proof',async()=>{
+  for (const legacyHandoff of [false,true]) {
+    const f=fixture({legacyHandoff}), {enrollmentId}=await f.write('ENROLL',0);
+    await f.exchange(enrollmentId);
+    const {plan}=await f.write('APPROVE',2,{targetVersion:target});
+    const receipt=(state,reason=null)=>({planId:plan.id,state,reason});
+    await f.exchange(enrollmentId,{receipt:receipt('INSTALLING')});
+    await f.exchange(enrollmentId,{receipt:receipt('FAILED','RECOVERY_REQUIRED')});
+    f.openSession(true);
+    const consent=legacyHandoff ? enrollmentId : null;
+    const result=await f.exchange(consent,{receipt:receipt('FAILED','ROLLED_BACK')});
+    assert.equal(result.plan.canReportRollback,false);
+    assert.equal(result.plan.reason,'RECOVERY_REQUIRED');
+    assert.equal(result.plan.rollbackConfirmedAt,null);
+  }
+});
 
 test('withdrawal is bound to the displayed invitation and has a distinct wire contract',()=>{
   const command={action:'WITHDRAW_INVITATION',requestId:randomUUID(),expectedRevision:1,enrollmentId:randomUUID()};

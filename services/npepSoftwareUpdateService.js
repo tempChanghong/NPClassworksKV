@@ -5,6 +5,8 @@ import {compareVersion, readUpdateCatalog, statusVersionMatches, validAdminUpdat
 const terminal = new Set(['SUCCEEDED','FAILED','CANCELLED']);
 const preparing = new Set(['APPROVED','DEFERRED']);
 const executing = new Set(['INSTALLING','AWAITING_RESTART']);
+const rolledBack = new Set(['ROLLED_BACK','ROLLBACK_SUCCEEDED']);
+const awaitingLocalRecovery = new Set(['RECOVERY_REQUIRED','ROLLBACK_FAILED','APP_START_FAILED']);
 const repository = {
   async load(tx,id) {
     return (await tx.$queryRaw`SELECT data FROM "NpepSoftwareUpdate" WHERE "deviceId"=${id}::uuid`)[0]?.data;
@@ -24,10 +26,17 @@ const repository = {
 function identity(d) {
   return {serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,deviceId:d.id,bindingRevision:d.bindingRevision,credentialGeneration:1};
 }
-function publicPlan(plan, device) {
+function publicPlan(row, device) {
+  const plan=row.plan;
   if (!plan) return null;
   const {id,targetVersion,state,reason,updatedAt,release,previousRelease}=plan;
-  return device ? {id,targetVersion,state,reason,updatedAt,release,previousRelease} : {id,targetVersion,state,reason,updatedAt};
+  const common={id,targetVersion,state,reason,updatedAt,rollbackConfirmedAt:plan.rollbackConfirmedAt??null};
+  return device ? {...common,release,previousRelease,canReportRollback:canReportRollback(row)}
+    : {...common,previousVersion:previousRelease?.version??null,...(plan.failureBeforeRollback ? {failureBeforeRollback:plan.failureBeforeRollback} : {})};
+}
+function canReportRollback(row) {
+  const plan=row.plan;
+  return row.enrollment==='MANAGED' && plan?.state==='FAILED' && !!plan.installRunId && awaitingLocalRecovery.has(plan.reason);
 }
 function stamp(plan, state, reason=null) {
   if (plan.state===state && plan.reason===reason) return;
@@ -39,7 +48,7 @@ function advance(row) {
 }
 function snapshot(row,device) {
   return {product:'NPEduTools',managed:row.enrollment==='MANAGED',enrollment:row.enrollment,enrollmentId:row.enrollmentId,
-    revision:row.revision,plan:publicPlan(row.plan,device)};
+    revision:row.revision,plan:publicPlan(row,device)};
 }
 async function assertSession(tx,d,context) {
   if (digest(context.identity)!==digest(identity(d)) || context.sessionId!==d.sessionId || context.statusEpoch!==d.statusEpoch)
@@ -141,6 +150,7 @@ export function createSoftwareUpdateService(base,repo=repository,catalogProvider
             if (body.runningVersion!==p.previousRelease.version || !n1Matches) fail(409,'UPDATE_VERSION_CHANGED');
             if (!preparing.has(p.state) && !(p.state==='INSTALLING' && p.installEpoch===d.statusEpoch)) fail(409,'UPDATE_STATE_CONFLICT');
             p.installEpoch=d.statusEpoch;
+            p.installRunId=body.context.runId;
           } else if (receipt.state==='DEFERRED') {
             if (!preparing.has(p.state)) fail(409,'UPDATE_STATE_CONFLICT');
           } else if (receipt.state==='AWAITING_RESTART') {
@@ -150,6 +160,10 @@ export function createSoftwareUpdateService(base,repo=repository,catalogProvider
             }
           }
           stamp(p,receipt.state,receipt.reason);
+        } else if (receipt?.state==='FAILED' && rolledBack.has(receipt.reason) && canReportRollback(row)) {
+          // A later on-site recovery can replace an inconclusive installer result for this job.
+          p.failureBeforeRollback={reason:p.reason,at:p.updatedAt};
+          stamp(p,'FAILED',receipt.reason);
         }
         // Claiming installation does not prove this plan installed the package.
         // Apply the receipt first so an explicit failure wins over a version match.
@@ -158,6 +172,12 @@ export function createSoftwareUpdateService(base,repo=repository,catalogProvider
           stamp(p,'SUCCEEDED');
         }
         if (p && prior!==p.state) await audit(tx,d,'SOFTWARE_UPDATE_'+p.state);
+        if (p?.state==='FAILED' && row.enrollment==='MANAGED' && rolledBack.has(p.reason) && !p.rollbackConfirmedAt &&
+            p.installRunId && body.context.runId!==p.installRunId && Number.isSafeInteger(p.installEpoch) &&
+            p.installEpoch>0 && d.statusEpoch>p.installEpoch && body.runningVersion===p.previousRelease?.version && n1Matches) {
+          p.rollbackConfirmedAt=new Date().toISOString();
+          await audit(tx,d,'SOFTWARE_UPDATE_ROLLBACK_CONFIRMED');
+        }
         row.observation={version:body.runningVersion,epoch:d.statusEpoch,sequence:body.sequence,digest:signature,at:new Date().toISOString(),invitationId};
         await repo.save(tx,d.id,row);
         return snapshot(row,true);

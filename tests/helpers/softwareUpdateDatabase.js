@@ -185,6 +185,32 @@ export async function verifySoftwareUpdateDatabase(t,{fixture,request,activate,o
       assert.equal((await exchange(completed)).data.plan.state,'SUCCEEDED');
       assert.equal((await exchange(completed)).data.plan.state,'SUCCEEDED');
       assert.equal((await command(path,home.admin)).data.plan.state,'SUCCEEDED');
+
+      const next='1.1.12.0';
+      await writeFile(catalogPath,JSON.stringify({releases:[release(target),release(next)]}));
+      const retry=ok(await admin('APPROVE',a.data.revision,{targetVersion:next})).plan;
+      assert.equal(retry.previousVersion,target);
+      const outcome=(reason)=>({planId:retry.id,state:'FAILED',reason});
+      const report=receipt=>exchange(input({runningVersion:target,receipt}));
+      ok(await report({planId:retry.id,state:'INSTALLING',reason:null}));
+      ok(await report(outcome('RECOVERY_REQUIRED')));
+      assert.equal(ok(await report(null)).plan.canReportRollback,true);
+      const installer=ok(await report(outcome('ROLLED_BACK'))).plan;
+      assert.equal(installer.reason,'ROLLED_BACK');
+      assert.equal(installer.rollbackConfirmedAt,null);
+      session=await open(device,session.statusEpoch); sequence=0;
+      const running=sample(session);
+      running.status.appVersion=target;
+      ok(await request('/device/status',{auth:device.auth,body:running}));
+      const resumed=ok(await report(null));
+      assert.ok(Number.isFinite(Date.parse(resumed.plan.rollbackConfirmedAt)));
+      assert.equal(ok(await report(null)).plan.rollbackConfirmedAt,resumed.plan.rollbackConfirmedAt);
+      const recovered=ok(await command(path,home.admin));
+      assert.equal(recovered.plan.id,retry.id);
+      assert.equal(recovered.plan.state,'FAILED');
+      assert.equal(recovered.plan.rollbackConfirmedAt,resumed.plan.rollbackConfirmedAt);
+      assert.equal(recovered.observedVersion,target);
+      assert.equal(await prisma.npepAudit.count({where:{objectId:device.deviceId,action:'SOFTWARE_UPDATE_ROLLBACK_CONFIRMED'}}),1);
       const revoked=await request('/schools/'+home.school.id+'/devices/'+device.deviceId+'/revoke',{
         auth:home.admin,body:{requestId:randomUUID(),expectedBindingRevision:device.bindingRevision}});
       assert.equal(revoked.status,200);
