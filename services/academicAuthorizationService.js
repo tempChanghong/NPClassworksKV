@@ -20,6 +20,15 @@ export async function assertSchoolManager(accountId, schoolId, client = prisma) 
     return membership;
 }
 
+export async function assertManagesAnySchool(accountId, client = prisma) {
+    if (!accountId) throw authorizationError("需要登录账户", "ACCOUNT_REQUIRED", 401);
+    const membership = await client.schoolMember.findFirst({
+        where: {accountId, role: {in: [...SCHOOL_MANAGEMENT_ROLES]}},
+        select: {schoolId: true},
+    });
+    if (!membership) throw authorizationError("需要学校管理员权限", "SCHOOL_ADMIN_REQUIRED");
+}
+
 export async function assertCanBootstrapSchool(accountId, client = prisma) {
     const schoolCount = await client.school.count();
     if (schoolCount > 0) {
