@@ -1,6 +1,6 @@
 import {prisma} from "../utils/prisma.js";
 import {assertSchoolManager} from "./academicAuthorizationService.js";
-import {sanitizeAuditValue} from "../domain/auditLog.js";
+import {auditRecordForReader, auditRequestPath, sanitizeAuditValue} from "../domain/auditLog.js";
 
 function actionFor(method, routePath) {
     const route = `${method} ${routePath || ""}`;
@@ -102,11 +102,12 @@ function summaryFor(action, req, statusCode) {
 
 async function resolveSchoolId(req, explicitSchoolId) {
     if (explicitSchoolId) return explicitSchoolId;
-    const direct = req.originalUrl.match(/\/schools\/([^/?]+)/)?.[1];
+    const path = auditRequestPath(req.originalUrl) || "";
+    const direct = path.match(/\/schools\/([^/]+)/)?.[1];
     if (direct) return direct;
-    const termId = req.originalUrl.match(/\/terms\/([^/?]+)/)?.[1];
+    const termId = path.match(/\/terms\/([^/]+)/)?.[1];
     if (termId) return (await prisma.academicTerm.findUnique({where: {id: termId}, select: {schoolId: true}}))?.schoolId;
-    const workspaceId = req.originalUrl.match(/\/workspaces\/([^/?]+)/)?.[1];
+    const workspaceId = path.match(/\/workspaces\/([^/]+)/)?.[1];
     if (workspaceId) {
         return (await prisma.workspace.findUnique({
             where: {id: workspaceId},
@@ -117,7 +118,7 @@ async function resolveSchoolId(req, explicitSchoolId) {
 }
 
 function entityFromRequest(req) {
-    const path = req.originalUrl.split("?")[0];
+    const path = auditRequestPath(req.originalUrl) || "";
     const parsedCandidates = [
         ["SUBJECT", path.match(/\/subjects\/([^/]+)$/)?.[1]],
         ["GRADE", path.match(/\/grades\/([^/]+)$/)?.[1]],
@@ -147,7 +148,7 @@ export async function writeAuditLog(input) {
             entityType: input.entityType || null,
             entityId: input.entityId || null,
             requestMethod: input.requestMethod || null,
-            requestPath: input.requestPath?.slice(0, 512) || null,
+            requestPath: auditRequestPath(input.requestPath)?.slice(0, 512) || null,
             statusCode: input.statusCode || null,
             success: input.success !== false,
             summary: input.summary?.slice(0, 512) || null,
@@ -190,7 +191,7 @@ export function createAuditMiddleware({actorType, actorResolver}) {
     };
 }
 
-export async function listAuditLogs({managerAccountId, schoolId, action, actorType, success, from, to, cursor, limit = 50}) {
+export async function listAuditLogs({managerAccountId, schoolId, action, actorType, success, from, to, before, cursor, limit = 50}) {
     await assertSchoolManager(managerAccountId, schoolId);
     const take = Math.min(100, Math.max(1, Number(limit) || 50));
     const successFilter = success === true || success === "true"
@@ -200,15 +201,16 @@ export async function listAuditLogs({managerAccountId, schoolId, action, actorTy
             : undefined;
     const fromDate = from && !Number.isNaN(Date.parse(from)) ? new Date(from) : null;
     const toDate = to && !Number.isNaN(Date.parse(to)) ? new Date(to) : null;
+    const beforeDate = before && !Number.isNaN(Date.parse(before)) ? new Date(before) : null;
     const items = await prisma.auditLog.findMany({
         where: {
             schoolId,
             ...(action ? {action} : {}),
             ...(actorType ? {actorType} : {}),
             ...(successFilter === undefined ? {} : {success: successFilter}),
-            ...(fromDate || toDate ? {createdAt: {
+            ...(fromDate || toDate || beforeDate ? {createdAt: {
                 ...(fromDate ? {gte: fromDate} : {}),
-                ...(toDate ? {lte: toDate} : {}),
+                ...(beforeDate ? {lt: beforeDate} : toDate ? {lte: toDate} : {}),
             }} : {}),
         },
         include: {
@@ -221,5 +223,5 @@ export async function listAuditLogs({managerAccountId, schoolId, action, actorTy
     });
     const hasMore = items.length > take;
     const page = hasMore ? items.slice(0, take) : items;
-    return {items: page, nextCursor: hasMore ? page.at(-1)?.id : null};
+    return {items: page.map(auditRecordForReader), nextCursor: hasMore ? page.at(-1)?.id : null};
 }

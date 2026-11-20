@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {sanitizeAuditValue} from "../domain/auditLog.js";
+import {auditRecordForReader, auditRequestPath, sanitizeAuditValue} from "../domain/auditLog.js";
 import {classroomScreenDutyState, normalizeScreenRuntimeStatus} from "../domain/classroomScreenDuty.js";
 import {validateStudentCourseSelection} from "../domain/academicCatalog.js";
 
@@ -74,6 +74,18 @@ test("audit metadata never records a migration passphrase", () => {
     const result = sanitizeAuditValue({passphrase: "migration-secret", confirmationSchoolCode: "SCHOOL"});
     assert.equal(result.passphrase, "[REDACTED]");
     assert.equal(result.confirmationSchoolCode, "SCHOOL");
+});
+
+test("audit display strips historical query parameters without truncating full roster records", () => {
+    const after = Array.from({length: 65}, (_, i) => ({name: `student-${i}`}));
+    const row = {requestPath: "/api/v2/example?filter=sample", metadata: {after, nested: [{pin: "fixture"}]}};
+    const view = auditRecordForReader(row);
+    assert.equal(view.requestPath, "/api/v2/example");
+    assert.equal(auditRequestPath("https://example.invalid/api/v2/example#details"), "/api/v2/example");
+    assert.equal(auditRequestPath("//example.invalid/resource"), null);
+    assert.deepEqual(view.metadata, {after, nested: [{pin: "[REDACTED]"}]});
+    assert.equal(row.metadata.nested[0].pin, "fixture");
+    assert.equal(sanitizeAuditValue(row.metadata).after.length, 50);
 });
 
 test("screen duty distinguishes online, degraded and offline devices", () => {

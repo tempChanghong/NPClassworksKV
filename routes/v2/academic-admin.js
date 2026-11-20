@@ -511,6 +511,8 @@ router.get("/schools/:schoolId/classroom-screens", errors.catchAsync(async (req,
 }));
 
 router.get("/schools/:schoolId/audit-logs", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    res.vary("Authorization");
     const logs = await listAuditLogs({
         managerAccountId: res.locals.account.id,
         schoolId: req.params.schoolId,
@@ -519,6 +521,7 @@ router.get("/schools/:schoolId/audit-logs", errors.catchAsync(async (req, res) =
         success: req.query.success,
         from: req.query.from,
         to: req.query.to,
+        before: req.query.before,
         cursor: req.query.cursor,
         limit: req.query.limit,
     });
