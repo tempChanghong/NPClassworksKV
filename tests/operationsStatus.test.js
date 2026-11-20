@@ -21,7 +21,7 @@ test('server diagnostics require monitoring access and report independent, fresh
     });
     const directory = await mkdtemp(join(tmpdir(), 'kv-ops-test-'));
     t.after(() => rm(directory, {recursive: true, force: true}));
-    const saved = Object.fromEntries(['METRICS_TOKEN', 'DATABASE_URL', 'NPEP_UPDATE_CATALOG_FILE'].map(key => [key, process.env[key]]));
+    const saved = Object.fromEntries(['METRICS_TOKEN', 'DATABASE_URL', 'NPEP_UPDATE_CATALOG_FILE', 'KV_BACKUP_STATUS_DIR'].map(key => [key, process.env[key]]));
     t.after(() => {
         for (const [key, value] of Object.entries(saved)) {
             if (value === undefined) delete process.env[key];
@@ -57,9 +57,11 @@ test('server diagnostics require monitoring access and report independent, fresh
         assert.deepEqual(snapshot, {
             version: packageJson.version, checkedAt: snapshot.checkedAt, database: 'UNAVAILABLE',
             updateCatalog: {status, releaseCount},
+            backup: {status: 'NOT_CONFIGURED', lastSuccessAt: null, lastAttempt: null, timeliness: 'UNKNOWN', maxAgeHours: 26},
         });
     }
     delete process.env.DATABASE_URL;
+    delete process.env.KV_BACKUP_STATUS_DIR;
     delete process.env.NPEP_UPDATE_CATALOG_FILE;
     await checkCatalog('NOT_CONFIGURED', null);
     const catalog = join(directory, 'catalog.json');

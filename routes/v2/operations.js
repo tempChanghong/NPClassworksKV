@@ -3,6 +3,7 @@ import {Pool} from 'pg';
 import packageJson from '../../package.json' with {type: 'json'};
 import {readUpdateCatalog} from '../../domain/npep/softwareUpdate.js';
 import {metricsAuth} from '../../middleware/metricsAuth.js';
+import {readBackupStatus} from '../../services/backupStatus.js';
 
 async function checkDatabase() {
     const connectionString = process.env.DATABASE_URL;
@@ -23,11 +24,12 @@ async function checkDatabase() {
 }
 
 async function readSnapshot() {
-    const [database, catalog] = await Promise.all([checkDatabase(), readUpdateCatalog()]);
+    const [database, catalog, backup] = await Promise.all([checkDatabase(), readUpdateCatalog(), readBackupStatus()]);
     return {
         version: packageJson.version,
         checkedAt: new Date().toISOString(),
         database,
+        backup,
         updateCatalog: {
             status: catalog.status,
             releaseCount: catalog.status === 'AVAILABLE' ? catalog.releases.length : null,
