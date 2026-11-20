@@ -1162,6 +1162,12 @@ model NpepEquipmentPolicy {
   data Json
 }
 
+/// NPEduTools single-device maintenance consent, approved release, and last live Host observation.
+model NpepSoftwareUpdate {
+  deviceId String @id @db.Uuid
+  data Json
+}
+
 model NpepEquipmentInventory {
   deviceId String @id @db.Uuid
   data Json

@@ -32,6 +32,7 @@ import {validateStudyWrite} from '../../domain/npep/studySettings.js';
 import {createNpepStudyDeviceService} from '../../services/npepStudyDeviceService.js';
 import {validateStudyDevice} from '../../domain/npep/studyDevice.js';
 import {createSchoolManagementService} from '../../services/npepSchoolManagementService.js';
+import {createSoftwareUpdateService} from '../../services/npepSoftwareUpdateService.js';
 import {connectionDiagnostics} from '../../domain/npep/connectionDiagnostics.js';
 
 export function createNpepRouter({client = prisma, deployment = readDeployment, authenticate = verifyAccessToken, rateLimits = true, diagnosticLog, diagnosticClock} = {}) {
@@ -39,6 +40,7 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   router.use(connectionDiagnostics({write: diagnosticLog, clock: diagnosticClock}));
   const service = createNpepService(client, deployment);
   const schoolManagement = createSchoolManagementService(service);
+  const softwareUpdate = createSoftwareUpdateService(service);
   const notifications = createNpepNotificationService(service);
   const runtime = createNpepRuntimeService(service);
   const plans = createNpepExamPlanService(service);
@@ -77,6 +79,7 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
         req.npepVersion = '0.13'; req.studyPresentationStartedAt = performance.now();
       }
       if (/^\/(?:admission\/catalog|device\/school-management(?:\/receipt)?|schools\/[^/]+\/(?:class-management\/[^/]+|devices\/[^/]+\/equipment))\/?$/i.test(req.path)) req.npepVersion = '0.16';
+      if (/^\/(?:device\/software-update\/exchange|schools\/[^/]+\/devices\/[^/]+\/software-update)\/?$/i.test(req.path)) req.npepVersion = '0.18';
       if (req.get('X-NPEP-Version') !== req.npepVersion) fail(426, 'PROTOCOL_UNSUPPORTED');
       if (req.method === 'POST' && !req.is('application/json')) fail(400, 'INVALID_REQUEST');
       next();
@@ -142,6 +145,15 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   router.post('/schools/:schoolId/class-management/:bindingId',admin,noQuery,send(req=>schoolManagement.write(req.npepClaims,req.params.schoolId,req.params.bindingId,req.body)));
   router.get('/schools/:schoolId/devices/:deviceId/equipment',admin,noQuery,send(req=>schoolManagement.equipment(req.npepClaims,req.params.schoolId,req.params.deviceId)));
   router.post('/schools/:schoolId/devices/:deviceId/equipment',admin,noQuery,send(req=>schoolManagement.setEquipment(req.npepClaims,req.params.schoolId,req.params.deviceId,req.body)));
+  router.get('/schools/:schoolId/devices/:deviceId/software-update',admin,noQuery,
+    send(req=>softwareUpdate.read(req.npepClaims,req.params.schoolId,req.params.deviceId)));
+  router.post('/schools/:schoolId/devices/:deviceId/software-update',admin,noQuery,
+    send(req=>softwareUpdate.write(req.npepClaims,req.params.schoolId,req.params.deviceId,req.body)));
+  router.post('/device/software-update/exchange',noQuery,send(async req=>{
+    const auth=deviceAuth(req);
+    await deviceRate(auth,'software-update-exchange',30,60);
+    return softwareUpdate.exchange(auth,req.body);
+  }));
   router.get('/device/school-management',noQuery,send(async req=>{const auth=deviceAuth(req);await deviceRate(auth,'school-management',30,60);return schoolManagement.devicePolicy(auth);}));
   router.post('/device/school-management/receipt',noQuery,send(async req=>{const auth=deviceAuth(req);await deviceRate(auth,'school-management-receipts',30,60);return schoolManagement.observe(auth,req.body);}));
   const noiseBody = name => (req, _res, next) => next(validateNoise(name, req.body) ? undefined : new NpepError(400, 'INVALID_REQUEST'));

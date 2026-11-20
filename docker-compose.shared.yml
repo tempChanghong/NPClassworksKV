@@ -32,6 +32,7 @@ services:
       NODE_ENV: production
       NPEP_ENABLED: ${NPEP_ENABLED:-false}
       NPEP_DEPLOYMENT_FILE: /var/lib/npclassworks-npep/deployment.json
+      NPEP_UPDATE_CATALOG_FILE: ${NPEP_UPDATE_CATALOG_FILE:-}
       PORT: 3000
       TRUST_PROXY: 1
       DATABASE_URL: postgresql://${POSTGRES_USER:-classworks}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-classworks}
