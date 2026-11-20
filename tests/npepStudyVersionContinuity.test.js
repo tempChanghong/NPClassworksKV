@@ -37,6 +37,7 @@ function fixture({classOverride = true} = {}) {
       {id: 'two', name: '二班', gradeId: 'other-grade', pairedDevices: 0},
     ]}),
     settings: async () => structuredClone(policies),
+    legacyNoisePolicies: async () => [],
     homeworkSources: async (_tx, _schoolId, _termId, ids) => ids.map(id => ({id, name: id, sourceClassIds: [id]})),
     request: async (_tx, _schoolId, id) => requests.get(id),
     save: async (_tx, _schoolId, actorId, body, result, fingerprint) => {

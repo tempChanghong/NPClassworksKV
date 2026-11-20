@@ -4,6 +4,7 @@ import {fail} from '../domain/npep/wire.js';
 
 export const studySettingsRepository = {
   catalog: noiseScheduleRepository.catalog,
+  legacyNoisePolicies: noiseScheduleRepository.policies,
   async settings(tx, schoolId, termId) {
     return tx.$queryRaw`SELECT "targetType", "targetId", revision, policy, "updatedAt" FROM "NpepStudySetting"
       WHERE "schoolId"=${schoolId} AND "termId"=${termId}`;

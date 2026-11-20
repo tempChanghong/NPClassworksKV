@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {digest, fail} from '../domain/npep/wire.js';
 import {STUDY_LIMITS, normalizeStudyPolicy, validateStudyWrite, resolveStudyPolicy, studyWindowsForDate} from '../domain/npep/studySettings.js';
 import {studySettingsRepository} from './npepStudySettingsRepository.js';
+import {resolvePolicy as resolveNoiseSchedule} from '../domain/npep/noiseScheduleRules.js';
 
 const integration = Object.freeze({executionState: 'NOT_VERIFIED', nativeDisplay: 'PENDING_INTEGRATION',
   thresholdPhotos: 'REQUIRES_UPDATED_HOST', cameraSelection: 'ExplicitOnDevice', backupRetention: 'UNKNOWN'});
@@ -26,12 +27,14 @@ export function createNpepStudySettingsService(base, repo = studySettingsReposit
     if (h?.sourceMode === 'SelectedClasses' && h.sourceClassIds.some(id => !catalog.classes.some(c => c.id === id))) fail(404, 'STUDY_SOURCE_UNAVAILABLE');
     const selected = catalog.classes.filter(c => body.targetType === 'GRADE' ? c.gradeId === body.targetId : c.id === body.targetId);
     const affected = [];
+    const switchingClasses = [];
     let changedClasses = 0, pairedDevices = 0;
     for (const c of selected) {
       const grade = entry(rows, 'GRADE', c.gradeId)?.policy;
       const local = entry(rows, 'CLASS', c.id)?.policy;
       const before = resolveStudyPolicy(grade, local);
       const effective = resolveStudyPolicy(body.targetType === 'GRADE' ? body.policy : grade, body.targetType === 'CLASS' ? body.policy : local);
+      if (before.source === 'None' && effective.source !== 'None') switchingClasses.push(c);
       const changed = digest(before) !== digest(effective);
       if (changed) { changedClasses++; pairedDevices += c.pairedDevices; }
       const homework = effective.settings?.homework;
@@ -40,6 +43,13 @@ export function createNpepStudySettingsService(base, repo = studySettingsReposit
       affected.push({classId: c.id, name: c.name, pairedDevices: c.pairedDevices, changed, effective, sourceIds});
     }
     const allSourceIds = [...new Set(affected.flatMap(item => item.sourceIds))].sort();
+    // An older noise schedule may be edited while a study-policy preview is open.
+    // Save recomputes the same fingerprint under the school lock shared by both editors.
+    const legacy = switchingClasses.length ? await repo.legacyNoisePolicies(tx, schoolId, body.termId) : [];
+    const replacedNoiseSchedules = switchingClasses.flatMap(c => {
+      const schedule = resolveNoiseSchedule(entry(legacy, 'GRADE', c.gradeId)?.policy, entry(legacy, 'CLASS', c.id)?.policy);
+      return schedule.rules.length ? [{classId: c.id, ...schedule}] : [];
+    }).sort((a, b) => a.classId.localeCompare(b.classId));
     const sources = allSourceIds.length ? await repo.homeworkSources(tx, schoolId, body.termId, allSourceIds) : [];
     const items = affected.slice(0, 50).map(({sourceIds, ...item}) => ({...item,
       homeworkSources: sources.filter(source => source.sourceClassIds.some(id => sourceIds.includes(id)))
@@ -49,6 +59,7 @@ export function createNpepStudySettingsService(base, repo = studySettingsReposit
     return {termId: body.termId, targetType: body.targetType, targetId: body.targetId, baseRevision: body.expectedRevision,
       policy: body.policy, totalClasses: selected.length, changedClasses, pairedDevices, items, truncated: selected.length > 50,
       previewFingerprint: digest({targetType: body.targetType, targetId: body.targetId, policy: body.policy,
+        ...(replacedNoiseSchedules.length ? {replacedNoiseSchedules} : {}),
         sources: sources.map(source => ({...source, sourceClassIds: [...source.sourceClassIds].sort()})).sort((a,b) => a.id.localeCompare(b.id)),
         classes: selected.map(c => ({id: c.id, gradeId: c.gradeId, pairedDevices: c.pairedDevices})).sort((a,b) => a.id.localeCompare(b.id)),
         policies: rows.map(row => ({targetType: row.targetType, targetId: row.targetId, revision: row.revision})).sort((a,b) => (a.targetType+a.targetId).localeCompare(b.targetType+b.targetId))}),
