@@ -14,9 +14,16 @@ export function verifyManagementSecret(secret, verifier) {
   return salt.length === 16 && hash.length === 32 && timingSafeEqual(hash, pbkdf2Sync(secret, salt, MANAGEMENT_ITERATIONS, 32, 'sha256'));
 }
 export function managementWriteValid(body) {
-  return body && UUID.test(body.requestId ?? '') && Number.isSafeInteger(body.expectedRevision) && body.expectedRevision >= 0
+  if (!body || typeof body !== 'object') return false;
+  const scopeKeys = ['expectedClassId', 'expectedBindingRevision', 'expectedPairingRevision'];
+  const revisionValid = value => Number.isSafeInteger(value) && value >= 0;
+  if (scopeKeys.some(key => Object.hasOwn(body, key)) &&
+      !(typeof body.expectedClassId === 'string' && OPAQUE_ID.test(body.expectedClassId) &&
+        revisionValid(body.expectedBindingRevision) && revisionValid(body.expectedPairingRevision))) return false;
+  if (Object.hasOwn(body, 'requireUnpaired') && (body.requireUnpaired !== true || !Object.hasOwn(body, 'expectedClassId'))) return false;
+  return UUID.test(body.requestId ?? '') && revisionValid(body.expectedRevision)
     && typeof body.enabled === 'boolean' && (body.secret === null || managementSecretValid(body.secret))
-    && Object.keys(body).every(k => ['requestId', 'expectedRevision', 'enabled', 'secret'].includes(k));
+    && Object.keys(body).every(k => ['requestId', 'expectedRevision', 'enabled', 'secret', 'requireUnpaired', ...scopeKeys].includes(k));
 }
 export function managementRequestDigest(body) {
   // A request log must not become a cheap password dictionary oracle.

@@ -28,7 +28,11 @@ export const schoolManagementRepository = {
 };
 
 export function createSchoolManagementService(base, repo=schoolManagementRepository) {
-  const publicCredential = row => ({configured:!!row,revision:row?.revision ?? 0,updatedAt:row?.updatedAt ?? null});
+  const admissionSettings = (row, binding) => ({
+    configured:!!row, revision:row?.revision ?? 0, updatedAt:row?.updatedAt ?? null,
+    enabled:binding.npepPairingEnabled, screenBindingId:binding.id, classId:binding.administrativeClassId,
+    bindingRevision:binding.npepBindingRevision, pairingRevision:binding.npepPairingRevision
+  });
   const publicPolicy = row => ({...row, allowLocalMicrophoneChange: row.allowLocalMicrophoneChange === true,
     microphonePolicyRevision: row.microphonePolicyRevision ?? row.revision});
   const publicInventory = row => row ? {...row, supportsLocalMicrophoneChange: row.supportsLocalMicrophoneChange === true,
@@ -36,7 +40,8 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
   async function audit(tx, schoolId, actorId, action, objectId) { await tx.npepAudit.create({data:{id:randomUUID(),schoolId,actorId,action,objectId}}); }
   return {
     read: (claims,schoolId,bindingId) => base.withScheduleAdmin(claims,schoolId,async tx => {
-      const b=await repo.binding(tx,schoolId,bindingId); return {...publicCredential(await repo.credential(tx,schoolId,b.administrativeClassId)),enabled:b.npepPairingEnabled,screenBindingId:b.id,classId:b.administrativeClassId};
+      const b=await repo.binding(tx,schoolId,bindingId);
+      return admissionSettings(await repo.credential(tx,schoolId,b.administrativeClassId), b);
     }),
     write: (claims,schoolId,bindingId,body) => {
       if(!managementWriteValid(body))fail(400,'INVALID_REQUEST');
@@ -44,15 +49,23 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
         const b=await repo.binding(tx,schoolId,bindingId), hash=managementRequestDigest(body);
         const previous=await repo.request(tx,schoolId,body.requestId);
         if(previous){if(previous.digest!==hash || previous.target!==bindingId)fail(409,'IDEMPOTENCY_CONFLICT');return previous.result;}
+        if (body.expectedClassId !== undefined) {
+          if (body.expectedClassId !== b.administrativeClassId || body.expectedBindingRevision !== b.npepBindingRevision)
+            fail(409,'BINDING_CHANGED');
+          if (body.expectedPairingRevision !== b.npepPairingRevision) fail(409,'REVISION_CONFLICT');
+        }
+        if (body.requireUnpaired && await tx.npepDevice.findFirst({
+          where:{screenBindingId:b.id,state:'ACTIVE',credentialExpiresAt:{gt:new Date()}}, select:{id:true}
+        })) fail(409,'BINDING_OCCUPIED');
         const current=await repo.credential(tx,schoolId,b.administrativeClassId);
         if((current?.revision ?? 0)!==body.expectedRevision)fail(409,'REVISION_CONFLICT');
         if(body.enabled && !current && body.secret===null)fail(409,'MANAGEMENT_NOT_CONFIGURED');
         let saved=current;
         if(body.secret!==null){if(body.expectedRevision>=Number.MAX_SAFE_INTEGER)fail(409,'REVISION_CONFLICT');saved={revision:body.expectedRevision+1,verifier:managementVerifier(body.secret),updatedAt:new Date().toISOString()};await repo.saveCredential(tx,schoolId,b.administrativeClassId,saved);}
         if(b.npepPairingRevision>=Number.MAX_SAFE_INTEGER)fail(409,'REVISION_CONFLICT');
-        await tx.classroomScreenBinding.update({where:{id:b.id},data:{npepPairingEnabled:body.enabled,npepPairingRevision:{increment:1}}});
+        const updated = await tx.classroomScreenBinding.update({where:{id:b.id},data:{npepPairingEnabled:body.enabled,npepPairingRevision:{increment:1}}});
         await tx.npepScreenPairingTicket.updateMany({where:{screenBindingId:b.id,state:'READY'},data:{state:'CANCELLED'}});
-        const result={...publicCredential(saved),enabled:body.enabled,screenBindingId:b.id,classId:b.administrativeClassId};
+        const result=admissionSettings(saved, updated);
         await repo.saveRequest(tx,schoolId,body.requestId,{target:bindingId,digest:hash,result});
         await audit(tx,schoolId,claims.accountId,'CLASS_MANAGEMENT_UPDATED',b.id);return result;
       });

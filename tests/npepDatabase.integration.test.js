@@ -48,7 +48,13 @@ test('N1 real HTTP/PostgreSQL pairing, lifecycle fencing and recovery gate', {sk
     const result = await response.json();
     assert.equal(response.headers.get('cache-control'), 'no-store');
     if (!response.ok && headers['X-NPEP-Version'] === '0.4') assert.equal(validateRuntime('errorEnvelope', result), true, 'N3 error shape');
-    else if (!response.ok && !['0.7', '0.8', '0.9', '0.18'].includes(result.protocolVersion)
+    else if (headers['X-NPEP-Version'] === '0.16') {
+      assert.equal(result.protocolVersion, '0.16');
+      if (!response.ok) {
+        assert.match(result.error.code, /^[A-Z][A-Z0-9_]+$/);
+        assert.equal(result.error.message, result.error.code);
+      }
+    } else if (!response.ok && !['0.7', '0.8', '0.9', '0.18'].includes(result.protocolVersion)
       && !['0.2', '0.6'].includes(headers['X-NPEP-Version']))
       assert.equal(validate('error', result), true, 'error must have the agreed public shape');
     if (headers['X-NPEP-Version'] === '0.7') assert.equal(result.protocolVersion, '0.7');

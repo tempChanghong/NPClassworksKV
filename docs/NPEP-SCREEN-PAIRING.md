@@ -2,6 +2,10 @@
 
 学校管理员预先开放某个有效班级大屏的网页配对；大屏网页用自己的登录凭据生成 8 位、10 分钟有效的一次性码。NPEduTools 输入后端地址和码后读取固定归属，在本机确认，管理员不必同时在线。旧桌面创建码／管理员批准流程继续支持。
 
+学校也可提前设置班级管理口令，让教室在 NPEduTools 内直接接入。口令在本班共用，每台大屏分别开放接入。学校互联配对与软件维护纳管分别授权。
+
+NPEduConsole 通过 NPEP 0.16 的 `GET /api/v2/npep/schools/:schoolId/class-management/:bindingId` 读取口令配置状态、班级归属和预授权状态。向同一路径提交时，`expectedRevision` 核对班级口令版本，`expectedClassId`、`expectedBindingRevision` 和 `expectedPairingRevision` 一起核对所选班级、大屏绑定和预授权版本。首次接入再传 `requireUnpaired: true`，让 KV 在写入事务内确认该屏仍空闲。已有口令时传 `secret: null` 即可只改变这台大屏的开关。发生冲突应刷新并重新核对。较早的客户端可以沿用原请求，较早的 KV 不返回这两项大屏版本。
+
 新增迁移：`20261002000000_npep_screen_pairing`。已有大屏的 `npepPairingEnabled` 默认 false；已有配对的 `approvalSource` 默认 ADMIN。先正常应用迁移并重新生成 Prisma，再升级三端；现有设备无需重新配对。
 
 接口前缀 `/api/v2/npep`，协议 `0.1`：

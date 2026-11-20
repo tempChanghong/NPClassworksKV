@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {managementVerifier, verifyManagementSecret} from '../domain/npep/schoolManagement.js';
+import {managementVerifier, managementWriteValid, verifyManagementSecret} from '../domain/npep/schoolManagement.js';
 import {createSchoolManagementService} from '../services/npepSchoolManagementService.js';
 
 function fixture() {
   const credentials=new Map(),requests=new Map(),equipment=new Map(),inventories=new Map(),audits=[];
   const d={id:randomUUID(),schoolId:'school',administrativeClassId:'class',serverInstanceId:randomUUID(),deploymentEpoch:randomUUID(),bindingRevision:1,sessionId:randomUUID(),statusEpoch:1};
   const context={identity:{serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,deviceId:d.id,bindingRevision:1,credentialGeneration:1},sessionId:d.sessionId,runId:randomUUID(),statusEpoch:1};
-  const b={id:'screen',administrativeClassId:'class',npepPairingRevision:0,npepPairingEnabled:false};
-  const tx={classroomScreenBinding:{update:async({data})=>{b.npepPairingEnabled=data.npepPairingEnabled;b.npepPairingRevision++;}},npepScreenPairingTicket:{updateMany:async()=>{}},
+  const b={id:'screen',administrativeClassId:'class',npepBindingRevision:1,npepPairingRevision:0,npepPairingEnabled:false};
+  const tx={classroomScreenBinding:{update:async({data})=>{b.npepPairingEnabled=data.npepPairingEnabled;b.npepPairingRevision++;return b;}},npepScreenPairingTicket:{updateMany:async()=>{}},
     npepAudit:{create:async x=>audits.push(x)},npepSessionReceipt:{findUnique:async()=>({deviceId:d.id,...context,expiresAt:new Date(Date.now()+60000)})}};
   const base={withScheduleAdmin:async(_c,_s,fn)=>fn(tx),withRuntimeDevice:async(_a,fn)=>fn(tx,d),withRuntimeAdmin:async(_c,_s,_id,fn)=>fn(tx,d)};
   const repo={binding:async()=>b,credential:async()=>credentials.get('class')??null,saveCredential:async(_t,_s,_c,x)=>credentials.set('class',x),
@@ -34,6 +34,47 @@ test('class must have a password before preauthorization; CAS, replay and reset 
   await f.service.write(claims,'school','screen',command({expectedRevision:1,secret:'new-password'}));
   const read=await f.service.read(claims,'school','screen');assert.equal(read.revision,2);assert(!Object.hasOwn(read,'verifier'));assert(!JSON.stringify(f.requests.values().next().value).includes('school-password'));
 });
+test('scoped admission settings require all three target fields, while older requests remain valid',()=>{
+  const target={expectedClassId:'class',expectedBindingRevision:1,expectedPairingRevision:0};
+  assert.ok(managementWriteValid(command()));
+  assert.ok(managementWriteValid(command(target)));
+  assert.ok(managementWriteValid(command({...target,requireUnpaired:true})));
+  assert.equal(managementWriteValid(command({requireUnpaired:true})),false);
+  assert.equal(managementWriteValid(command({...target,requireUnpaired:'true'})),false);
+  for (const key of Object.keys(target)) {
+    const partial=command(target); delete partial[key];
+    assert.equal(managementWriteValid(partial),false);
+  }
+  for (const invalid of [{expectedClassId:''},{expectedClassId:['class']},{expectedPairingRevision:-1},{expectedBindingRevision:1.5}])
+    assert.equal(managementWriteValid(command({...target,...invalid})),false);
+});
+
+test('a screen move or a newer direct-admission setting rejects an older Console form before any changes',async()=>{
+  const f=fixture();
+  const read=()=>f.service.read(claims,'school','screen');
+  const write=body=>f.service.write(claims,'school','screen',body);
+  const original=await read();
+  const from=snapshot=>command({expectedClassId:snapshot.classId,expectedBindingRevision:snapshot.bindingRevision,
+    expectedPairingRevision:snapshot.pairingRevision,expectedRevision:snapshot.revision});
+  const issued=from(original);
+  const saved=await write(issued);
+  assert.deepEqual(saved,await read());
+  assert.deepEqual(await write(issued),saved);
+  // An existing client toggles one screen without changing the shared class password.
+  await write(command({expectedRevision:saved.revision,secret:null,enabled:false}));
+  await assert.rejects(write(from(saved)),{code:'REVISION_CONFLICT'});
+  const current=await read();
+  assert.equal(current.enabled,false);
+  assert.equal(current.revision,saved.revision);
+  f.b.administrativeClassId='different-class';
+  await assert.rejects(write(from(current)),{code:'BINDING_CHANGED'});
+  f.b.administrativeClassId=current.classId; f.b.npepBindingRevision++;
+  await assert.rejects(write(from(current)),{code:'BINDING_CHANGED'});
+  assert.equal(f.credentials.get('class').revision,saved.revision);
+  assert.equal(f.requests.size,2);
+  assert.equal(f.audits.length,2);
+});
+
 test('device policy is authenticated scope and inventory must match the live session',async()=>{
   const f=fixture(),body=inventory(f);await f.service.observe({},body);
   assert.equal((await f.service.devicePolicy({})).identity.deviceId,f.d.id);
