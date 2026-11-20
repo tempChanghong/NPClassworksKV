@@ -23,9 +23,13 @@ export function managementRequestDigest(body) {
   const secret = body.secret === null ? null : pbkdf2Sync(body.secret, body.requestId, MANAGEMENT_ITERATIONS, 32, 'sha256').toString('base64');
   return digest({...body, secret});
 }
+export const equipmentEndpointValid = value => value === null || typeof value === 'string' &&
+  value.length > 0 && value.length <= 2048 && !/[\p{Cc}\p{Cf}]/u.test(value);
+
 export function equipmentWriteValid(body) {
   return body && UUID.test(body.requestId ?? '') && Number.isSafeInteger(body.expectedRevision) && body.expectedRevision >= 0
-    && typeof body.locked === 'boolean' && [body.microphoneId, body.cameraId].every(v => v === null || typeof v === 'string' && v.length > 0 && v.length <= 2048 && !/[\p{Cc}\p{Cf}]/u.test(v))
-    && Object.keys(body).every(k => ['requestId','expectedRevision','locked','microphoneId','cameraId'].includes(k));
+    && typeof body.locked === 'boolean' && [body.microphoneId, body.cameraId].every(equipmentEndpointValid)
+    && (!Object.hasOwn(body, 'allowLocalMicrophoneChange') || typeof body.allowLocalMicrophoneChange === 'boolean')
+    && Object.keys(body).every(k => ['requestId','expectedRevision','locked','microphoneId','cameraId','allowLocalMicrophoneChange'].includes(k));
 }
 export const bindingIdValid = id => OPAQUE_ID.test(id ?? '');

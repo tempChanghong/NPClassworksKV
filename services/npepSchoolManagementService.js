@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {fail, digest, UUID} from '../domain/npep/wire.js';
-import {managementVerifier, managementRequestDigest, managementWriteValid, equipmentWriteValid} from '../domain/npep/schoolManagement.js';
+import {managementVerifier, managementRequestDigest, managementWriteValid, equipmentEndpointValid, equipmentWriteValid} from '../domain/npep/schoolManagement.js';
 
 export const schoolManagementRepository = {
   async binding(tx, schoolId, id) {
@@ -29,6 +29,9 @@ export const schoolManagementRepository = {
 
 export function createSchoolManagementService(base, repo=schoolManagementRepository) {
   const publicCredential = row => ({configured:!!row,revision:row?.revision ?? 0,updatedAt:row?.updatedAt ?? null});
+  const publicPolicy = row => ({...row, allowLocalMicrophoneChange: row.allowLocalMicrophoneChange === true});
+  const publicInventory = row => row ? {...row, supportsLocalMicrophoneChange: row.supportsLocalMicrophoneChange === true,
+    localMicrophoneOverride: row.localMicrophoneOverride ?? null} : null;
   async function audit(tx, schoolId, actorId, action, objectId) { await tx.npepAudit.create({data:{id:randomUUID(),schoolId,actorId,action,objectId}}); }
   return {
     read: (claims,schoolId,bindingId) => base.withScheduleAdmin(claims,schoolId,async tx => {
@@ -53,23 +56,53 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
         await audit(tx,schoolId,claims.accountId,'CLASS_MANAGEMENT_UPDATED',b.id);return result;
       });
     },
-    devicePolicy: auth => base.withRuntimeDevice(auth,async(tx,d)=>({identity:{serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,deviceId:d.id,bindingRevision:d.bindingRevision,credentialGeneration:1},credential:await repo.credential(tx,d.schoolId,d.administrativeClassId),equipment:await repo.equipment(tx,d.id)})),
-    equipment: (claims,schoolId,deviceId) => base.withRuntimeAdmin(claims,schoolId,deviceId,async(tx,d)=>({policy:await repo.equipment(tx,d.id),inventory:await repo.inventory(tx,d.id)})),
+    devicePolicy: auth => base.withRuntimeDevice(auth,async(tx,d)=>({identity:{serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,deviceId:d.id,bindingRevision:d.bindingRevision,credentialGeneration:1},credential:await repo.credential(tx,d.schoolId,d.administrativeClassId),equipment:publicPolicy(await repo.equipment(tx,d.id))})),
+    equipment: (claims,schoolId,deviceId) => base.withRuntimeAdmin(claims,schoolId,deviceId,async(tx,d)=>({
+      policy:publicPolicy(await repo.equipment(tx,d.id)),inventory:publicInventory(await repo.inventory(tx,d.id))})),
     setEquipment: (claims,schoolId,deviceId,body) => {
       if(!equipmentWriteValid(body))fail(400,'INVALID_REQUEST');
       return base.withRuntimeAdmin(claims,schoolId,deviceId,async(tx,d)=>{
         const hash=digest(body), previous=await repo.request(tx,schoolId,body.requestId);
-        if(previous){if(previous.target!==deviceId || previous.digest!==hash)fail(409,'IDEMPOTENCY_CONFLICT');return previous.result;}
+        if(previous){if(previous.target!==deviceId || previous.digest!==hash)fail(409,'IDEMPOTENCY_CONFLICT');return publicPolicy(previous.result);}
         const old=await repo.equipment(tx,d.id), inventory=await repo.inventory(tx,d.id);
         if(old.revision!==body.expectedRevision || old.revision>=Number.MAX_SAFE_INTEGER)fail(409,'REVISION_CONFLICT');
-        if(!inventory || !Number.isFinite(Date.parse(inventory.receivedAt)) || Date.now()-Date.parse(inventory.receivedAt)<0 || Date.now()-Date.parse(inventory.receivedAt)>60000)fail(409,'EQUIPMENT_INVENTORY_STALE');
-        for(const [key,list] of [['microphoneId','microphones'],['cameraId','cameras']])if(body[key]!==null && !inventory[list].some(x=>x.id===body[key]))fail(409,'EQUIPMENT_UNAVAILABLE');
-        const result={revision:old.revision+1,microphoneId:body.microphoneId,cameraId:body.cameraId,locked:body.locked,updatedAt:new Date().toISOString()};
-        await repo.saveEquipment(tx,d.id,result);await repo.saveRequest(tx,schoolId,body.requestId,{target:deviceId,digest:hash,result});await audit(tx,schoolId,claims.accountId,'EQUIPMENT_POLICY_UPDATED',d.id);return result;
+        const wasAllowed = old.allowLocalMicrophoneChange === true;
+        const allowLocalMicrophoneChange = body.allowLocalMicrophoneChange ?? wasAllowed;
+        const permissionOnly = wasAllowed !== allowLocalMicrophoneChange && old.locked === body.locked &&
+          old.microphoneId === body.microphoneId && old.cameraId === body.cameraId;
+        // A school can withdraw an existing grant even while the device is offline.
+        if (!permissionOnly || allowLocalMicrophoneChange) {
+          const age = Date.now() - Date.parse(inventory?.receivedAt);
+          if (!Number.isFinite(age) || age < 0 || age > 60000) fail(409,'EQUIPMENT_INVENTORY_STALE');
+        }
+        if (!permissionOnly) {
+          const micChanged = body.microphoneId !== old.microphoneId;
+          const cameraChanged = body.cameraId !== old.cameraId;
+          const lockChanged = body.locked !== old.locked;
+          // Republishing the same microphone ends a local override. An unchanged,
+          // unplugged camera must not prevent publishing a valid microphone.
+          if (body.microphoneId !== null && (micChanged || lockChanged || !cameraChanged) &&
+              !inventory.microphones.some(item => item.id === body.microphoneId)) fail(409,'EQUIPMENT_UNAVAILABLE');
+          if (body.cameraId !== null && (cameraChanged || lockChanged || body.microphoneId === null) &&
+              !inventory.cameras.some(item => item.id === body.cameraId)) fail(409,'EQUIPMENT_UNAVAILABLE');
+        }
+        if (allowLocalMicrophoneChange && !wasAllowed) {
+          if (!body.locked) fail(409,'LOCAL_MICROPHONE_CHANGE_UNAVAILABLE');
+          if (inventory.supportsLocalMicrophoneChange !== true) fail(409,'LOCAL_MICROPHONE_CHANGE_UNSUPPORTED');
+        }
+        const result={revision:old.revision+1,microphoneId:body.microphoneId,cameraId:body.cameraId,locked:body.locked,
+          allowLocalMicrophoneChange,updatedAt:new Date().toISOString()};
+        await repo.saveEquipment(tx,d.id,result);
+        await repo.saveRequest(tx,schoolId,body.requestId,{target:deviceId,digest:hash,result});
+        await audit(tx,schoolId,claims.accountId,'EQUIPMENT_POLICY_UPDATED',d.id);
+        if (allowLocalMicrophoneChange !== wasAllowed) {
+          await audit(tx,schoolId,claims.accountId,allowLocalMicrophoneChange ? 'LOCAL_MICROPHONE_CHANGE_ALLOWED' : 'LOCAL_MICROPHONE_CHANGE_DISABLED',d.id);
+        }
+        return result;
       });
     },
     observe: (auth,body) => base.withRuntimeDevice(auth,async(tx,d)=>{
-      const keys=['requestId','context','sequence','microphones','cameras','unlocked','appliedRevision','credentialRevision','selectedMicrophoneId','selectedCameraId','error'];
+      const keys=['requestId','context','sequence','microphones','cameras','unlocked','appliedRevision','credentialRevision','selectedMicrophoneId','selectedCameraId','error','supportsLocalMicrophoneChange','localMicrophoneOverride'];
       if(!body || Object.keys(body).some(k=>!keys.includes(k)) || !UUID.test(body.requestId ?? '') || !UUID.test(body.context?.sessionId ?? '') || !UUID.test(body.context?.runId ?? '') || !Number.isSafeInteger(body.context?.statusEpoch) || body.context.statusEpoch < 1 || Object.keys(body.context).some(k=>!['identity','sessionId','runId','statusEpoch'].includes(k)))fail(400,'INVALID_REQUEST');
       if(digest(body.context?.identity)!==digest({serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,deviceId:d.id,bindingRevision:d.bindingRevision,credentialGeneration:1}))fail(409,'SESSION_SUPERSEDED');
       const session=await tx.npepSessionReceipt.findUnique({where:{sessionId:body.context?.sessionId}});
@@ -77,13 +110,19 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
       if(!Number.isSafeInteger(body.sequence) || body.sequence<=0 || !Array.isArray(body.microphones) || !Array.isArray(body.cameras) || body.microphones.length>128 || body.cameras.length>128)fail(400,'INVALID_REQUEST');
       for(const item of [...body.microphones,...body.cameras])if(!item || typeof item.id!=='string'||item.id.length>2048||!item.id.length||typeof item.name!=='string'||item.name.length>512||!item.name.length||/[\p{Cc}\p{Cf}]/u.test(item.id+item.name)||Object.keys(item).some(k=>!['id','name'].includes(k)))fail(400,'INVALID_REQUEST');
       for(const list of [body.microphones,body.cameras])if(new Set(list.map(x=>x.id)).size!==list.length)fail(400,'INVALID_REQUEST');
-      for(const key of ['selectedMicrophoneId','selectedCameraId'])if(body[key]!==null && (typeof body[key]!=='string'||!body[key].length||body[key].length>2048||/[\p{Cc}\p{Cf}]/u.test(body[key])))fail(400,'INVALID_REQUEST');
+      for(const key of ['selectedMicrophoneId','selectedCameraId'])if(!equipmentEndpointValid(body[key]))fail(400,'INVALID_REQUEST');
+      if (Object.hasOwn(body,'supportsLocalMicrophoneChange') && typeof body.supportsLocalMicrophoneChange !== 'boolean') fail(400,'INVALID_REQUEST');
+      if (Object.hasOwn(body,'localMicrophoneOverride') && (!equipmentEndpointValid(body.localMicrophoneOverride) ||
+          (body.localMicrophoneOverride !== null && body.supportsLocalMicrophoneChange !== true))) fail(400,'INVALID_REQUEST');
       if(body.error!==null && (typeof body.error!=='string'||!/^[_A-Z0-9]{1,100}$/.test(body.error)))fail(400,'INVALID_REQUEST');
       const policy=await repo.equipment(tx,d.id), old=await repo.inventory(tx,d.id), same=old?.context?.sessionId===body.context.sessionId;
       if(same && body.sequence<old.sequence)fail(409,'SEQUENCE_CONFLICT');
       if(same && body.sequence===old.sequence){if(old.digest!==digest(body))fail(409,'SEQUENCE_CONFLICT');return {confirmed:true,revision:policy.revision};}
       if(typeof body.unlocked!=='boolean'||!Number.isSafeInteger(body.appliedRevision)||body.appliedRevision<0||!Number.isSafeInteger(body.credentialRevision)||body.credentialRevision<0)fail(400,'INVALID_REQUEST');
       if(body.unlocked && !old?.unlocked)await audit(tx,d.schoolId,null,'EQUIPMENT_LOCALLY_UNLOCKED',d.id);
+      if ((body.localMicrophoneOverride ?? null) !== (old?.localMicrophoneOverride ?? null)) {
+        await audit(tx,d.schoolId,null,body.localMicrophoneOverride ? 'LOCAL_MICROPHONE_OVERRIDE_REPORTED' : 'LOCAL_MICROPHONE_OVERRIDE_CLEARED',d.id);
+      }
       await repo.saveInventory(tx,d.id,{...body,digest:digest(body),receivedAt:new Date().toISOString()});return {confirmed:true,revision:policy.revision};
     }),
   };

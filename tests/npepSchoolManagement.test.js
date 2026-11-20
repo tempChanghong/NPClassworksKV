@@ -63,3 +63,88 @@ test('remote selection only uses fresh inventory and exact device IDs; it acknow
   f.inventories.get(f.d.id).receivedAt='invalid';
   await assert.rejects(f.service.setEquipment(claims,'school',f.d.id,{...body,requestId:randomUUID(),expectedRevision:1}),{code:'EQUIPMENT_INVENTORY_STALE'});
 });
+
+const equipmentCommand = (expectedRevision, changes = {}) => ({
+  requestId: randomUUID(), expectedRevision, locked: true, microphoneId: 'mic', cameraId: 'cam', ...changes,
+});
+
+test('old policies and receipts default to no local permission or override', async () => {
+  const f = fixture();
+  const read = () => f.service.equipment(claims, 'school', f.d.id);
+  assert.equal((await read()).policy.allowLocalMicrophoneChange, false);
+  assert.equal((await read()).inventory, null);
+  assert.equal((await f.service.devicePolicy({})).equipment.allowLocalMicrophoneChange, false);
+  await f.service.observe({}, inventory(f));
+  const snapshot = await read();
+  assert.equal(snapshot.inventory.supportsLocalMicrophoneChange, false);
+  assert.equal(snapshot.inventory.localMicrophoneOverride, null);
+  await assert.rejects(f.service.setEquipment(claims, 'school', f.d.id,
+    equipmentCommand(0, {allowLocalMicrophoneChange:true})), {code:'LOCAL_MICROPHONE_CHANGE_UNSUPPORTED'});
+  assert.equal((await read()).policy.revision, 0);
+  assert.equal(f.audits.length, 0);
+});
+
+test('consent and override reports preserve retries, old editor compatibility and explicit re-selection', async () => {
+  const f = fixture();
+  const send = body => f.service.setEquipment(claims, 'school', f.d.id, body);
+  const get = () => f.service.equipment(claims, 'school', f.d.id);
+  await f.service.observe({}, inventory(f, {supportsLocalMicrophoneChange:true, localMicrophoneOverride:null}));
+  await assert.rejects(send(equipmentCommand(0, {locked:false,allowLocalMicrophoneChange:true})),
+    {code:'LOCAL_MICROPHONE_CHANGE_UNAVAILABLE'});
+  const grant = equipmentCommand(0, {allowLocalMicrophoneChange:true});
+  assert.equal((await send(grant)).revision, 1);
+  await send(grant);
+  await assert.rejects(send({...grant,allowLocalMicrophoneChange:false}), {code:'IDEMPOTENCY_CONFLICT'});
+  await assert.rejects(send(equipmentCommand(0)), {code:'REVISION_CONFLICT'});
+  assert.equal((await f.service.devicePolicy({})).equipment.allowLocalMicrophoneChange, true);
+  const updated = inventory(f, {sequence:2, supportsLocalMicrophoneChange:true, localMicrophoneOverride:'backup',
+    selectedMicrophoneId:'backup', appliedRevision:1, microphones:[{id:'mic',name:'A'},{id:'backup',name:'B'}],
+    selectedCameraId:null, cameras:[]});
+  await f.service.observe({}, updated);
+  await f.service.observe({}, updated);
+  assert.equal((await get()).inventory.localMicrophoneOverride, 'backup');
+  assert.equal((await get()).policy.microphoneId, 'mic');
+  assert.equal((await get()).inventory.unlocked, false);
+  const reselected = await send(equipmentCommand(1));
+  assert.equal(reselected.allowLocalMicrophoneChange, true);
+  assert.equal(reselected.cameraId, 'cam');
+  assert.equal(reselected.revision, 2);
+  assert.equal((await get()).inventory.appliedRevision, 1);
+  assert.equal((await get()).inventory.localMicrophoneOverride, 'backup');
+  await f.service.observe({}, inventory(f, {sequence:3,supportsLocalMicrophoneChange:true,localMicrophoneOverride:null,appliedRevision:2}));
+  assert.equal((await get()).inventory.localMicrophoneOverride, null);
+  const actions = f.audits.map(row => row.data.action);
+  assert.deepEqual(actions, ['EQUIPMENT_POLICY_UPDATED', 'LOCAL_MICROPHONE_CHANGE_ALLOWED', 'LOCAL_MICROPHONE_OVERRIDE_REPORTED',
+    'EQUIPMENT_POLICY_UPDATED', 'LOCAL_MICROPHONE_OVERRIDE_CLEARED']);
+});
+
+test('grant can preserve missing configured endpoints; pure revocation can be queued offline', async () => {
+  const f = fixture();
+  const send = body => f.service.setEquipment(claims, 'school', f.d.id, body);
+  await f.service.observe({}, inventory(f));
+  await send(equipmentCommand(0));
+  await f.service.observe({}, inventory(f, {sequence:2, supportsLocalMicrophoneChange:true,
+    microphones:[], cameras:[], error:'EQUIPMENT_UNAVAILABLE'}));
+  assert.equal((await send(equipmentCommand(1, {allowLocalMicrophoneChange:true}))).allowLocalMicrophoneChange, true);
+  await assert.rejects(send(equipmentCommand(2)), {code:'EQUIPMENT_UNAVAILABLE'});
+  f.inventories.clear();
+  await assert.rejects(send(equipmentCommand(2, {allowLocalMicrophoneChange:false, microphoneId:null})), {code:'EQUIPMENT_INVENTORY_STALE'});
+  assert.equal((await send(equipmentCommand(2, {allowLocalMicrophoneChange:false}))).allowLocalMicrophoneChange, false);
+  assert.equal(f.audits.at(-1).data.action, 'LOCAL_MICROPHONE_CHANGE_DISABLED');
+  await assert.rejects(send(equipmentCommand(3, {allowLocalMicrophoneChange:true})), {code:'EQUIPMENT_INVENTORY_STALE'});
+});
+
+test('new capability and local endpoint fields are strict, observations never grant access', async () => {
+  const f = fixture();
+  for (const value of [null, 0, 'true']) {
+    await assert.rejects(f.service.observe({}, inventory(f, {supportsLocalMicrophoneChange:value})), {code:'INVALID_REQUEST'});
+    assert.throws(() => f.service.setEquipment(claims, 'school', f.d.id, equipmentCommand(0, {allowLocalMicrophoneChange:value})),
+      {code:'INVALID_REQUEST'});
+  }
+  for (const value of ['', 'b'.repeat(2049), 1, {}, 'control\n']) {
+    await assert.rejects(f.service.observe({}, inventory(f, {supportsLocalMicrophoneChange:true,localMicrophoneOverride:value})), {code:'INVALID_REQUEST'});
+  }
+  await assert.rejects(f.service.observe({}, inventory(f, {localMicrophoneOverride:'backup'})), {code:'INVALID_REQUEST'});
+  await f.service.observe({}, inventory(f, {supportsLocalMicrophoneChange:true,localMicrophoneOverride:'backup'}));
+  assert.equal((await f.service.devicePolicy({})).equipment.allowLocalMicrophoneChange, false);
+});
