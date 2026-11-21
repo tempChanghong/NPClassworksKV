@@ -1,5 +1,7 @@
 import {prisma} from "../utils/prisma.js";
 import bcrypt from "bcrypt";
+import {lockSchoolManagement} from "./schoolOwnerPolicy.js";
+import {applyTermClonePlan, assertTermCloneTargetAvailable, readTermClonePlan} from "./termClonePlan.js";
 import {organizationWorkspaceConflicts} from "./organizationWorkspacePolicy.js";
 import {validateOrganizationImport} from "../domain/organizationImport.js";
 import {
@@ -265,191 +267,15 @@ export async function setAcademicTermStatus({accountId, termId, status}) {
 }
 
 export async function cloneAcademicTerm({accountId, sourceTermId, target}) {
-    const source = await prisma.academicTerm.findUnique({
-        where: {id: sourceTermId},
-        include: {
-            grades: {include: {leaderships: {where: {isActive: true}}}},
-            workspaces: {
-                include: {
-                    subjectRules: true,
-                    sourceClasses: true,
-                    members: true,
-                    teachingAssignments: {where: {isActive: true}},
-                    leaderships: {where: {isActive: true}},
-                    pendingInvitations: {where: {claimedAt: null}},
-                },
-            },
-        },
-    });
+    const source = await prisma.academicTerm.findUnique({where: {id: sourceTermId}, select: {schoolId: true}});
     if (!source) throw authorizationError("源学期不存在", "TERM_NOT_FOUND", 404);
-    await assertSchoolManager(accountId, source.schoolId);
-
-    const academicYear = Number(target?.academicYear);
-    const semester = Number(target?.semester);
-    const name = typeof target?.name === "string" ? target.name.trim() : "";
-    if (
-        !name ||
-        !Number.isInteger(academicYear) || academicYear < 2000 || academicYear > 2200 ||
-        !Number.isInteger(semester) || semester < 1 || semester > 3
-    ) {
-        throw authorizationError("需要有效的目标学期名称、学年和学期序号", "INVALID_TARGET_TERM", 400);
-    }
-    for (const field of ["startsAt", "endsAt"]) {
-        if (target?.[field] && Number.isNaN(Date.parse(target[field]))) {
-            throw authorizationError(`${field}不是有效日期`, "INVALID_TARGET_TERM_DATE", 400, {field});
-        }
-    }
-
-    const existing = await prisma.academicTerm.findUnique({
-        where: {schoolId_academicYear_semester: {schoolId: source.schoolId, academicYear, semester}},
-    });
-    if (existing) {
-        throw authorizationError("目标学期已经存在", "TARGET_TERM_EXISTS", 409, {termId: existing.id});
-    }
-
-    const transitionMode = target?.transitionMode === true;
-    const carry = {
-        workspaceMembers: target?.carryWorkspaceMembers !== false,
-        teachingAssignments: transitionMode ? target?.carryTeachingAssignments !== false : true,
-        leaderships: transitionMode ? target?.carryLeaderships !== false : true,
-        pendingInvitations: transitionMode ? target?.carryPendingInvitations === true : true,
-    };
-
-    return prisma.$transaction(async (tx) => {
-        const newTerm = await tx.academicTerm.create({
-            data: {
-                schoolId: source.schoolId,
-                name,
-                academicYear,
-                semester,
-                startsAt: toDateOrNull(target.startsAt),
-                endsAt: toDateOrNull(target.endsAt),
-                status: "DRAFT",
-            },
-        });
-
-        const gradeIdMap = new Map();
-        for (const grade of source.grades) {
-            const cloned = await tx.grade.create({
-                data: {
-                    termId: newTerm.id,
-                    code: grade.code,
-                    name: grade.name,
-                    sortOrder: grade.sortOrder,
-                },
-            });
-            gradeIdMap.set(grade.id, cloned.id);
-            if (carry.leaderships && grade.leaderships.length > 0) {
-                await tx.gradeLeadership.createMany({
-                    data: grade.leaderships.map((leadership) => ({
-                        gradeId: cloned.id,
-                        accountId: leadership.accountId,
-                        position: leadership.position,
-                        isActive: leadership.isActive,
-                    })),
-                });
-            }
-        }
-
-        const workspaceIdMap = new Map();
-        for (const workspace of source.workspaces) {
-            const cloned = await tx.workspace.create({
-                data: {
-                    termId: newTerm.id,
-                    gradeId: workspace.gradeId ? gradeIdMap.get(workspace.gradeId) : null,
-                    subjectId: workspace.subjectId,
-                    name: workspace.name,
-                    code: workspace.code,
-                    type: workspace.type,
-                    isActive: workspace.isActive,
-                    isStudentSelectable: workspace.isStudentSelectable,
-                },
-            });
-            workspaceIdMap.set(workspace.id, cloned.id);
-        }
-
-        for (const workspace of source.workspaces) {
-            const clonedWorkspaceId = workspaceIdMap.get(workspace.id);
-            if (workspace.subjectRules.length > 0) {
-                await tx.administrativeClassSubject.createMany({
-                    data: workspace.subjectRules.map((rule) => ({
-                        administrativeClassId: clonedWorkspaceId,
-                        subjectId: rule.subjectId,
-                        deliveryMode: rule.deliveryMode,
-                        isCompulsory: rule.isCompulsory,
-                    })),
-                });
-            }
-            if (workspace.sourceClasses.length > 0) {
-                await tx.workspaceSourceClass.createMany({
-                    data: workspace.sourceClasses.map((relation) => ({
-                        workspaceId: clonedWorkspaceId,
-                        administrativeClassId: workspaceIdMap.get(relation.administrativeClassId),
-                    })),
-                });
-            }
-            if (carry.workspaceMembers && workspace.members.length > 0) {
-                await tx.workspaceMember.createMany({
-                    data: workspace.members.map((member) => ({
-                        workspaceId: clonedWorkspaceId,
-                        accountId: member.accountId,
-                        role: member.role,
-                    })),
-                });
-            }
-            if (carry.teachingAssignments && workspace.teachingAssignments.length > 0) {
-                await tx.teachingAssignment.createMany({
-                    data: workspace.teachingAssignments.map((assignment) => ({
-                        workspaceId: clonedWorkspaceId,
-                        subjectId: assignment.subjectId,
-                        accountId: assignment.accountId,
-                        position: assignment.position,
-                        isActive: assignment.isActive,
-                    })),
-                });
-            }
-            if (carry.leaderships && workspace.type === "ADMIN_CLASS" && workspace.leaderships.length > 0) {
-                await tx.administrativeClassLeadership.createMany({
-                    data: workspace.leaderships.map((leadership) => ({
-                        administrativeClassId: clonedWorkspaceId,
-                        accountId: leadership.accountId,
-                        position: leadership.position,
-                        isActive: leadership.isActive,
-                    })),
-                });
-            }
-            if (carry.pendingInvitations && workspace.pendingInvitations.length > 0) {
-                await tx.workspaceMemberInvite.createMany({
-                    data: workspace.pendingInvitations.map((invitation) => ({
-                        workspaceId: clonedWorkspaceId,
-                        email: invitation.email,
-                        normalizedEmail: invitation.normalizedEmail,
-                        role: invitation.role,
-                        invitedByAccountId: invitation.invitedByAccountId,
-                    })),
-                });
-            }
-        }
-
-        return {
-            id: newTerm.id,
-            name: newTerm.name,
-            status: newTerm.status,
-            grades: gradeIdMap.size,
-            workspaces: workspaceIdMap.size,
-            pendingInvitations: source.workspaces.reduce(
-                (total, workspace) => total + (carry.pendingInvitations ? workspace.pendingInvitations.length : 0),
-                0,
-            ),
-            teachingAssignments: source.workspaces.reduce(
-                (total, workspace) => total + (carry.teachingAssignments ? workspace.teachingAssignments.length : 0),
-                0,
-            ),
-            leaderships: carry.leaderships
-                ? source.grades.reduce((sum, grade) => sum + grade.leaderships.length, 0) +
-                    source.workspaces.reduce((sum, workspace) => sum + workspace.leaderships.length, 0)
-                : 0,
-            carry,
-        };
+    return prisma.$transaction(async tx => {
+        await lockSchoolManagement(tx, accountId, source.schoolId);
+        const plan = await readTermClonePlan(tx, sourceTermId, target);
+        await assertTermCloneTargetAvailable(tx, plan);
+        const {id, name, status} = await applyTermClonePlan(tx, plan);
+        const {grades, workspaces, pendingInvitations, teachingAssignments, gradeLeaderships, classLeaderships} = plan.counts;
+        return {id, name, status, grades, workspaces, pendingInvitations, teachingAssignments,
+            leaderships: gradeLeaderships + classLeaderships, carry: plan.carry};
     }, {timeout: 30000});
 }

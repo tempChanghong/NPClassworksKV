@@ -31,6 +31,8 @@ import {
     listSchoolLocalAccounts,
     updateManagedLocalAccount,
 } from "../../services/localAccountService.js";
+import {commitTermDraft, getTermDraftReceipt, getTermPreparation, getTermPreparationCheck, previewTermDraft}
+    from "../../services/termPreparationService.js";
 import {commitCurrentCourseGroup, getCurrentCourseGroupReceipt, getCurrentCourseGroups, previewCurrentCourseGroup}
     from "../../services/currentCourseGroupsService.js";
 import {createManagedTeacher, getManagedTeacherReceipt, listManagedTeachers, updateManagedTeacher}
@@ -575,6 +577,7 @@ router.get("/schools/:schoolId/management-overview/current", errors.catchAsync(a
         staffActions: req.query.staffActions === "1",
         teacherAccountActions: req.query.teacherAccountActions === "1",
         courseGroupActions: req.query.courseGroupActions === "1",
+        termPreparation: req.query.termPreparation === "1",
     });
     return res.json(errors.createSuccessResponse(overview));
 }));
@@ -900,6 +903,22 @@ router.post("/terms/:termId/clone", errors.catchAsync(async (req, res) => {
     });
     return res.status(201).json(errors.createSuccessResponse(term, "学期结构复制成功"));
 }));
+
+const termPreparationPath = "/schools/:schoolId/term-preparation";
+function termPreparationOperation(operation) {
+    return errors.catchAsync(async (req, res) => {
+        res.set("Cache-Control", "private, no-store");
+        res.vary("Authorization");
+        const value = await operation({accountId: res.locals.account.id, schoolId: req.params.schoolId,
+            termId: req.params.termId, requestId: req.params.requestId, input: req.body});
+        return res.json(errors.createSuccessResponse(value));
+    });
+}
+router.get(termPreparationPath, termPreparationOperation(getTermPreparation));
+router.post(termPreparationPath + "/preview", termPreparationOperation(previewTermDraft));
+router.post(termPreparationPath, termPreparationOperation(commitTermDraft));
+router.get(termPreparationPath + "/receipts/:requestId", termPreparationOperation(getTermDraftReceipt));
+router.get(termPreparationPath + "/drafts/:termId/check", termPreparationOperation(getTermPreparationCheck));
 
 router.post("/terms/:termId/transition/preview", errors.catchAsync(async (req, res) => {
     const preview = await previewAcademicTermTransition({

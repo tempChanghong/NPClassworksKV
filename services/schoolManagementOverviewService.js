@@ -81,7 +81,7 @@ function nativeObservation(screen, devices, config, now) {
         ? "UNKNOWN" : "AWAITING_REPORT");
 }
 
-async function verifiedDeployment(client, deployment) {
+export async function verifiedDeployment(client, deployment) {
     try {
         const config = deployment();
         await assertDeployment(client, config);
@@ -210,17 +210,18 @@ function appendScreenDiagnostics(diagnostics, screen, runtimeStatus) {
 }
 
 // The web contract and archived-term review continue to use the existing endpoint.
-export async function getSchoolManagementOverview({managerAccountId, schoolId, termId, deployment = readDeployment}) {
-    return prisma.$transaction(async client => {
+export async function getSchoolManagementOverview({managerAccountId, schoolId, termId, deployment = readDeployment}, existingClient = null) {
+    const read = async client => {
         await assertSchoolManager(managerAccountId, schoolId, client);
         const term = await client.academicTerm.findFirst({where: {schoolId, ...(termId ? {id: termId} : {status: "ACTIVE"})}});
         if (!term) throw authorizationError("学校尚无可用学期", "TERM_NOT_FOUND", 404);
         return readTerm(client, {managerAccountId, schoolId}, term, deployment, new Date());
-    }, {isolationLevel: "RepeatableRead", timeout: 15000});
+    };
+    return existingClient ? read(existingClient) : prisma.$transaction(read, {isolationLevel: "RepeatableRead", timeout: 15000});
 }
 
 export async function getCurrentSchoolManagementOverview({managerAccountId, schoolId, staffActions = false,
-    teacherAccountActions = false, courseGroupActions = false, deployment = readDeployment}) {
+    teacherAccountActions = false, courseGroupActions = false, termPreparation = false, deployment = readDeployment}) {
     return prisma.$transaction(async client => {
         await assertSchoolManager(managerAccountId, schoolId, client);
         const [school, term] = await Promise.all([
@@ -229,8 +230,9 @@ export async function getCurrentSchoolManagementOverview({managerAccountId, scho
         ]);
         const generatedAt = new Date(), adminUrl = schoolManagementAdminUrl();
         if (!term) return {school, term: null, counts: {grades: 0, administrativeClasses: 0, screens: 0}, screens: [],
-            tasks: [diagnostic("TERM", "ERROR", "NO_ACTIVE_TERM", "学校当前没有启用学期。请在网页学校管理的「学期」核对。",
-                {targetTab: "terms", action: "OPEN_WEB"})], generatedAt, adminUrl};
+            tasks: [diagnostic("TERM", "ERROR", "NO_ACTIVE_TERM", termPreparation ? "学校当前没有启用学期，可在学期管理核对草稿和初始化入口。" :
+                "学校当前没有启用学期。请在网页学校管理的「学期」核对。",
+                {targetTab: "terms", action: termPreparation ? "OPEN_TERM_PREPARATION" : "OPEN_WEB"})], generatedAt, adminUrl};
         const result = await readTerm(client, {managerAccountId, schoolId}, term, deployment, generatedAt, true);
         const {grades, administrativeClasses, screens} = result.summary;
         const accountIds = teacherAccountActions ? [...new Set(result.diagnostics.filter(item => item.source === "ACCOUNT")
