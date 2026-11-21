@@ -377,6 +377,22 @@ model TermActivationReceipt {
   @@index([schoolId, termId, createdAt])
 }
 
+model TermScreenPlacement {
+  schoolId      String   @db.VarChar(191)
+  requestId     String   @db.Uuid
+  actorId       String   @db.VarChar(191)
+  termId        String   @db.VarChar(191)
+  bindingId     String   @db.VarChar(191)
+  fromClassId   String   @db.VarChar(191)
+  targetClassId String   @db.VarChar(191)
+  targetClass   Json     @db.JsonB
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  digest        String   @db.Char(64)
+
+  @@id([schoolId, requestId])
+  @@unique([schoolId, termId, bindingId])
+}
+
 model CurrentCourseGroupReceipt {
   schoolId  String @db.VarChar(191)
   requestId String @db.Uuid

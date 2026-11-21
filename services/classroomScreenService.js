@@ -40,6 +40,10 @@ function tokenHash(token) {
     return createHash("sha256").update(token).digest("hex");
 }
 
+export function rotateClassroomScreenCredential() {
+    return {credentialVersion: {increment: 1}, tokenHash: tokenHash(randomBytes(32).toString("base64url"))};
+}
+
 function publicScreenBinding(binding) {
     if (!binding) return binding;
     const {tokenHash: _tokenHash, pinHash: _pinHash, ...safeBinding} = binding;
@@ -222,18 +226,14 @@ export async function updateClassroomScreenAccount({
         data.credentialVersion = {increment: 1};
     }
     if (isActive !== undefined) data.isActive = Boolean(isActive);
-    if (data.pinHash || (data.loginCode !== undefined && data.loginCode !== binding.loginCode)
-        || (data.administrativeClassId !== undefined && data.administrativeClassId !== binding.administrativeClassId)) {
-        data.credentialVersion = {increment: 1};
-        data.tokenHash = tokenHash(randomBytes(32).toString("base64url"));
-    }
-
-    const update = client => client.classroomScreenBinding.update({
-        where: {id: bindingId},
-        data,
-        include: screenInclude,
+    const updated = await withScreenDestination(managerAccountId, schoolId, administrativeClassId, async tx => {
+        const current = await tx.classroomScreenBinding.findFirst({where: {id: bindingId, schoolId}});
+        if (!current) throw screenError("大屏绑定不存在", "SCREEN_BINDING_NOT_FOUND", 404);
+        if (data.pinHash || (data.loginCode !== undefined && data.loginCode !== current.loginCode)
+            || (data.administrativeClassId !== undefined && data.administrativeClassId !== current.administrativeClassId))
+            Object.assign(data, rotateClassroomScreenCredential());
+        return tx.classroomScreenBinding.update({where: {id: bindingId, schoolId}, data, include: screenInclude});
     });
-    const updated = await withScreenDestination(managerAccountId, schoolId, administrativeClassId, update);
     return publicScreenBinding(updated);
 }
 

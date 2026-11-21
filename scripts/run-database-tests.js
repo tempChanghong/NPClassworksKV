@@ -51,6 +51,7 @@ try {
         "tests/currentCourseGroups.integration.test.js",
         "tests/termPreparation.integration.test.js",
         "tests/termActivation.integration.test.js",
+        "tests/termScreenPlacement.integration.test.js",
         "tests/currentStaffResponsibilities.integration.test.js",
         "tests/currentSubjectSetup.integration.test.js",
         "tests/schoolSubjectCatalog.integration.test.js",

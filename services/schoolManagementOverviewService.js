@@ -223,7 +223,7 @@ export async function getSchoolManagementOverview({managerAccountId, schoolId, t
 }
 
 export async function getCurrentSchoolManagementOverview({managerAccountId, schoolId, staffActions = false,
-    teacherAccountActions = false, courseGroupActions = false, termPreparation = false, deployment = readDeployment}) {
+    teacherAccountActions = false, courseGroupActions = false, termPreparation = false, screenPlacement = false, deployment = readDeployment}) {
     return prisma.$transaction(async client => {
         await assertSchoolManager(managerAccountId, schoolId, client);
         const [school, term] = await Promise.all([
@@ -265,7 +265,8 @@ export async function getCurrentSchoolManagementOverview({managerAccountId, scho
             for (const row of await retainedTermScreens(client, schoolId, term.id)) {
                 tasks.push(diagnostic("SCREEN", "WARNING", "TERM_SCREEN_RETAINED_ORIGINAL",
                     `${row.name}（${row.bindingId}）仍在 ${row.fromClass.termName} · ${row.fromClass.name}，请选择新学期对应班级。`,
-                    {screenId: row.bindingId, sourceTermId: row.fromClass.termId, targetTab: "screens", action: "OPEN_WEB"}));
+                    {screenId: row.bindingId, sourceTermId: row.fromClass.termId, targetTab: "screens",
+                        action: screenPlacement ? "OPEN_TERM_SCREEN_PLACEMENT" : "OPEN_WEB"}));
             }
         }
         return {school, term: {id: term.id, name: term.name}, counts: {grades, administrativeClasses, screens},

@@ -31,6 +31,7 @@ import {
     listSchoolLocalAccounts,
     updateManagedLocalAccount,
 } from "../../services/localAccountService.js";
+import {commitTermScreenPlacement, getTermScreenPlacement, getTermScreenPlacementReceipt} from "../../services/termScreenPlacementService.js";
 import {commitTermActivation, commitTermDraft, getTermActivationReceipt, getTermDraftReceipt, getTermPreparation,
     getTermPreparationCheck, previewTermDraft}
     from "../../services/termPreparationService.js";
@@ -579,6 +580,7 @@ router.get("/schools/:schoolId/management-overview/current", errors.catchAsync(a
         teacherAccountActions: req.query.teacherAccountActions === "1",
         courseGroupActions: req.query.courseGroupActions === "1",
         termPreparation: req.query.termPreparation === "1",
+        screenPlacement: req.query.screenPlacement === "1",
     });
     return res.json(errors.createSuccessResponse(overview));
 }));
@@ -917,7 +919,8 @@ function termPreparationOperation(operation) {
         res.set("Cache-Control", "private, no-store");
         res.vary("Authorization");
         const value = await operation({accountId: res.locals.account.id, schoolId: req.params.schoolId,
-            termId: req.params.termId, requestId: req.params.requestId, input: req.body, actorToken: termActorToken(res)});
+            termId: req.params.termId ?? req.query.termId, bindingId: req.params.bindingId, requestId: req.params.requestId,
+            input: req.body, actorToken: termActorToken(res)});
         return res.json(errors.createSuccessResponse(value));
     });
 }
@@ -928,6 +931,9 @@ router.get(termPreparationPath + "/receipts/:requestId", termPreparationOperatio
 router.get(termPreparationPath + "/drafts/:termId/check", termPreparationOperation(getTermPreparationCheck));
 router.post(termPreparationPath + "/drafts/:termId/activate", termPreparationOperation(commitTermActivation));
 router.get(termPreparationPath + "/activation-receipts/:requestId", termPreparationOperation(getTermActivationReceipt));
+router.get(termPreparationPath + "/screen-placements/:bindingId", termPreparationOperation(getTermScreenPlacement));
+router.post(termPreparationPath + "/screen-placements/:bindingId", termPreparationOperation(commitTermScreenPlacement));
+router.get(termPreparationPath + "/screen-placement-receipts/:requestId", termPreparationOperation(getTermScreenPlacementReceipt));
 
 router.post("/terms/:termId/transition/preview", errors.catchAsync(async (req, res) => {
     const preview = await previewAcademicTermTransition({

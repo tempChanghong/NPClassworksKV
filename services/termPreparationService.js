@@ -4,7 +4,8 @@ import {prisma} from "../utils/prisma.js";
 import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
 import {activationChanged, activationDifferences, applyAcademicTermActivation, getAcademicTermReadiness, lockTermActivation, termActivationTransaction}
     from "./academicTermTransitionService.js";
-import {findTermActivationReceipt, latestTermActivation} from "./termActivationReceipts.js";
+import {findTermActivationReceipt, isUnmatchedActivationScreen, latestTermActivation, listTermScreenPlacements} from "./termActivationReceipts.js";
+import {describeTermScreenPlacement, placementBindingSelect} from "./termScreenPlacementService.js";
 import {lockSchoolManagement} from "./schoolOwnerPolicy.js";
 import {nativeObservation, schoolManagementAdminUrl, verifiedDeployment} from "./schoolManagementOverviewService.js";
 import {applyTermClonePlan, assertTermCloneTargetAvailable, readTermClonePlan} from "./termClonePlan.js";
@@ -195,8 +196,7 @@ async function readActivationOutcome(tx, schoolId, receipt, deployment) {
     const activeTerm = await readActiveTerm(tx, schoolId);
     const ids = receipt.screens.map(row => row.bindingId);
     const [bindings, config, devices] = ids.length ? await Promise.all([
-        tx.classroomScreenBinding.findMany({where: {schoolId, id: {in: ids}}, select: {id: true, administrativeClassId: true,
-            isActive: true, npepBindingRevision: true, npepPairingEnabled: true, npepPrepared: true}}),
+        tx.classroomScreenBinding.findMany({where: {schoolId, id: {in: ids}}, select: placementBindingSelect}),
         verifiedDeployment(tx, deployment),
         tx.npepDevice.findMany({
             where: {schoolId, screenBindingId: {in: ids}}, orderBy: [{createdAt: "desc"}, {id: "desc"}],
@@ -207,9 +207,17 @@ async function readActivationOutcome(tx, schoolId, receipt, deployment) {
     ]) : [[], null, []];
     const byBinding = new Map(bindings.map(row => [row.id, row]));
     const deviceGroups = Map.groupBy(devices, row => row.screenBindingId);
+    const placements = receipt.screens.some(isUnmatchedActivationScreen)
+        ? new Map((await listTermScreenPlacements(tx, schoolId, receipt.term.id)).map(row => [row.bindingId, row])) : new Map();
     const now = new Date();
     const screens = receipt.screens.map(row => {
         const binding = byBinding.get(row.bindingId);
+        if (isUnmatchedActivationScreen(row)) {
+            const placement = describeTermScreenPlacement(binding, row.fromClass.id,
+                activeTerm?.id === receipt.term.id ? activeTerm.id : null, placements.get(row.bindingId),
+                config, deviceGroups.get(row.bindingId) ?? [], now);
+            if (placement) return {...row, status: "VERIFY", lastReportedAt: null, placement};
+        }
         const destination = row.rebound ? row.targetClass : row.fromClass;
         if (!binding?.isActive || !destination || binding.administrativeClassId !== destination.id || activeTerm?.id !== receipt.term.id)
             return {...row, status: "VERIFY", lastReportedAt: null};
@@ -219,7 +227,7 @@ async function readActivationOutcome(tx, schoolId, receipt, deployment) {
             native.state === "AWAITING_PAIRING" ? native.state : "VERIFY";
         return {...row, status, lastReportedAt: native.lastReportedAt};
     });
-    return {receipt, activeTerm, screens};
+    return {receipt, activeTerm, screens, placementSupported: true};
 }
 
 export function getTermActivationReceipt({accountId, schoolId, requestId, deployment = readDeployment}) {
