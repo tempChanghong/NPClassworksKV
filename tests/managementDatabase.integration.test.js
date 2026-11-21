@@ -126,3 +126,65 @@ test("class creation receipts are actor-bound and share code uniqueness with the
         await prisma.$disconnect();
     }
 });
+
+test("grade creation receipts bind the actor, payload and current term in PostgreSQL", {skip: process.env.RUN_DATABASE_TESTS !== "true"}, async () => {
+    const [{prisma}, {createCurrentGrade, createManagedGrade, getCurrentGradeCreationResult}] = await Promise.all([
+        import("../utils/prisma.js"), import("../services/academicStructureManagementService.js"),
+    ]);
+    const suffix = randomUUID();
+    const school = await prisma.school.create({data: {code: "GRADE-" + suffix, name: "建年级测试"}});
+    const accounts = [];
+    try {
+        for (const role of ["ADMIN", "OWNER", "VIEWER"]) {
+            const account = await prisma.account.create({data: {provider: "integration-test", providerId: suffix + role}});
+            accounts.push(account.id);
+            await prisma.schoolMember.create({data: {schoolId: school.id, accountId: account.id, role}});
+        }
+        const term = await prisma.academicTerm.create({data: {schoolId: school.id, name: "秋季", academicYear: 2099, semester: 1, status: "ACTIVE"}});
+        const next = await prisma.academicTerm.create({data: {schoolId: school.id, name: "春季", academicYear: 2099, semester: 2, status: "DRAFT"}});
+        const input = {schoolId: school.id, managerAccountId: accounts[0], termId: term.id, code: " first ", name: "高一", requestId: randomUUID()};
+        assert.equal(await getCurrentGradeCreationResult(input), null);
+        await assert.rejects(createCurrentGrade({...input, managerAccountId: accounts[2]}), {code: "SCHOOL_ADMIN_REQUIRED"});
+        const duplicates = await Promise.all([createCurrentGrade(input), createCurrentGrade(input)]);
+        assert.deepEqual(duplicates.map(item => item.replay).sort(), [false, true]);
+        const grade = duplicates[0].grade;
+        assert.equal(grade.code, "FIRST");
+        assert.deepEqual(duplicates[1].grade, grade);
+        assert.deepEqual(await getCurrentGradeCreationResult(input), grade);
+        await assert.rejects(getCurrentGradeCreationResult({...input, managerAccountId: accounts[1]}), {code: "GRADE_CREATION_REQUEST_CONFLICT"});
+        await assert.rejects(createCurrentGrade({...input, name: "其他年级"}), {code: "GRADE_CREATION_REQUEST_CONFLICT"});
+        const unrecorded = {...input, managerAccountId: accounts[1], requestId: randomUUID()};
+        assert.equal(await getCurrentGradeCreationResult(unrecorded), null, "another actor's same-code grade is not a receipt");
+        await assert.rejects(createCurrentGrade(unrecorded), {code: "GRADE_CODE_EXISTS"});
+        assert.equal(await prisma.auditLog.count({where: {entityId: grade.id, action: "GRADE_CREATED", success: true}}), 1);
+
+        const draft = {...input, termId: next.id, code: "DRAFT", requestId: randomUUID()};
+        await assert.rejects(createCurrentGrade(draft), {code: "GRADE_CREATION_TERM_CHANGED"});
+        assert.equal((await createManagedGrade({...draft, sortOrder: 20})).sortOrder, 20);
+        await prisma.grade.update({where: {id: grade.id}, data: {name: "网页改名"}});
+        await assert.rejects(getCurrentGradeCreationResult(input), {code: "GRADE_CREATION_TARGET_CHANGED"});
+
+        const stale = {...input, code: "STALE", requestId: randomUUID()};
+        let creating;
+        await prisma.$transaction(async switchTerm => {
+            await switchTerm.academicTerm.update({where: {id: term.id}, data: {status: "ARCHIVED"}});
+            await switchTerm.academicTerm.update({where: {id: next.id}, data: {status: "ACTIVE"}});
+            creating = assert.rejects(createCurrentGrade(stale), {code: "GRADE_CREATION_TERM_CHANGED"});
+            for (let i = 0; ; i++) {
+                const [waiting] = await prisma.$queryRaw`SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                    WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%"AcademicTerm"%FOR SHARE%') AS blocked`;
+                if (waiting.blocked) break;
+                assert.ok(i < 100, "grade writer should wait on the active term row");
+                await delay(20);
+            }
+        }, {timeout: 10000});
+        await creating;
+        assert.equal(await prisma.grade.count({where: {termId: term.id, code: "STALE"}}), 0);
+        await assert.rejects(getCurrentGradeCreationResult(input), {code: "GRADE_CREATION_TARGET_CHANGED"});
+    } finally {
+        await prisma.$executeRaw`DELETE FROM "CurrentGradeCreation" WHERE "schoolId" = ${school.id}`;
+        await prisma.school.delete({where: {id: school.id}});
+        await prisma.account.deleteMany({where: {id: {in: accounts}}});
+        await prisma.$disconnect();
+    }
+});

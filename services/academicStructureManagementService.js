@@ -108,9 +108,7 @@ export async function getManagedAcademicStructure({managerAccountId, schoolId, t
     };
 }
 
-export async function createManagedGrade({managerAccountId, schoolId, termId, code, name, sortOrder = 0}) {
-    await assertSchoolManager(managerAccountId, schoolId);
-    await requireManagedTerm(prisma, schoolId, termId);
+function gradeInput({code, name, sortOrder = 0}) {
     const input = {
         code: normalizeWorkspaceCode(code),
         name: typeof name === "string" ? name.trim() : "",
@@ -118,9 +116,78 @@ export async function createManagedGrade({managerAccountId, schoolId, termId, co
     };
     const validationErrors = validateGradeFields(input);
     if (validationErrors.length) throw structureError("年级配置无效", "GRADE_INVALID", 422, {errors: validationErrors});
-    const duplicate = await prisma.grade.findUnique({where: {termId_code: {termId, code: input.code}}});
-    if (duplicate) throw structureError("该年级代码已存在", "GRADE_CODE_EXISTS", 409);
-    return prisma.grade.create({data: {termId, ...input}});
+    return input;
+}
+
+async function insertGrade(client, termId, input) {
+    try {
+        return await client.grade.create({data: {termId, ...input}});
+    } catch (error) {
+        if (error.code === "P2002") throw structureError("该年级代码已存在", "GRADE_CODE_EXISTS", 409);
+        throw error;
+    }
+}
+
+export async function createManagedGrade({managerAccountId, schoolId, termId, ...fields}) {
+    await assertSchoolManager(managerAccountId, schoolId);
+    await requireManagedTerm(prisma, schoolId, termId);
+    return insertGrade(prisma, termId, gradeInput(fields));
+}
+
+const gradeCreationDigest = (termId, code, name) => createHash("sha256").update(JSON.stringify([termId, code, name])).digest("hex");
+
+async function currentGradeCreation(tx, {managerAccountId, schoolId, termId, requestId}) {
+    await lockSchoolManagement(tx, managerAccountId, schoolId);
+    if (typeof requestId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId) ||
+        typeof termId !== "string" || !termId.trim() || termId.length > 191) {
+        throw structureError("年级创建请求参数无效", "GRADE_INVALID");
+    }
+    const [receipt] = await tx.$queryRaw`SELECT "actorId", "termId", digest, "gradeId" FROM "CurrentGradeCreation"
+        WHERE "schoolId" = ${schoolId} AND "requestId" = ${requestId}::uuid`;
+    if (receipt && (receipt.actorId !== managerAccountId || receipt.termId !== termId)) {
+        throw structureError("此请求已用于其他年级创建操作", "GRADE_CREATION_REQUEST_CONFLICT", 409);
+    }
+    const terms = await tx.$queryRaw`SELECT id FROM "AcademicTerm" WHERE "schoolId" = ${schoolId} AND status = 'ACTIVE' FOR SHARE`;
+    if (terms.length !== 1 || terms[0].id !== termId) {
+        if (receipt) throw structureError("年级已在原学期创建，请核对当前学期", "GRADE_CREATION_TARGET_CHANGED", 409);
+        throw structureError("启用学期已改变，请刷新后重新确认", "GRADE_CREATION_TERM_CHANGED", 409);
+    }
+    return receipt;
+}
+
+async function confirmedGrade(tx, receipt) {
+    const [grade] = await tx.$queryRaw`SELECT id, code, name FROM "Grade" WHERE id = ${receipt.gradeId} AND "termId" = ${receipt.termId} FOR SHARE`;
+    if (!grade || gradeCreationDigest(receipt.termId, grade.code, grade.name) !== receipt.digest)
+        throw structureError("年级已创建，但原记录已变化，请核对年级列表", "GRADE_CREATION_TARGET_CHANGED", 409);
+    return grade;
+}
+
+export async function getCurrentGradeCreationResult(args) {
+    return prisma.$transaction(async tx => {
+        const receipt = await currentGradeCreation(tx, args);
+        return receipt ? confirmedGrade(tx, receipt) : null;
+    });
+}
+
+export async function createCurrentGrade(args) {
+    const {managerAccountId, schoolId, termId, requestId, code, name, clientIp, userAgent} = args;
+    return prisma.$transaction(async tx => {
+        const receipt = await currentGradeCreation(tx, args);
+        const input = gradeInput({code, name});
+        const digest = gradeCreationDigest(termId, input.code, input.name);
+        if (receipt) {
+            if (receipt.digest !== digest) throw structureError("此请求已用于其他年级创建操作", "GRADE_CREATION_REQUEST_CONFLICT", 409);
+            return {grade: await confirmedGrade(tx, receipt), replay: true};
+        }
+        const {id, code: savedCode, name: savedName} = await insertGrade(tx, termId, input);
+        await tx.$executeRaw`INSERT INTO "CurrentGradeCreation" ("schoolId", "requestId", "actorId", "termId", digest, "gradeId")
+            VALUES (${schoolId}, ${requestId}::uuid, ${managerAccountId}, ${termId}, ${digest}, ${id})`;
+        await writeAuditLog({schoolId, actorType: "ACCOUNT", actorAccountId: managerAccountId,
+            action: "GRADE_CREATED", entityType: "GRADE", entityId: id, summary: `创建年级（${savedName}）`,
+            metadata: {termId, ...input}, clientIp, userAgent, requestMethod: "POST", statusCode: 201,
+            requestPath: `/api/v2/admin/schools/${schoolId}/current-term/grades`}, tx);
+        return {grade: {id, code: savedCode, name: savedName}, replay: false};
+    });
 }
 
 export async function updateManagedGrade({managerAccountId, schoolId, gradeId, code, name, sortOrder, expectedUpdatedAt}) {

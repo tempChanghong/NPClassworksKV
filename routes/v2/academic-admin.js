@@ -44,6 +44,8 @@ import {
     createManagedAdministrativeClassesBatch,
     createManagedCourseGroup,
     createManagedGrade,
+    createCurrentGrade,
+    getCurrentGradeCreationResult,
     createManagedSubject,
     getWorkspaceChangeImpact,
     getManagedAcademicStructure,
@@ -309,6 +311,25 @@ router.patch("/schools/:schoolId/grades/:gradeId", errors.catchAsync(async (req,
         expectedUpdatedAt: req.body?.expectedUpdatedAt,
     });
     return res.json(errors.createSuccessResponse(grade, "年级已更新"));
+}));
+
+const currentGrades = "/schools/:schoolId/current-term/grades";
+router.get(`${currentGrades}/:requestId`, errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    res.vary("Authorization");
+    const {schoolId, requestId} = req.params;
+    const {termId} = req.query;
+    const grade = await getCurrentGradeCreationResult({managerAccountId: res.locals.account.id, schoolId, termId, requestId});
+    return res.json(errors.createSuccessResponse({schoolId, termId, requestId, grade}));
+}));
+
+router.post(currentGrades, errors.catchAsync(async (req, res) => {
+    const {termId, requestId, code, name} = req.body ?? {};
+    const {schoolId} = req.params;
+    const {grade, replay} = await createCurrentGrade({managerAccountId: res.locals.account.id, schoolId, termId, requestId, code, name,
+        clientIp: req.ip, userAgent: req.get("user-agent")});
+    res.locals.auditRecorded = true;
+    return res.status(replay ? 200 : 201).json(errors.createSuccessResponse({schoolId, termId, requestId, grade}));
 }));
 
 const currentClasses = "/schools/:schoolId/current-term/administrative-classes";
