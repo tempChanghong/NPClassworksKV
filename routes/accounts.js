@@ -8,7 +8,8 @@ import {generateTokenPair, refreshAccessToken, revokeAllTokens, revokeRefreshTok
 import {jwtAuth} from "../middleware/jwt-auth.js";
 import errors from "../utils/errors.js";
 import { prisma } from "../utils/prisma.js";
-import {claimWorkspaceInvitations} from "../services/workspaceAssignmentImportService.js";
+import {claimWorkspaceInvitations, lockWorkspaceEmails, trustedWorkspaceEmail} from "../services/workspaceInvitationClaimService.js";
+import {normalizeAssignmentEmail} from "../domain/workspaceAssignmentImport.js";
 import {
     bootstrapLocalAdministrator,
     changeOwnLocalPin,
@@ -179,6 +180,33 @@ function generateAccessToken() {
     return crypto.randomBytes(32).toString("hex");
 }
 
+async function verifiedGitHubEmail(providerConfig, accessToken, preferredEmail) {
+    try {
+        const response = await fetch(new URL("/user/emails", providerConfig.userInfoURL), {
+            headers: {Authorization: "Bearer " + accessToken, Accept: "application/json"},
+            redirect: "error", signal: AbortSignal.timeout(5000),
+        });
+        if (!response.ok) return null;
+        const addresses = await response.json();
+        if (!Array.isArray(addresses)) return null;
+        const verified = addresses.filter(row => row?.verified === true && typeof row.email === "string");
+        return verified.find(row => normalizeAssignmentEmail(row.email) === normalizeAssignmentEmail(preferredEmail))?.email ??
+            verified.find(row => row.primary === true)?.email ?? null;
+    } catch { return null; }
+}
+
+function saveOAuthAccount(provider, user, profile) {
+    return prisma.$transaction(async tx => {
+        const key = "oauth-account:" + provider + ":" + user.providerId;
+        await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+        const where = {provider_providerId: {provider, providerId: user.providerId}};
+        const previous = await tx.account.findUnique({where, select: {email: true}});
+        await lockWorkspaceEmails(tx, [previous?.email, user.email]);
+        const data = {email: user.email || null, name: user.name || undefined, avatarUrl: user.avatarUrl || undefined, providerData: profile};
+        return tx.account.upsert({where, create: {...data, provider, providerId: user.providerId, accessToken: generateAccessToken()}, update: data});
+    });
+}
+
 /**
  * 获取支持的OAuth提供者列表
  * GET /accounts/oauth/providers
@@ -237,6 +265,8 @@ router.post("/oauth/exchange", oauthInitiationLimiter, async (req, res, next) =>
         if (!account || account.localDisabled || account.tokenVersion !== handoff.tokenVersion) {
             return res.status(401).json({code: "OAUTH_HANDOFF_INVALID"});
         }
+        const verifiedEmail = trustedWorkspaceEmail(account);
+        if (verifiedEmail) await claimWorkspaceInvitations({accountId: account.id, email: verifiedEmail});
         const tokens = await generateTokenPair(account);
         return res.json({access_token: tokens.accessToken, refresh_token: tokens.refreshToken,
             expires_in: tokens.accessTokenExpiresIn});
@@ -411,18 +441,22 @@ router.get("/oauth/:provider/callback", async (req, res) => {
             });
         }
 
+        if (!userResponse.ok) throw new Error("OAuth 用户身份核对失败");
         const userData = await userResponse.json();
 
         // 3. 标准化用户数据（不同提供者返回的字段不同）
         let normalizedUser = {};
+        let profile = userData;
 
         if (provider === "github") {
+            const verifiedEmail = await verifiedGitHubEmail(providerConfig, tokenData.access_token, userData.email);
             normalizedUser = {
-                providerId: String(userData.id),
-                email: userData.email,
+                providerId: userData.id == null ? null : String(userData.id),
+                email: verifiedEmail ?? userData.email,
                 name: userData.name || userData.login,
                 avatarUrl: userData.avatar_url,
             };
+            profile = {...userData, npVerifiedEmail: verifiedEmail};
         } else if (provider === "zerocat") {
             normalizedUser = {
                 providerId: userData.openid,
@@ -464,48 +498,9 @@ router.get("/oauth/:provider/callback", async (req, res) => {
             }
         }
 
-        // 4. 查找或创建账户
-        let account = await prisma.account.findUnique({
-            where: {
-                provider_providerId: {
-                    provider,
-                    providerId: normalizedUser.providerId,
-                },
-            },
-        });
-
-        if (account) {
-            // 更新账户信息
-            account = await prisma.account.update({
-                where: {id: account.id},
-                data: {
-                    email: normalizedUser.email || null,
-                    name: normalizedUser.name || account.name,
-                    avatarUrl: normalizedUser.avatarUrl || account.avatarUrl,
-                    providerData: userData,
-                    //refreshToken: tokenData.refresh_token || account.refreshToken,
-                    updatedAt: new Date(),
-                },
-            });
-        } else {
-            // 创建新账户
-            const accessToken = generateAccessToken();
-            account = await prisma.account.create({
-                data: {
-                    provider,
-                    providerId: normalizedUser.providerId,
-                    email: normalizedUser.email,
-                    name: normalizedUser.name,
-                    avatarUrl: normalizedUser.avatarUrl,
-                    providerData: userData,
-                    accessToken,
-                    //refreshToken: tokenData.refresh_token,
-                },
-            });
-        }
-
-        // 5. 认领管理员在教师首次登录前按邮箱预分配的教学空间。
-        await claimWorkspaceInvitations({accountId: account.id, email: normalizedUser.email});
+        if (typeof normalizedUser.providerId !== "string" || !normalizedUser.providerId.trim())
+            throw new Error("OAuth 提供方未返回有效身份");
+        const account = await saveOAuthAccount(provider, normalizedUser, profile);
 
         // Only the initiating browser can redeem this short-lived, single-use code.
         // Do not create a session or put bearer credentials in a redirect URL.

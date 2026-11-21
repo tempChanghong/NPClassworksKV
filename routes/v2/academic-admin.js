@@ -38,6 +38,8 @@ import {commitTermActivation, commitTermDraft, getTermActivationReceipt, getTerm
 import {getGradeTeachingPlan} from "../../services/gradeTeachingPlanReadService.js";
 import {commitSchoolOrganizationImport, getSchoolOrganizationImport, getSchoolOrganizationImportReceipt,
     previewSchoolOrganizationImport} from "../../services/schoolOrganizationImportService.js";
+import {commitTeacherAllocation, getTeacherAllocation, getTeacherAllocationReceipt,
+    previewTeacherAllocation} from "../../services/schoolTeacherAllocationService.js";
 import {commitGradeTeachingPlan, getGradeTeachingPlanReceipt, previewGradeTeachingPlan} from "../../services/gradeTeachingPlanService.js";
 import {commitCurrentCourseGroup, getCurrentCourseGroupReceipt, getCurrentCourseGroups, previewCurrentCourseGroup}
     from "../../services/currentCourseGroupsService.js";
@@ -592,6 +594,30 @@ router.get(schoolOrganizationImportPath, schoolOrganizationImportOperation(getSc
 router.post(schoolOrganizationImportPath + "/preview", schoolOrganizationImportOperation(previewSchoolOrganizationImport));
 router.get(schoolOrganizationImportPath + "/receipts/:requestId", schoolOrganizationImportOperation(getSchoolOrganizationImportReceipt));
 router.post(schoolOrganizationImportPath, schoolOrganizationImportOperation(commitSchoolOrganizationImport));
+
+const allocationPath = "/schools/:schoolId/teacher-allocation";
+function teacherAllocationOperation(operation) {
+    return errors.catchAsync(async (req, res) => {
+        res.set("Cache-Control", "private, no-store");
+        res.vary("Authorization");
+        // The import body may contain initial PINs. Audit only request scope and result counts.
+        res.locals.auditMetadata = {};
+        const result = await operation({schoolId: req.params.schoolId, managerAccountId: res.locals.account.id,
+            termId: req.query.termId, gradeId: req.query.gradeId, accountsOnly: req.query.accountsOnly === "true",
+            requestId: req.params.requestId, actorToken: termActorToken(res), input: req.body});
+        if (result.receipt) {
+            const {requestId, termId, gradeId, teachers} = result.receipt;
+            res.locals.auditMetadata = {requestId, termId, gradeId, teachers: teachers.length,
+                created: teachers.filter(row => row.created).length, access: teachers.reduce((count, row) => count + row.access.length, 0)};
+        }
+        if (result.state && result.state !== "APPLIED") res.locals.auditSuccess = false;
+        return res.json(errors.createSuccessResponse(result));
+    });
+}
+router.get(allocationPath, teacherAllocationOperation(getTeacherAllocation));
+router.post(allocationPath + "/preview", teacherAllocationOperation(previewTeacherAllocation));
+router.get(allocationPath + "/receipts/:requestId", teacherAllocationOperation(getTeacherAllocationReceipt));
+router.post(allocationPath, teacherAllocationOperation(commitTeacherAllocation));
 
 const currentTeachingPath = "/schools/:schoolId/current-term/administrative-classes/:classId/teaching-assignments";
 function currentClassOperation(operation, courseGroup = false) {

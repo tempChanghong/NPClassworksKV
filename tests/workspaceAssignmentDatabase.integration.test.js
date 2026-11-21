@@ -602,8 +602,12 @@ test("local school login and pending OAuth assignments work together", {skip: !s
         assert.deepEqual(pending.result, {memberships: 0, invitations: 2});
 
         const teacher = await prisma.account.create({
-            data: {provider: "test", providerId: "phase5c-teacher", email: "teacher@example.com"},
+            data: {provider: "hly", providerId: "phase5c-teacher", email: "teacher@example.com",
+                providerData: {email: "teacher@example.com", email_verified: true}},
         });
+        assert.equal((await assignmentService.claimWorkspaceInvitations({accountId: teacher.id, email: teacher.email})).claimed, 0,
+            "登录模式未开放时保留待认领邀请");
+        await prisma.school.update({where: {id: imported.result.school.id}, data: {allowOAuthTeacherLogin: true}});
         const claimed = await assignmentService.claimWorkspaceInvitations({
             accountId: teacher.id,
             email: teacher.email,
@@ -634,6 +638,7 @@ test("local school login and pending OAuth assignments work together", {skip: !s
         });
         assert.equal(roster.workspaces.find((item) => item.code === "G2-C2").members.length, 1);
         assert.equal(roster.workspaces.find((item) => item.code === "G2-C1").members.length, 2);
+        await prisma.school.update({where: {id: imported.result.school.id}, data: {allowOAuthTeacherLogin: false}});
         assert.equal((await workspaceService.listMyWorkspaces({accountId: teacher.id})).length, 0);
         await prisma.school.update({
             where: {id: imported.result.school.id},

@@ -150,7 +150,7 @@ async function writeManagedTeacher({managerAccountId, schoolId, accountId, input
     }, {timeout: 15000});
 }
 
-async function insertTeacher(tx, school, username, name, pin) {
+export async function insertTeacher(tx, school, username, name, pin) {
     const providerId = localProviderId(school.code, username);
     if (await tx.account.findUnique({where: {provider_providerId: {providerId, provider}}, select: {id: true}})) throw duplicate();
     const hash = pin === undefined ? null : await hashLocalPin(pin);
