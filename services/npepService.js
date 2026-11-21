@@ -354,7 +354,8 @@ export function createNpepService(prisma, deploymentProvider) {
         const status = structuredClone(body.status);
         status.appVersion = displayText(status.appVersion, 64);
         for (const name of ['classIsland', 'examAware']) if (status[name].bridgeVersion) status[name].bridgeVersion = displayText(status[name].bridgeVersion, 64);
-        await tx.npepDevice.update({where: {id: current.id}, data: {lastSequence: body.sequence, lastStatusDigest: digest(body), lastSeenAt: receivedAt, status}});
+        await tx.npepDevice.update({where: {id: current.id}, data: {lastSequence: body.sequence, lastStatusDigest: digest(body),
+          lastSeenAt: receivedAt, lastReportedAt: receivedAt, reportHistoryComplete: true, status}});
         if (current.lastSequence === 0) await recordReplacementReport(tx, current, receivedAt, audit);
       }
       deviceValid(current, config);

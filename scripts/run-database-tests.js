@@ -46,6 +46,7 @@ try {
         "tests/publicationActionDatabase.integration.test.js",
         "tests/publicationWeekDatabase.integration.test.js",
         "tests/schoolMigrationDatabase.integration.test.js",
+        "tests/schoolManagementOverview.integration.test.js",
         "tests/workspaceAssignmentDatabase.integration.test.js",
         "tests/publicationIdempotencyDatabase.integration.test.js",
         "tests/sessionRevocationDatabase.integration.test.js",

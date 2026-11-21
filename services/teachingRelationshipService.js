@@ -27,9 +27,9 @@ function decorateAssignment(assignment, memberAccountIds) {
     };
 }
 
-export async function getTeachingRelationshipOverview({managerAccountId, schoolId, termId, gradeId}) {
-    await assertSchoolManager(managerAccountId, schoolId);
-    const term = await prisma.academicTerm.findFirst({where: {id: termId, schoolId}});
+export async function getTeachingRelationshipOverview({managerAccountId, schoolId, termId, gradeId}, client = prisma) {
+    await assertSchoolManager(managerAccountId, schoolId, client);
+    const term = await client.academicTerm.findFirst({where: {id: termId, schoolId}});
     if (!term) throw relationshipError("学期不存在或不属于该学校", "TERM_NOT_FOUND", 404);
 
     const workspaceWhere = {
@@ -38,9 +38,9 @@ export async function getTeachingRelationshipOverview({managerAccountId, schoolI
         ...(gradeId ? {gradeId} : {}),
     };
     const [subjects, grades, workspaces, teacherAccounts] = await Promise.all([
-        prisma.subject.findMany({where: {schoolId}, orderBy: [{sortOrder: "asc"}, {code: "asc"}]}),
-        prisma.grade.findMany({where: {termId}, orderBy: [{sortOrder: "asc"}, {code: "asc"}]}),
-        prisma.workspace.findMany({
+        client.subject.findMany({where: {schoolId}, orderBy: [{sortOrder: "asc"}, {code: "asc"}]}),
+        client.grade.findMany({where: {termId}, orderBy: [{sortOrder: "asc"}, {code: "asc"}]}),
+        client.workspace.findMany({
             where: workspaceWhere,
             include: {
                 grade: {select: {id: true, code: true, name: true}},
@@ -63,7 +63,7 @@ export async function getTeachingRelationshipOverview({managerAccountId, schoolI
             },
             orderBy: [{type: "asc"}, {code: "asc"}],
         }),
-        prisma.account.findMany({
+        client.account.findMany({
             where: {
                 OR: [
                     {schoolMemberships: {some: {schoolId}}},

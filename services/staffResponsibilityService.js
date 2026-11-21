@@ -35,10 +35,10 @@ async function requireSchoolAccount(client, schoolId, accountId) {
     return account;
 }
 
-export async function getStaffResponsibilityOverview({managerAccountId, schoolId, termId}) {
-    await assertSchoolManager(managerAccountId, schoolId);
+export async function getStaffResponsibilityOverview({managerAccountId, schoolId, termId}, client = prisma) {
+    await assertSchoolManager(managerAccountId, schoolId, client);
     const [school, term] = await Promise.all([
-        prisma.school.findUnique({
+        client.school.findUnique({
             where: {id: schoolId},
             select: {
                 id: true,
@@ -49,12 +49,12 @@ export async function getStaffResponsibilityOverview({managerAccountId, schoolId
                 homeroomMustTeach: true,
             },
         }),
-        prisma.academicTerm.findFirst({where: {id: termId, schoolId}}),
+        client.academicTerm.findFirst({where: {id: termId, schoolId}}),
     ]);
     if (!school || !term) throw staffError("学校或学期不存在", "STAFF_SCOPE_NOT_FOUND", 404);
 
     const [teacherAccounts, grades, administrativeClasses, teachingAssignments, schoolMemberships] = await Promise.all([
-        prisma.account.findMany({
+        client.account.findMany({
             where: {
                 OR: [
                     {schoolMemberships: {some: {schoolId}}},
@@ -65,7 +65,7 @@ export async function getStaffResponsibilityOverview({managerAccountId, schoolId
             select: accountSelect,
             orderBy: [{localDisabled: "asc"}, {name: "asc"}, {localUsername: "asc"}],
         }),
-        prisma.grade.findMany({
+        client.grade.findMany({
             where: {termId},
             include: {
                 leaderships: {
@@ -76,7 +76,7 @@ export async function getStaffResponsibilityOverview({managerAccountId, schoolId
             },
             orderBy: [{sortOrder: "asc"}, {code: "asc"}],
         }),
-        prisma.workspace.findMany({
+        client.workspace.findMany({
             where: {termId, type: "ADMIN_CLASS"},
             include: {
                 leaderships: {
@@ -87,7 +87,7 @@ export async function getStaffResponsibilityOverview({managerAccountId, schoolId
             },
             orderBy: {code: "asc"},
         }),
-        prisma.teachingAssignment.findMany({
+        client.teachingAssignment.findMany({
             where: {isActive: true, workspace: {termId}},
             include: {
                 account: {select: accountSelect},
@@ -96,7 +96,7 @@ export async function getStaffResponsibilityOverview({managerAccountId, schoolId
             },
             orderBy: [{subject: {sortOrder: "asc"}}, {workspace: {code: "asc"}}],
         }),
-        prisma.schoolMember.findMany({
+        client.schoolMember.findMany({
             where: {schoolId},
             select: {accountId: true, role: true},
         }),

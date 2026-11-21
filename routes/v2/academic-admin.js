@@ -82,7 +82,7 @@ import {
     upsertClassLeadership,
     upsertGradeLeadership,
 } from "../../services/staffResponsibilityService.js";
-import {getSchoolManagementOverview} from "../../services/schoolManagementOverviewService.js";
+import {getCurrentSchoolManagementOverview, getSchoolManagementOverview} from "../../services/schoolManagementOverviewService.js";
 import {
     activateAcademicTermTransition,
     createAcademicTermTransition,
@@ -485,6 +485,15 @@ router.get("/schools/:schoolId/staff-responsibilities", errors.catchAsync(async 
         managerAccountId: res.locals.account.id,
         schoolId: req.params.schoolId,
         termId: req.query.termId,
+    });
+    return res.json(errors.createSuccessResponse(overview));
+}));
+
+router.get("/schools/:schoolId/management-overview/current", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    res.vary("Authorization");
+    const overview = await getCurrentSchoolManagementOverview({
+        managerAccountId: res.locals.account.id, schoolId: req.params.schoolId,
     });
     return res.json(errors.createSuccessResponse(overview));
 }));

@@ -613,6 +613,7 @@ model ClassroomScreenBinding {
   credentialVersion     Int       @default(1)
   npepBindingRevision   Float     @default(1)
   npepPairingEnabled    Boolean   @default(false)
+  npepPrepared          Boolean   @default(false)
   npepPairingRevision   Float     @default(1)
   activatedAt           DateTime? @db.Timestamptz(6)
   lastUsedAt            DateTime? @db.Timestamptz(6)
@@ -763,6 +764,8 @@ model NpepDevice {
   lastSequence Float @default(0)
   lastStatusDigest String? @db.VarChar(64)
   lastSeenAt DateTime? @db.Timestamptz(3)
+  lastReportedAt DateTime? @db.Timestamptz(3)
+  reportHistoryComplete Boolean @default(true)
   status Json?
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   revokedAt DateTime? @db.Timestamptz(3)

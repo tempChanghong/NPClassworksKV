@@ -31,7 +31,7 @@ export async function prepareFirstClassroomScreen(tx, repository, actorId, schoo
         fail(409, "FIRST_SCREEN_EXISTS");
     const screen = await tx.classroomScreenBinding.create({
         data: {schoolId, administrativeClassId: classId, createdByAccountId: actorId, name: "教室大屏",
-            tokenHash: randomBytes(32).toString("hex"), npepPairingEnabled: false},
+            tokenHash: randomBytes(32).toString("hex"), npepPrepared: true},
         select: {id: true, npepBindingRevision: true},
     });
     const result = {schoolId, termId, classId, screenBindingId: screen.id};
