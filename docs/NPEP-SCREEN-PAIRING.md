@@ -41,3 +41,9 @@ NPEduConsole 通过 NPEP 0.16 的 `GET /api/v2/npep/schools/:schoolId/class-mana
 三仓联合 CI 位于桌面仓库 `.github/workflows/npep-pairing.yml`，使用完整的桌面／网页／后端 SHA 运行同一验证入口；说明见桌面 `docs/iterations/NPEP-PAIRING-AUTOMATION-20261002.md`。本次没有修改现有生产部署工作流。
 
 当前只完成本地实现和自动验收；没有执行生产部署或现场设备配对。
+
+## 在当前学期登记首台原生大屏
+
+学校管理员可调用协议 `0.16` 的 `POST /api/v2/npep/schools/:schoolId/classes/:classId/first-screen`。请求体包含 `requestId` 和 `termId`，成功响应返回 `schoolId`、`termId`、`classId` 与 `screenBindingId`。只允许为没有任何大屏记录的启用行政班登记。含停用记录时返回 `FIRST_SCREEN_EXISTS`，由管理员核对原记录。
+
+首次登记返回 HTTP 201，并在学校审计中写入 `FIRST_CLASSROOM_SCREEN_PREPARED`。同一账号重试相同请求可得到 HTTP 200 和原大屏 ID。该屏已停用或转班后，原请求返回 `BINDING_CHANGED`。登记复用已有的管理请求表。管理员随后通过 `class-management/:bindingId` 检查并单独开放班级口令接入。浏览器账号和 PIN 仍由网页大屏账号流程管理。

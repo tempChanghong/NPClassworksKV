@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {prepareFirstClassroomScreen} from './npepFirstClassroomScreen.js';
 import {fail, digest, UUID} from '../domain/npep/wire.js';
 import {managementVerifier, managementRequestDigest, managementWriteValid, equipmentEndpointValid, equipmentWriteValid} from '../domain/npep/schoolManagement.js';
 
@@ -39,6 +40,8 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
     localMicrophoneOverride: row.localMicrophoneOverride ?? null} : null;
   async function audit(tx, schoolId, actorId, action, objectId) { await tx.npepAudit.create({data:{id:randomUUID(),schoolId,actorId,action,objectId}}); }
   return {
+    prepareFirstScreen: (claims, schoolId, classId, body) => base.withScheduleAdmin(claims, schoolId,
+      tx => prepareFirstClassroomScreen(tx, repo, claims.accountId, schoolId, classId, body)),
     read: (claims,schoolId,bindingId) => base.withScheduleAdmin(claims,schoolId,async tx => {
       const b=await repo.binding(tx,schoolId,bindingId);
       return admissionSettings(await repo.credential(tx,schoolId,b.administrativeClassId), b);

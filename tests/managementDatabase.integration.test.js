@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {randomUUID} from "node:crypto";
+import {setTimeout as delay} from "node:timers/promises";
 
 test("concurrent OWNER demotions keep at least one OWNER in PostgreSQL", {skip: process.env.RUN_DATABASE_TESTS !== "true"}, async () => {
     const [{prisma}, {upsertSchoolMember}] = await Promise.all([
@@ -29,6 +30,64 @@ test("concurrent OWNER demotions keep at least one OWNER in PostgreSQL", {skip: 
             await prisma.school.delete({where: {id: school.id}});
         }
         await prisma.account.deleteMany({where: {id: {in: accounts.map((a) => a.id)}}});
+        await prisma.$disconnect();
+    }
+});
+
+test("first-screen preparation respects concurrent web registration, retired screens and term changes", {skip: process.env.RUN_DATABASE_TESTS !== "true"}, async () => {
+    const [{prisma}, {prepareFirstClassroomScreen}, {schoolManagementRepository}, {createClassroomScreenAccount},
+        {lockSchoolManagement}] = await Promise.all([
+        import("../utils/prisma.js"), import("../services/npepFirstClassroomScreen.js"), import("../services/npepSchoolManagementService.js"),
+        import("../services/classroomScreenService.js"), import("../services/schoolOwnerPolicy.js"),
+    ]);
+    const suffix = randomUUID();
+    const school = await prisma.school.create({data: {code: "SCREEN-" + suffix, name: "大屏登记测试"}});
+    const admin = await prisma.account.create({data: {provider: "test", providerId: suffix}});
+    try {
+        await prisma.schoolMember.create({data: {schoolId: school.id, accountId: admin.id, role: "ADMIN"}});
+        const term = await prisma.academicTerm.create({data: {schoolId: school.id, name: "秋季", academicYear: 2099, semester: 1, status: "ACTIVE"}});
+        const room = await prisma.workspace.create({data: {termId: term.id, name: "一班", code: "C1", type: "ADMIN_CLASS"}});
+        const make = (requestId, termId = term.id) => prisma.$transaction(async tx => {
+            await lockSchoolManagement(tx, admin.id, school.id);
+            return prepareFirstClassroomScreen(tx, schoolManagementRepository, admin.id, school.id, room.id, {requestId, termId});
+        });
+        async function waitForBlocked(pattern) {
+            for (let i = 0; i < 150; i++) {
+                const [row] = await prisma.$queryRaw`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+                    AND wait_event_type = 'Lock' AND query LIKE ${pattern}) AS blocked`;
+                if (row.blocked) return;
+                await delay(20);
+            }
+            assert.fail("Expected concurrent database writer to reach " + pattern);
+        }
+        let web, desktop;
+        await prisma.$transaction(async gate => {
+            await gate.$executeRaw`LOCK TABLE "ClassroomScreenBinding" IN SHARE MODE`;
+            web = createClassroomScreenAccount({managerAccountId: admin.id, schoolId: school.id,
+                administrativeClassId: room.id, loginCode: "SCREEN-1", pin: "123456", name: "网页登记大屏"});
+            await waitForBlocked('%INSERT INTO%"ClassroomScreenBinding"%');
+            desktop = assert.rejects(make(randomUUID()), {code: "FIRST_SCREEN_EXISTS"});
+            await waitForBlocked('SELECT id FROM "Workspace"%FOR UPDATE%');
+        }, {timeout: 10000});
+        const existing = await web;
+        await desktop;
+        await prisma.classroomScreenBinding.update({where: {id: existing.id}, data: {isActive: false}});
+        await assert.rejects(make(randomUUID()), {code: "FIRST_SCREEN_EXISTS"});
+        await prisma.classroomScreenBinding.delete({where: {id: existing.id}});
+        const requestId = randomUUID();
+        const results = await Promise.all([make(requestId), make(requestId)]);
+        assert.deepEqual(results.map(r => r.created).sort(), [false, true]);
+        assert.equal(results[0].data.screenBindingId, results[1].data.screenBindingId);
+        await prisma.classroomScreenBinding.update({where: {id: results[0].data.screenBindingId}, data: {isActive: false}});
+        await assert.rejects(make(requestId), {code: "BINDING_CHANGED"});
+        await prisma.academicTerm.update({where: {id: term.id}, data: {status: "ARCHIVED"}});
+        await assert.rejects(make(randomUUID()), {code: "TERM_NOT_ACTIVE"});
+        const records = await prisma.auditLog.findMany({where: {schoolId: school.id, action: "FIRST_CLASSROOM_SCREEN_PREPARED"}});
+        assert.equal(records.length, 1);
+    } finally {
+        await prisma.$executeRaw`DELETE FROM "NpepManagementRequest" WHERE "schoolId" = ${school.id}`;
+        await prisma.school.delete({where: {id: school.id}});
+        await prisma.account.delete({where: {id: admin.id}});
         await prisma.$disconnect();
     }
 });
