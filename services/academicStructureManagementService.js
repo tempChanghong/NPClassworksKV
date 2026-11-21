@@ -258,8 +258,48 @@ export async function renameCurrentGrade({managerAccountId, schoolId, termId, gr
     });
 }
 
-export async function createManagedSubject({managerAccountId, schoolId, code, name, category = "OTHER", sortOrder = 0}) {
+export async function listManagedSubjects({managerAccountId, schoolId}) {
     await assertSchoolManager(managerAccountId, schoolId);
+    const subjects = await prisma.subject.findMany({where: {schoolId}, orderBy: [{sortOrder: "asc"}, {code: "asc"}]});
+    return {schoolId, subjects};
+}
+
+function validateSubjectRequestId(requestId) {
+    if (typeof requestId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
+        throw structureError("学科创建请求编号无效", "SUBJECT_CREATION_REQUEST_INVALID");
+    }
+}
+
+async function readSubjectCreation(client, schoolId, requestId) {
+    const [receipt] = await client.$queryRaw`SELECT "actorId", "subjectId", digest FROM "SchoolSubjectCreation"
+        WHERE "schoolId" = ${schoolId} AND "requestId" = ${requestId}::uuid`;
+    return receipt;
+}
+
+async function subjectFromReceipt(client, schoolId, receipt) {
+    const subject = await client.subject.findFirst({where: {schoolId, id: receipt.subjectId}});
+    if (!subject) throw structureError("创建已确认，但原学科记录已不存在，请核对目录", "SUBJECT_CREATION_TARGET_CHANGED", 409);
+    return subject;
+}
+
+export async function getManagedSubjectCreation({managerAccountId, schoolId, requestId}) {
+    await assertSchoolManager(managerAccountId, schoolId);
+    validateSubjectRequestId(requestId);
+    const receipt = await readSubjectCreation(prisma, schoolId, requestId);
+    if (receipt?.actorId !== managerAccountId) {
+        throw structureError("暂未找到本次学科创建的回执", "SUBJECT_CREATION_NOT_FOUND", 404);
+    }
+    return {requestId, subject: await subjectFromReceipt(prisma, schoolId, receipt)};
+}
+
+export async function createManagedSubject({managerAccountId, schoolId, code, name, category = "OTHER", sortOrder = 0, requestId}) {
+    return prisma.$transaction(async tx => {
+        await lockSchoolManagement(tx, managerAccountId, schoolId);
+        return insertManagedSubject(tx, {managerAccountId, schoolId, code, name, category, sortOrder, requestId});
+    });
+}
+
+async function insertManagedSubject(tx, {managerAccountId, schoolId, code, name, category, sortOrder, requestId}) {
     const input = {
         code: normalizeWorkspaceCode(code),
         name: typeof name === "string" ? name.trim() : "",
@@ -268,29 +308,56 @@ export async function createManagedSubject({managerAccountId, schoolId, code, na
     };
     const validationErrors = validateSubjectFields(input);
     if (validationErrors.length) throw structureError("学科配置无效", "SUBJECT_INVALID", 422, {errors: validationErrors});
-    const duplicate = await prisma.subject.findUnique({where: {schoolId_code: {schoolId, code: input.code}}});
-    if (duplicate) throw structureError("该学科代码已存在", "SUBJECT_CODE_EXISTS", 409);
-    return prisma.subject.create({data: {schoolId, ...input}});
+    let digest;
+    if (requestId !== undefined) {
+        validateSubjectRequestId(requestId);
+        digest = createHash("sha256").update(JSON.stringify(input)).digest("hex");
+        const receipt = await readSubjectCreation(tx, schoolId, requestId);
+        if (receipt) {
+            if (receipt.actorId !== managerAccountId || receipt.digest !== digest) {
+                throw structureError("此请求编号已用于其他学科创建操作", "SUBJECT_CREATION_REQUEST_CONFLICT", 409);
+            }
+            return subjectFromReceipt(tx, schoolId, receipt);
+        }
+    }
+    let subject;
+    try {
+        subject = await tx.subject.create({data: {schoolId, ...input}});
+    } catch (error) {
+        if (error.code === "P2002") throw structureError("该学科代码已存在", "SUBJECT_CODE_EXISTS", 409);
+        throw error;
+    }
+    if (digest !== undefined) {
+        await tx.$executeRaw`INSERT INTO "SchoolSubjectCreation" ("schoolId", "requestId", "actorId", "subjectId", digest)
+            VALUES (${schoolId}, ${requestId}::uuid, ${managerAccountId}, ${subject.id}, ${digest})`;
+    }
+    return subject;
 }
 
 export async function updateManagedSubject({
     managerAccountId, schoolId, subjectId, code, name, category, sortOrder, expectedUpdatedAt,
 }) {
-    await assertSchoolManager(managerAccountId, schoolId);
-    const existing = await prisma.subject.findFirst({where: {id: subjectId, schoolId}});
-    if (!existing) throw structureError("学科不存在或不属于该学校", "SUBJECT_NOT_FOUND", 404);
-    const input = {
-        code: code === undefined ? existing.code : normalizeWorkspaceCode(code),
-        name: name === undefined ? existing.name : String(name).trim(),
-        category: category === undefined ? existing.category : String(category).trim().toUpperCase(),
-        sortOrder: sortOrder === undefined ? existing.sortOrder : Number(sortOrder),
-    };
-    const validationErrors = validateSubjectFields(input);
-    if (validationErrors.length) throw structureError("学科配置无效", "SUBJECT_INVALID", 422, {errors: validationErrors});
-    const duplicate = await prisma.subject.findFirst({where: {schoolId, code: input.code, NOT: {id: existing.id}}});
-    if (duplicate) throw structureError("该学科代码已存在", "SUBJECT_CODE_EXISTS", 409);
-    return updateVersionedRecord({
-        client: prisma, model: "subject", id: existing.id, expectedUpdatedAt, data: input,
+    return prisma.$transaction(async tx => {
+        await lockSchoolManagement(tx, managerAccountId, schoolId);
+        const [match] = await tx.$queryRaw`SELECT id FROM "Subject" WHERE id = ${subjectId} AND "schoolId" = ${schoolId} FOR UPDATE`;
+        if (!match) throw structureError("学科不存在或不属于该学校", "SUBJECT_NOT_FOUND", 404);
+        const existing = await tx.subject.findUniqueOrThrow({where: {id: match.id}});
+        assertRecordVersion(existing, parseExpectedUpdatedAt(expectedUpdatedAt));
+        const input = {
+            code: code === undefined ? existing.code : normalizeWorkspaceCode(code),
+            name: name === undefined ? existing.name : String(name).trim(),
+            category: category === undefined ? existing.category : String(category).trim().toUpperCase(),
+            sortOrder: sortOrder === undefined ? existing.sortOrder : Number(sortOrder),
+        };
+        const validationErrors = validateSubjectFields(input);
+        if (validationErrors.length) throw structureError("学科配置无效", "SUBJECT_INVALID", 422, {errors: validationErrors});
+        const updatedAt = new Date(Math.max(Date.now(), existing.updatedAt.getTime() + 1));
+        try {
+            return await tx.subject.update({where: {id: existing.id}, data: {...input, updatedAt}});
+        } catch (error) {
+            if (error.code === "P2002") throw structureError("该学科代码已存在", "SUBJECT_CODE_EXISTS", 409);
+            throw error;
+        }
     });
 }
 

@@ -357,6 +357,17 @@ model Grade {
   @@index([termId, sortOrder])
 }
 
+/// School-admin creation receipts retain the original subject identity through later edits.
+model SchoolSubjectCreation {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  subjectId String @db.VarChar(191)
+  digest    String @db.Char(64)
+
+  @@id([schoolId, requestId])
+}
+
 model Subject {
   id        String          @id @default(cuid()) @db.VarChar(191)
   schoolId  String          @db.VarChar(191)

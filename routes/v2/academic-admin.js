@@ -52,6 +52,8 @@ import {
     getCurrentGradeCreationResult,
     renameCurrentGrade,
     createManagedSubject,
+    getManagedSubjectCreation,
+    listManagedSubjects,
     getWorkspaceChangeImpact,
     getManagedAcademicStructure,
     replaceAdministrativeClassSubjectRules,
@@ -273,6 +275,19 @@ router.patch("/schools/:schoolId/profile", errors.catchAsync(async (req, res) =>
     return res.json(errors.createSuccessResponse(profile, "学校基础设置已更新"));
 }));
 
+router.get("/schools/:schoolId/subjects", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const catalog = await listManagedSubjects({managerAccountId: res.locals.account.id, schoolId: req.params.schoolId});
+    return res.json(errors.createSuccessResponse(catalog));
+}));
+
+router.get("/schools/:schoolId/subjects/creation-receipts/:requestId", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const receipt = await getManagedSubjectCreation({managerAccountId: res.locals.account.id,
+        schoolId: req.params.schoolId, requestId: req.params.requestId});
+    return res.json(errors.createSuccessResponse(receipt));
+}));
+
 router.post("/schools/:schoolId/subjects", errors.catchAsync(async (req, res) => {
     const subject = await createManagedSubject({
         managerAccountId: res.locals.account.id,
@@ -281,6 +296,7 @@ router.post("/schools/:schoolId/subjects", errors.catchAsync(async (req, res) =>
         name: req.body?.name,
         category: req.body?.category,
         sortOrder: req.body?.sortOrder,
+        requestId: req.body?.requestId,
     });
     return res.status(201).json(errors.createSuccessResponse(subject, "学科已创建"));
 }));
