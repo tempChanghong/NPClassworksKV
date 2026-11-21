@@ -47,3 +47,9 @@ NPEduConsole 通过 NPEP 0.16 的 `GET /api/v2/npep/schools/:schoolId/class-mana
 学校管理员可调用协议 `0.16` 的 `POST /api/v2/npep/schools/:schoolId/classes/:classId/first-screen`。请求体包含 `requestId` 和 `termId`，成功响应返回 `schoolId`、`termId`、`classId` 与 `screenBindingId`。只允许为没有任何大屏记录的启用行政班登记。含停用记录时返回 `FIRST_SCREEN_EXISTS`，由管理员核对原记录。
 
 首次登记返回 HTTP 201，并在学校审计中写入 `FIRST_CLASSROOM_SCREEN_PREPARED`。同一账号重试相同请求可得到 HTTP 200 和原大屏 ID。该屏已停用或转班后，原请求返回 `BINDING_CHANGED`。登记复用已有的管理请求表。管理员随后通过 `class-management/:bindingId` 检查并单独开放班级口令接入。浏览器账号和 PIN 仍由网页大屏账号流程管理。
+
+## 教室端定位班级和大屏
+
+`GET /api/v2/npep/admission/catalog` 返回快速列表。`truncated` 表示还有未列出的大屏，`supportsLookup: true` 表示可精确查找。快速列表同时受 200 项及传输体积限制。
+
+`POST /api/v2/npep/admission/catalog/lookup` 使用协议 `0.16`。未配对的设备提交 `requestId`、刚核对的 `serverInstanceId` 与 `deploymentEpoch`，以及 `schoolQuery` 和 `classQuery`。每个条件接受完整名称或代码。返回当前启用学期、行政班与大屏的公开选项及学校、班级代码，每页最多 24 项。若 `nextCursor` 有值，保留原查询条件并在下次请求的 `after` 中传入该值。目录读取共用每个来源 IP 每分钟 30 次的限额。配对和预授权仍经各自的接口核验。

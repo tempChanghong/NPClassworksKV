@@ -12,7 +12,7 @@ function category(path) {
   if (path.includes('study-settings/photos')) return 'StudyPhotos';
   if (path.includes('study-settings/seating')) return 'StudySeating';
   if (path.includes('study-settings')) return 'StudySettings';
-  if (path.includes('school-management') || path === '/admission/catalog') return 'SchoolManagement';
+  if (path.includes('school-management') || path === '/admission/catalog' || path === '/admission/catalog/lookup') return 'SchoolManagement';
   if (path.includes('notification')) return 'Notifications';
   if (path.includes('runtime-')) return 'RuntimeControl';
   if (path.includes('exam-plan')) return 'ExamPlans';

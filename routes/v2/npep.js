@@ -78,7 +78,7 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
       if (/^\/device\/study-settings\/presentation\/?$/i.test(req.path)) {
         req.npepVersion = '0.13'; req.studyPresentationStartedAt = performance.now();
       }
-      if (/^\/(?:admission\/catalog|device\/school-management(?:\/receipt)?|schools\/[^/]+\/(?:class-management\/[^/]+|devices\/[^/]+\/equipment|classes\/[^/]+\/first-screen))\/?$/i.test(req.path)) req.npepVersion = '0.16';
+      if (/^\/(?:admission\/catalog(?:\/lookup)?|device\/school-management(?:\/receipt)?|schools\/[^/]+\/(?:class-management\/[^/]+|devices\/[^/]+\/equipment|classes\/[^/]+\/first-screen))\/?$/i.test(req.path)) req.npepVersion = '0.16';
       if (/^\/(?:device\/software-update\/exchange|schools\/[^/]+\/devices\/[^/]+\/software-update)\/?$/i.test(req.path)) req.npepVersion = '0.18';
       if (req.get('X-NPEP-Version') !== req.npepVersion) fail(426, 'PROTOCOL_UNSUPPORTED');
       if (req.method === 'POST' && !req.is('application/json')) fail(400, 'INVALID_REQUEST');
@@ -138,6 +138,10 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   const runtimeBody = name => (req, _res, next) => next(validateRuntime(name, req.body) ? undefined : new NpepError(400, 'INVALID_REQUEST'));
   const noQuery = (req, _res, next) => next(Object.keys(req.query).length ? new NpepError(400, 'INVALID_REQUEST') : undefined);
   router.get('/admission/catalog', noQuery, send(async req => { await rate('class-catalog',req.ip,30,60); return service.classCatalogue(); }));
+  router.post('/admission/catalog/lookup', noQuery, send(async req => {
+    await rate('class-catalog', req.ip, 30, 60);
+    return service.findClassScreens(req.body);
+  }));
   for(const [path,password] of [['apply',false],['password',true]]) router.post(`/pairings/${path}`,noQuery,body(password?'passwordClassPairing':'applyClassPairing'),send(async req=>{
     await rate('class-admission',hashScreenToken(req.ip),10,60);
     return service.createClassPairing(req.body,password);

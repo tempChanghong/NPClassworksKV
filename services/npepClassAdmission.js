@@ -2,14 +2,16 @@ import {randomUUID, randomInt} from 'node:crypto';
 import {fail, digest, secretHash, displayText, capabilities} from '../domain/npep/wire.js';
 import {schoolManagementRepository} from './npepSchoolManagementService.js';
 import {managementRequestDigest, verifyManagementSecret} from '../domain/npep/schoolManagement.js';
+import {readClassCatalogue, validClassLookup} from './npepClassCatalogue.js';
 
 export function createClassAdmission({transaction,schoolLock,binding,available,audit,pairValid,management=schoolManagementRepository}) {
   const response = p => ({created:false,data:{pairingId:p.id,userCode:p.userCode,state:'PENDING',expiresAt:p.expiresAt.toISOString(),pollAfterSeconds:5}});
   return {
-    classCatalogue: () => transaction(async(tx,config)=>{
-      const screens=await tx.classroomScreenBinding.findMany({where:{isActive:true,administrativeClass:{isActive:true,type:'ADMIN_CLASS',term:{status:'ACTIVE'}}},include:{school:true,administrativeClass:{include:{grade:true}}},orderBy:{id:'asc'},take:201});
-      return {...config,items:screens.slice(0,200).map(b=>({screenBindingId:b.id,schoolId:b.schoolId,schoolName:displayText(b.school.name),classId:b.administrativeClassId,className:displayText(b.administrativeClass.name),gradeName:displayText(b.administrativeClass.grade?.name ?? ''),screenName:displayText(b.name),preauthorized:b.npepPairingEnabled})),truncated:screens.length>200};
-    }),
+    classCatalogue: () => transaction((tx, config) => readClassCatalogue(tx, config)),
+    findClassScreens: body => {
+      if (!validClassLookup(body)) fail(400, 'INVALID_REQUEST');
+      return transaction((tx, config) => readClassCatalogue(tx, config, body));
+    },
     createClassPairing: (body,password) => transaction(async(tx,config)=>{
       if(body.serverInstanceId!==config.serverInstanceId||body.deploymentEpoch!==config.deploymentEpoch)fail(409,'INSTANCE_MISMATCH');
       const initial=await tx.classroomScreenBinding.findUnique({where:{id:body.screenBindingId}});
