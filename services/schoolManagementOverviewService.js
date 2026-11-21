@@ -19,7 +19,7 @@ function normalizeDiagnostic(source, item) {
     return {...item, source: item.source || source, targetTab: item.targetTab || targetTab, action: "OPEN_WEB"};
 }
 
-function webAdminUrl() {
+export function schoolManagementAdminUrl() {
     try {
         const base = new URL(process.env.FRONTEND_URL);
         if (base.username || base.password || base.search || base.hash ||
@@ -223,7 +223,7 @@ export async function getCurrentSchoolManagementOverview({managerAccountId, scho
             client.school.findUniqueOrThrow({where: {id: schoolId}, select: {id: true, name: true}}),
             client.academicTerm.findFirst({where: {schoolId, status: "ACTIVE"}}),
         ]);
-        const generatedAt = new Date(), adminUrl = webAdminUrl();
+        const generatedAt = new Date(), adminUrl = schoolManagementAdminUrl();
         if (!term) return {school, term: null, counts: {grades: 0, administrativeClasses: 0, screens: 0}, screens: [],
             tasks: [diagnostic("TERM", "ERROR", "NO_ACTIVE_TERM", "学校当前没有启用学期。请在网页学校管理的「学期」核对。",
                 {targetTab: "terms", action: "OPEN_WEB"})], generatedAt, adminUrl};

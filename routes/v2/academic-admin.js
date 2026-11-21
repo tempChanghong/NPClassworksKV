@@ -79,6 +79,7 @@ import {
     getCurrentTeachingAssignments,
     previewCurrentTeachingAssignments,
 } from "../../services/currentTeachingAssignmentsService.js";
+import {getCurrentSubjectSetup, previewCurrentSubjectSetup, commitCurrentSubjectSetup} from "../../services/currentSubjectSetupService.js";
 import {
     getStaffResponsibilityOverview,
     removeClassLeadership,
@@ -495,7 +496,7 @@ router.get("/schools/:schoolId/staff-responsibilities", errors.catchAsync(async 
 }));
 
 const currentTeachingPath = "/schools/:schoolId/current-term/administrative-classes/:classId/teaching-assignments";
-function currentTeachingRoute(operation) {
+function currentClassOperation(operation) {
     return errors.catchAsync(async (req, res) => {
         res.set("Cache-Control", "private, no-store");
         res.vary("Authorization");
@@ -504,9 +505,13 @@ function currentTeachingRoute(operation) {
         return res.json(errors.createSuccessResponse(result));
     });
 }
-router.get(currentTeachingPath, currentTeachingRoute(getCurrentTeachingAssignments));
-router.post(currentTeachingPath + "/preview", currentTeachingRoute(previewCurrentTeachingAssignments));
-router.post(currentTeachingPath, currentTeachingRoute(commitCurrentTeachingAssignments));
+router.get(currentTeachingPath, currentClassOperation(getCurrentTeachingAssignments));
+router.post(currentTeachingPath + "/preview", currentClassOperation(previewCurrentTeachingAssignments));
+router.post(currentTeachingPath, currentClassOperation(commitCurrentTeachingAssignments));
+const subjectSetupPath = "/schools/:schoolId/current-term/administrative-classes/:classId/subject-setup";
+router.get(subjectSetupPath, currentClassOperation(getCurrentSubjectSetup));
+router.post(subjectSetupPath + "/preview", currentClassOperation(previewCurrentSubjectSetup));
+router.post(subjectSetupPath, currentClassOperation(commitCurrentSubjectSetup));
 
 router.get("/schools/:schoolId/management-overview/current", errors.catchAsync(async (req, res) => {
     res.set("Cache-Control", "private, no-store");

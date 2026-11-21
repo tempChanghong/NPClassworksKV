@@ -637,30 +637,27 @@ export async function replaceAdministrativeClassSubjectRules({
     if (!normalized.valid) {
         throw structureError("行政班授课规则无效", "SUBJECT_RULES_INVALID", 422, {errors: normalized.errors});
     }
-    const administrativeClass = await requireAdministrativeClass(prisma, schoolId, administrativeClassId);
-    await validateSubjects(prisma, schoolId, normalized.rules.map((item) => item.subjectId));
     const walkingSubjectIds = new Set(normalized.rules
         .filter((item) => item.deliveryMode === "COURSE_GROUP")
         .map((item) => item.subjectId));
-    const conflictingSources = await prisma.workspaceSourceClass.findMany({
-        where: {
-            administrativeClassId,
-            workspace: {
-                type: "COURSE_GROUP",
-                ...(walkingSubjectIds.size > 0 ? {subjectId: {notIn: [...walkingSubjectIds]}} : {}),
+    return prisma.$transaction(async (tx) => {
+        await lockSchoolManagement(tx, managerAccountId, schoolId);
+        const administrativeClass = await requireAdministrativeClass(tx, schoolId, administrativeClassId);
+        await validateSubjects(tx, schoolId, normalized.rules.map((item) => item.subjectId));
+        const conflictingSources = await tx.workspaceSourceClass.findMany({
+            where: {
+                administrativeClassId,
+                workspace: {
+                    type: "COURSE_GROUP",
+                    ...(walkingSubjectIds.size > 0 ? {subjectId: {notIn: [...walkingSubjectIds]}} : {}),
+                },
             },
-        },
-        include: {workspace: {select: {id: true, code: true, name: true, subjectId: true}}},
-    });
-    if (conflictingSources.length && !removeConflictingSources) {
-        throw structureError(
-            "新的授课规则与现有走班来源关系冲突",
-            "SUBJECT_RULE_SOURCE_CONFLICT",
-            409,
-            {courseGroups: conflictingSources.map((item) => item.workspace)},
-        );
-    }
-    await prisma.$transaction(async (tx) => {
+            include: {workspace: {select: {id: true, code: true, name: true, subjectId: true}}},
+        });
+        if (conflictingSources.length && !removeConflictingSources) {
+            throw structureError("新的授课规则与现有走班来源关系冲突", "SUBJECT_RULE_SOURCE_CONFLICT", 409,
+                {courseGroups: conflictingSources.map((item) => item.workspace)});
+        }
         await updateVersionedRecord({
             client: tx,
             model: "workspace",
@@ -682,8 +679,21 @@ export async function replaceAdministrativeClassSubjectRules({
                 data: normalized.rules.map((rule) => ({administrativeClassId, ...rule})),
             });
         }
+        return requireAdministrativeClass(tx, schoolId, administrativeClass.id);
     });
-    return requireAdministrativeClass(prisma, schoolId, administrativeClass.id);
+}
+
+const COURSE_GROUP_CODE_EXISTS = () => structureError("该教学空间代码已存在", "WORKSPACE_CODE_EXISTS", 409);
+
+async function insertCourseGroup(tx, {termId, gradeId, subjectId, code, name, isStudentSelectable}) {
+    try {
+        return await tx.workspace.create({
+            data: {termId, gradeId, subjectId, code, name, type: "COURSE_GROUP", isStudentSelectable: Boolean(isStudentSelectable)},
+        });
+    } catch (error) {
+        if (error.code === "P2002") throw COURSE_GROUP_CODE_EXISTS();
+        throw error;
+    }
 }
 
 export async function createManagedCourseGroup({
@@ -712,18 +722,19 @@ export async function createManagedCourseGroup({
     if (!grade) throw structureError("年级不存在或不属于该学期", "GRADE_INVALID");
     if (!subject) throw structureError("科目不存在或不属于该学校", "SUBJECT_INVALID");
     if (duplicate) throw structureError("该教学空间代码已存在", "WORKSPACE_CODE_EXISTS", 409);
-    await validateCourseGroupSources(prisma, {schoolId, termId, gradeId, subjectId, sourceClassIds: sources});
     return prisma.$transaction(async (tx) => {
-        const workspace = await tx.workspace.create({
-            data: {
-                termId,
-                gradeId,
-                subjectId,
-                code: cleanCode,
-                name: cleanName,
-                type: "COURSE_GROUP",
-                isStudentSelectable: Boolean(isStudentSelectable),
-            },
+        await lockSchoolManagement(tx, managerAccountId, schoolId);
+        await validateCourseGroupSources(tx, {schoolId, termId, gradeId, subjectId, sourceClassIds: sources});
+        // The duplicate check above runs before the school lock, so a code that
+        // another administrator created while this request waited is only
+        // refused by the unique index. Report it as a conflict, not a crash.
+        const workspace = await insertCourseGroup(tx, {
+            termId,
+            gradeId,
+            subjectId,
+            code: cleanCode,
+            name: cleanName,
+            isStudentSelectable: Boolean(isStudentSelectable),
         });
         await tx.workspaceSourceClass.createMany({
             data: sources.map((administrativeClassId) => ({workspaceId: workspace.id, administrativeClassId})),
@@ -775,14 +786,12 @@ export async function updateManagedCourseGroup({
     if (duplicate) throw structureError("该教学空间代码已存在", "WORKSPACE_CODE_EXISTS", 409);
     const subject = await prisma.subject.findFirst({where: {id: next.subjectId, schoolId}});
     if (!subject) throw structureError("科目不存在或不属于该学校", "SUBJECT_INVALID");
-    await validateCourseGroupSources(prisma, {
-        schoolId,
-        termId: existing.termId,
-        gradeId: existing.gradeId,
-        subjectId: next.subjectId,
-        sourceClassIds: next.sourceClassIds,
-    });
     return prisma.$transaction(async (tx) => {
+        await lockSchoolManagement(tx, managerAccountId, schoolId);
+        await validateCourseGroupSources(tx, {
+            schoolId, termId: existing.termId, gradeId: existing.gradeId,
+            subjectId: next.subjectId, sourceClassIds: next.sourceClassIds,
+        });
         const current = await tx.workspace.findUnique({where: {id: existing.id},
             include: {_count: {select: {publicationTargets: true, teachingAssignments: true}}}});
         if (!current) throw structureError("走班教学班不存在", "COURSE_GROUP_NOT_FOUND", 404);
@@ -800,6 +809,11 @@ export async function updateManagedCourseGroup({
                 ...(isStudentSelectable === undefined ? {} : {isStudentSelectable: Boolean(isStudentSelectable)}),
                 ...(isActive === undefined ? {} : {isActive: Boolean(isActive)}),
             },
+        }).catch((error) => {
+            // The code uniqueness check ran before the school lock; a code that
+            // appeared while this request waited surfaces here as a raw P2002.
+            if (error.code === "P2002") throw COURSE_GROUP_CODE_EXISTS();
+            throw error;
         });
         if (sourceClassIds !== undefined) {
             await tx.workspaceSourceClass.deleteMany({where: {workspaceId: existing.id}});
