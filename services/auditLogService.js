@@ -28,6 +28,7 @@ function actionFor(method, routePath) {
         [/grade-leaderships/, "GRADE_LEADERSHIP_CHANGED"],
         [/class-leaderships/, "CLASS_LEADERSHIP_CHANGED"],
         [/local-(?:teachers|admins)/, "LOCAL_ACCOUNT_PROVISIONED"],
+        [/teacher-accounts/, method === "POST" ? "TEACHER_ACCOUNT_CREATED" : "LOCAL_ACCOUNT_CHANGED"],
         [/local-accounts/, "LOCAL_ACCOUNT_CHANGED"],
         [/workspace-memberships/, "WORKSPACE_MEMBERSHIP_CHANGED"],
         [/homework-settings/, "HOMEWORK_SETTINGS_CHANGED"],
@@ -73,6 +74,7 @@ const ACTION_SUMMARIES = {
     CLASS_LEADERSHIP_CHANGED: "修改班主任职责",
     LOCAL_ACCOUNT_PROVISIONED: "批量创建校内账号",
     LOCAL_ACCOUNT_CHANGED: "修改校内账号",
+    TEACHER_ACCOUNT_CREATED: "创建教师账号",
     WORKSPACE_MEMBERSHIP_CHANGED: "修改教学空间成员",
     HOMEWORK_SETTINGS_CHANGED: "修改学校作业设置",
     SCREEN_ROSTER_CHANGED: "修改班级学生名单",
@@ -167,7 +169,7 @@ export function createAuditMiddleware({actorType, actorResolver}) {
             if (res.locals.auditRecorded) return;
             const actor = actorResolver(req, res) || {};
             const routePath = req.route?.path || req.path;
-            const entity = entityFromRequest(req);
+            const entity = res.locals.auditEntity ?? entityFromRequest(req);
             const action = actionFor(req.method, routePath);
             void resolveSchoolId(req, actor.schoolId)
                 .then((schoolId) => writeAuditLog({

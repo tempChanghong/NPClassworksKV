@@ -135,7 +135,7 @@ export function verifyRefreshToken(token) {
 /**
  * 生成令牌对（访问令牌 + 刷新令牌）
  */
-export async function generateTokenPair(account) {
+export async function generateTokenPair(account, client = prisma) {
     const sessionId = crypto.randomUUID();
     const accessToken = generateAccessToken(account, sessionId);
     const refreshToken = generateRefreshToken(account, sessionId);
@@ -146,7 +146,7 @@ export async function generateTokenPair(account) {
     refreshTokenExpiry.setTime(refreshTokenExpiry.getTime() + expiresInMs);
 
     // 每次登录创建独立会话，避免另一台一体机登录后覆盖当前设备。
-    await prisma.accountSession.create({
+    await client.accountSession.create({
         data: {
             id: sessionId,
             accountId: account.id,

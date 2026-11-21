@@ -108,23 +108,23 @@ export async function loginLocalAccount({schoolCode, username, password}) {
 
     // A PIN reset may commit while bcrypt runs. Never issue tokens using a
     // newer credential version than the one this request actually verified.
-    let updated;
     try {
-        updated = await prisma.account.update({
-            where: {id: account.id, tokenVersion: account.tokenVersion,
-                localPasswordHash: account.localPasswordHash, localDisabled: false},
-            data: {localLoginFailures: 0, localLockedUntil: null, lastLoginAt: new Date()},
+        return await prisma.$transaction(async tx => {
+            const updated = await tx.account.update({
+                where: {id: account.id, tokenVersion: account.tokenVersion,
+                    localPasswordHash: account.localPasswordHash, localDisabled: false},
+                data: {localLoginFailures: 0, localLockedUntil: null, lastLoginAt: new Date()},
+            });
+            return {account: publicLocalAccount(updated), ...await generateTokenPair(updated, tx)};
         });
     } catch (error) {
         if (error.code === "P2025") throw loginError();
         throw error;
     }
-    const tokens = await generateTokenPair(updated);
-    return {account: publicLocalAccount(updated), ...tokens};
 }
 
 // Called inside the credential-write transaction; cover modern and legacy sessions.
-async function revokeReplacedCredentialSessions(tx, accountId) {
+export async function revokeReplacedCredentialSessions(tx, accountId) {
     await tx.account.update({where: {id: accountId}, data: {
         tokenVersion: {increment: 1}, refreshToken: null, refreshTokenExpiry: null,
     }});
@@ -222,12 +222,16 @@ export async function importLocalTeachers({managerAccountId, schoolId, termId, d
     return {...preview, imported: true, dryRun: false, result};
 }
 
-function validateAccountName(name) {
+export function validateAccountName(name) {
     const displayName = typeof name === "string" ? name.trim() : "";
     if (!displayName || displayName.length > 64) {
         throw authorizationError("姓名需为1至64个字符", "INVALID_ACCOUNT_NAME", 400);
     }
     return displayName;
+}
+
+export function hashLocalPin(pin) {
+    return bcrypt.hash(pin, BCRYPT_ROUNDS);
 }
 
 async function loadManagedLocalAccount({managerAccountId, schoolId, accountId}) {

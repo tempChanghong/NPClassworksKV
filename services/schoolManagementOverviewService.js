@@ -2,6 +2,8 @@ import {prisma} from "../utils/prisma.js";
 import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
 import {getTeachingRelationshipOverview} from "./teachingRelationshipService.js";
 import {getStaffResponsibilityOverview} from "./staffResponsibilityService.js";
+import {teacherScope} from "./schoolTeacherAccountsService.js";
+import {localProviderId} from "../domain/localAccount.js";
 import {classroomScreenDutyState} from "../domain/classroomScreenDuty.js";
 import {assertDeployment, readDeployment} from "../domain/npep/deployment.js";
 import {NpepError} from "../domain/npep/wire.js";
@@ -216,7 +218,8 @@ export async function getSchoolManagementOverview({managerAccountId, schoolId, t
     }, {isolationLevel: "RepeatableRead", timeout: 15000});
 }
 
-export async function getCurrentSchoolManagementOverview({managerAccountId, schoolId, staffActions = false, deployment = readDeployment}) {
+export async function getCurrentSchoolManagementOverview({managerAccountId, schoolId, staffActions = false,
+    teacherAccountActions = false, deployment = readDeployment}) {
     return prisma.$transaction(async client => {
         await assertSchoolManager(managerAccountId, schoolId, client);
         const [school, term] = await Promise.all([
@@ -229,9 +232,16 @@ export async function getCurrentSchoolManagementOverview({managerAccountId, scho
                 {targetTab: "terms", action: "OPEN_WEB"})], generatedAt, adminUrl};
         const result = await readTerm(client, {managerAccountId, schoolId}, term, deployment, generatedAt);
         const {grades, administrativeClasses, screens} = result.summary;
+        const accountIds = teacherAccountActions ? [...new Set(result.diagnostics.filter(item => item.source === "ACCOUNT")
+            .map(item => item.accountId).filter(Boolean))] : [];
+        const accounts = accountIds.length ? await client.account.findMany({where: {...teacherScope(result.school), id: {in: accountIds}},
+            select: {id: true, providerId: true, localUsername: true}}) : [];
+        const managedIds = new Set(accounts.filter(account => account.providerId === localProviderId(result.school.code, account.localUsername))
+            .map(account => account.id));
         const tasks = result.diagnostics.map(item => ({
             code: item.code, source: item.source, severity: item.severity, message: item.message,
             action: item.code === "ADMIN_CLASS_SUBJECT_WITHOUT_TEACHER" ? "OPEN_TEACHING"
+                : item.source === "ACCOUNT" && managedIds.has(item.accountId) ? "OPEN_TEACHER_ACCOUNT"
                 : staffActions && item.source === "RESPONSIBILITY" && item.administrativeClassId ? "OPEN_CLASS_RESPONSIBILITY"
                 : staffActions && item.source === "RESPONSIBILITY" && item.gradeId ? "OPEN_GRADE_RESPONSIBILITY" : item.action,
             classId: item.administrativeClassId ?? item.workspaceId, gradeId: item.gradeId, accountId: item.accountId,

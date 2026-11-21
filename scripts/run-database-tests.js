@@ -51,6 +51,7 @@ try {
         "tests/currentStaffResponsibilities.integration.test.js",
         "tests/currentSubjectSetup.integration.test.js",
         "tests/schoolSubjectCatalog.integration.test.js",
+        "tests/schoolTeacherAccounts.integration.test.js",
         "tests/workspaceAssignmentDatabase.integration.test.js",
         "tests/publicationIdempotencyDatabase.integration.test.js",
         "tests/sessionRevocationDatabase.integration.test.js",

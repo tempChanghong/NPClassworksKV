@@ -31,6 +31,8 @@ import {
     listSchoolLocalAccounts,
     updateManagedLocalAccount,
 } from "../../services/localAccountService.js";
+import {createManagedTeacher, getManagedTeacherReceipt, listManagedTeachers, updateManagedTeacher}
+    from "../../services/schoolTeacherAccountsService.js";
 import {
     configureClassroomScreenAccount,
     createClassroomScreenAccount,
@@ -92,7 +94,7 @@ import {
 } from "../../services/staffResponsibilityService.js";
 import {getCurrentStaffResponsibilities, previewCurrentStaffResponsibilities, commitCurrentStaffResponsibilities}
     from "../../services/currentStaffResponsibilitiesService.js";
-import {getCurrentSchoolManagementOverview, getSchoolManagementOverview} from "../../services/schoolManagementOverviewService.js";
+import {getCurrentSchoolManagementOverview, getSchoolManagementOverview, schoolManagementAdminUrl} from "../../services/schoolManagementOverviewService.js";
 import {
     activateAcademicTermTransition,
     createAcademicTermTransition,
@@ -550,6 +552,7 @@ router.get("/schools/:schoolId/management-overview/current", errors.catchAsync(a
     const overview = await getCurrentSchoolManagementOverview({
         managerAccountId: res.locals.account.id, schoolId: req.params.schoolId,
         staffActions: req.query.staffActions === "1",
+        teacherAccountActions: req.query.teacherAccountActions === "1",
     });
     return res.json(errors.createSuccessResponse(overview));
 }));
@@ -678,6 +681,22 @@ router.patch("/schools/:schoolId/course-groups/:courseGroupId", errors.catchAsyn
     });
     return res.json(errors.createSuccessResponse(courseGroup, "走班教学班已更新"));
 }));
+
+const teacherAccountsPath = "/schools/:schoolId/teacher-accounts";
+function teacherAccountOperation(operation, status = 200) {
+    return errors.catchAsync(async (req, res) => {
+        res.set("Cache-Control", "private, no-store");
+        res.vary("Authorization");
+        const result = await operation({managerAccountId: res.locals.account.id,
+            ...req.params, input: req.body, adminUrl: schoolManagementAdminUrl()});
+        if (status === 201) res.locals.auditEntity = {entityType: "ACCOUNT", entityId: result.account.id};
+        return res.status(status).json(errors.createSuccessResponse(result));
+    });
+}
+router.get(teacherAccountsPath, teacherAccountOperation(listManagedTeachers));
+router.post(teacherAccountsPath, teacherAccountOperation(createManagedTeacher, 201));
+router.get(teacherAccountsPath + "/receipts/:requestId", teacherAccountOperation(getManagedTeacherReceipt));
+router.patch(teacherAccountsPath + "/:accountId", teacherAccountOperation(updateManagedTeacher));
 
 router.get("/schools/:schoolId/local-accounts", errors.catchAsync(async (req, res) => {
     const accounts = await listSchoolLocalAccounts({

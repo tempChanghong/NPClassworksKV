@@ -340,6 +340,18 @@ model CurrentGradeCreation {
   @@id([schoolId, requestId])
 }
 
+/// Records a teacher account operation for its original school administrator. No credentials are stored here.
+model SchoolTeacherAccountReceipt {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  accountId String @db.VarChar(191)
+  action    String @db.VarChar(16)
+  digest    String @db.Char(64)
+
+  @@id([schoolId, requestId])
+}
+
 model Grade {
   id        String   @id @default(cuid()) @db.VarChar(191)
   termId    String   @db.VarChar(191)
