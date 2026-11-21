@@ -46,7 +46,11 @@ export async function verifyReplacementPairingDatabase(t, {fixture, request, pri
   const submitted = (body, data) => ({id: data.pairingId, auth: `npepp1.${data.pairingId}.${body.pairingSecret}`, body, data});
   const create = async (f, name) => {
     const body = candidateBody(f, name);
-    return submitted(body, await checked(v16('/pairings/replacement', {body}), 201));
+    const started = Date.now();
+    const data = await checked(v16('/pairings/replacement', {body}), 201);
+    const day = 24 * 60 * 60 * 1000;
+    assert.ok(Date.parse(data.expiresAt) >= started + day && Date.parse(data.expiresAt) <= Date.now() + day);
+    return submitted(body, data);
   };
   const poll = (p, auth = p.auth) => request(pairPath(p), {auth});
   const confirm = (p, body) => request(`${pairPath(p)}/confirm`, {auth: p.auth, body});
@@ -193,6 +197,7 @@ export async function verifyReplacementPairingDatabase(t, {fixture, request, pri
     assert.equal((await checked(poll(p), 200)).deviceId, registration.deviceId);
     assert.deepEqual((await checked(list(f), 200)).items, []);
     await assertProgress(f, p, 'AWAITING_REPORT', registration.deviceId);
+    assert.equal((await checked(list(f), 200)).latestHandover.pairingId, p.id);
 
     const newAuth = deviceAuth(body);
     assert.equal((await checked(request('/device/me', {auth: newAuth}), 200)).deviceId, registration.deviceId);
@@ -201,6 +206,7 @@ export async function verifyReplacementPairingDatabase(t, {fixture, request, pri
     const firstSample = sample(session);
     const firstReport = await checked(request('/device/status', {auth: newAuth, body: firstSample}), 200);
     await assertProgress(f, p, 'REPORTED', registration.deviceId, firstReport.receivedAt);
+    assert.equal((await checked(list(f), 200)).latestHandover.firstReportedAt, firstReport.receivedAt);
     await checked(request('/device/status', {auth: newAuth, body: firstSample}), 200);
     await assertProgress(f, p, 'REPORTED', registration.deviceId, firstReport.receivedAt);
     const repeated = await checked(confirm(p, body), 200);

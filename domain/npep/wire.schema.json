@@ -1631,6 +1631,16 @@
       ],
       "additionalProperties": false
     },
+    "reviewReplacement": {
+      "type": "object",
+      "properties": {
+        "requestId": {"$ref": "#/definitions/createPairing/properties/requestId"},
+        "expectedDeviceId": {"$ref": "#/definitions/createPairing/properties/requestId"},
+        "expectedBindingRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+      },
+      "required": ["requestId", "expectedDeviceId", "expectedBindingRevision"],
+      "additionalProperties": false
+    },
     "passwordClassPairing": {
       "type": "object",
       "properties": {

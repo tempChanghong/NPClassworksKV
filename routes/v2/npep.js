@@ -79,6 +79,7 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
         req.npepVersion = '0.13'; req.studyPresentationStartedAt = performance.now();
       }
       if (/^\/(?:admission\/catalog(?:\/lookup)?|device\/school-management(?:\/receipt)?|schools\/[^/]+\/(?:class-management\/[^/]+|devices\/[^/]+\/equipment|classes\/[^/]+\/first-screen))\/?$/i.test(req.path)) req.npepVersion = '0.16';
+      if (/^\/(?:pairings\/replacement|schools\/[^/]+\/screen-bindings\/[^/]+\/replacements(?:\/[^/]+(?:\/(?:approve|reject))?)?)\/?$/i.test(req.path)) req.npepVersion = '0.16';
       if (/^\/(?:device\/software-update\/exchange|schools\/[^/]+\/devices\/[^/]+\/software-update)\/?$/i.test(req.path)) req.npepVersion = '0.18';
       if (req.get('X-NPEP-Version') !== req.npepVersion) fail(426, 'PROTOCOL_UNSUPPORTED');
       if (req.method === 'POST' && !req.is('application/json')) fail(400, 'INVALID_REQUEST');
@@ -146,6 +147,19 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
     await rate('class-admission',hashScreenToken(req.ip),10,60);
     return service.createClassPairing(req.body,password);
   }));
+  router.post('/pairings/replacement', noQuery, body('passwordClassPairing'), send(async req => {
+    await rate('class-admission', hashScreenToken(req.ip), 10, 60);
+    return service.createReplacementPairing(req.body);
+  }));
+  const replacements = '/schools/:schoolId/screen-bindings/:bindingId/replacements';
+  router.get(replacements, admin, noQuery, send(req =>
+    service.replacements(req.npepClaims, req.params.schoolId, req.params.bindingId)));
+  router.get(`${replacements}/:id`, admin, noQuery, send(req =>
+    service.replacementDetail(req.npepClaims, req.params.schoolId, req.params.bindingId, req.params.id)));
+  for (const decision of ['approve', 'reject']) {
+    router.post(`${replacements}/:id/${decision}`, admin, noQuery, body('reviewReplacement'), send(req =>
+      service.reviewReplacement(req.npepClaims, req.params.schoolId, req.params.bindingId, req.params.id, req.body, decision === 'approve')));
+  }
   router.get('/schools/:schoolId/class-management/:bindingId',admin,noQuery,send(req=>schoolManagement.read(req.npepClaims,req.params.schoolId,req.params.bindingId)));
   router.post('/schools/:schoolId/classes/:classId/first-screen',admin,noQuery,
     send(req=>schoolManagement.prepareFirstScreen(req.npepClaims,req.params.schoolId,req.params.classId,req.body)));

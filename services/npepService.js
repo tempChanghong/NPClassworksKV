@@ -4,6 +4,7 @@ import {assertDeployment, assertInstance} from '../domain/npep/deployment.js';
 import {NpepError, fail, capabilities, secretHash, hashMatches, digest, displayText, hash} from '../domain/npep/wire.js';
 import {createScreenPairing, assertScreenAdmission} from './npepScreenPairing.js';
 import {createClassAdmission} from './npepClassAdmission.js';
+import {createReplacementReview, recordReplacementReport, releaseReplacedDevice} from './npepReplacementPairing.js';
 import {schoolManagementRepository} from './npepSchoolManagementService.js';
 import {buildDeviceOverview} from '../domain/npep/deviceOverview.js';
 
@@ -106,12 +107,15 @@ export function createNpepService(prisma, deploymentProvider) {
     if (await tx.npepDevice.findFirst({where: {screenBindingId: bindingId, state: 'ACTIVE'}})) fail(409, 'BINDING_OCCUPIED');
   }
   const approved = pair => {
-    const {managementRevision: unused, requestedBindingId: requested, ...snapshot} = pair.approvalSnapshot;
-    return {pairingId:pair.id,state:'APPROVED',expiresAt:pair.expiresAt.toISOString(),pollAfterSeconds:5,approvalId:pair.approvalId,...snapshot};
+    const {schoolId, schoolName, administrativeClassId, administrativeClassName, screenBindingId, screenBindingName,
+      bindingRevision, capabilities} = pair.approvalSnapshot;
+    return {pairingId:pair.id,state:'APPROVED',expiresAt:pair.expiresAt.toISOString(),pollAfterSeconds:5,approvalId:pair.approvalId,
+      schoolId, schoolName, administrativeClassId, administrativeClassName, screenBindingId, screenBindingName, bindingRevision, capabilities};
   };
 
   return {
     ...createClassAdmission({transaction,schoolLock,binding,available,audit,pairValid}),
+    ...createReplacementReview({transaction,schoolLock,administrator,binding,audit,pairValid}),
     ...createScreenPairing({transaction, schoolLock, administrator, binding, available, audit, pairValid, approved}),
     // Cheap credential preflight before admission control. The operation still
     // performs full transactional authorization after the limiter admits it.
@@ -212,7 +216,7 @@ export function createNpepService(prisma, deploymentProvider) {
       await schoolLock(tx, schoolId);
       await administrator(tx, claims, schoolId);
       const pair = await tx.npepPairing.findUnique({where: {userCode: body.userCode}});
-      if (!pair || expired(pair.expiresAt) || pair.serverInstanceId !== config.serverInstanceId || pair.deploymentEpoch !== config.deploymentEpoch ||
+      if (!pair || pair.approvalSource === 'REPLACEMENT' || expired(pair.expiresAt) || pair.serverInstanceId !== config.serverInstanceId || pair.deploymentEpoch !== config.deploymentEpoch ||
           !['PENDING', 'APPROVED'].includes(pair.state) || (pair.schoolId && pair.schoolId !== schoolId)) fail(404, 'NOT_FOUND');
       return {pairingId: pair.id, deviceName: pair.deviceName, appVersion: pair.appVersion, expiresAt: pair.expiresAt.toISOString(), requestedCapabilities: capabilities};
     }),
@@ -223,6 +227,7 @@ export function createNpepService(prisma, deploymentProvider) {
       await tx.$queryRaw`SELECT id FROM "NpepPairing" WHERE id = ${id}::uuid FOR UPDATE`;
       const pair = await tx.npepPairing.findUnique({where: {id}});
       if (!pair || (pair.schoolId && pair.schoolId !== schoolId)) fail(404, 'NOT_FOUND');
+      if (pair.approvalSource === 'REPLACEMENT') fail(409, 'PAIRING_STATE_CONFLICT');
       pairValid(pair, config);
       if(pair.approvalSource==='CLASS_APPLY' && pair.state==='PENDING'){
         if(pair.approvalSnapshot.requestedBindingId!==currentBinding.id)fail(409,'BINDING_CHANGED');
@@ -279,7 +284,7 @@ export function createNpepService(prisma, deploymentProvider) {
       }
       conflict(pair.state === 'APPROVED', 'PAIRING_STATE_CONFLICT');
       conflict(secretHash(body.deviceSecret) !== pair.secretHash, 'IDEMPOTENCY_CONFLICT');
-      await available(tx, currentBinding.id);
+      if (pair.approvalSource !== 'REPLACEMENT') await available(tx, currentBinding.id);
       if (await tx.npepDevice.findUnique({where: {credentialId: body.credentialId}})) fail(409, 'CREDENTIAL_ID_CONFLICT');
       if (['SCREEN','CLASS_PASSWORD'].includes(pair.approvalSource)) assertScreenAdmission(currentBinding, pair);
       else await administrator(tx, context(pair), pair.schoolId, true);
@@ -288,13 +293,16 @@ export function createNpepService(prisma, deploymentProvider) {
         if(management?.revision!==pair.approvalSnapshot.managementRevision)fail(409,'PREAUTHORIZATION_CHANGED');
       }
       pairValid(pair, config);
+      if (pair.approvalSource === 'REPLACEMENT') await releaseReplacedDevice(tx, config, currentBinding, pair, audit);
       const created = await tx.npepDevice.create({data: {
         id: randomUUID(), installationId: pair.installationId, credentialId: body.credentialId, secretHash: secretHash(body.deviceSecret),
         ...config, schoolId: pair.schoolId, administrativeClassId: currentBinding.administrativeClassId,
         screenBindingId: currentBinding.id, bindingRevision: currentBinding.npepBindingRevision, deviceName: pair.deviceName,
         credentialExpiresAt: new Date(Date.now() + 90 * DAY),
       }});
-      await tx.npepPairing.update({where: {id}, data: {state: 'ACTIVATED', deviceId: created.id, confirmRequestId: body.requestId, confirmDigest: digest(body)}});
+      const activation = {state: 'ACTIVATED', deviceId: created.id, confirmRequestId: body.requestId, confirmDigest: digest(body)};
+      if (pair.approvalSource === 'REPLACEMENT') activation.approvalSnapshot = {...pair.approvalSnapshot, replacementDeviceId: created.id};
+      await tx.npepPairing.update({where: {id}, data: activation});
       await audit(tx, 'DEVICE_ACTIVATED', created.id, pair.schoolId, pair.approverId);
       pairValid(pair, config);
       return {created: true, data: registration(created)};
@@ -347,6 +355,7 @@ export function createNpepService(prisma, deploymentProvider) {
         status.appVersion = displayText(status.appVersion, 64);
         for (const name of ['classIsland', 'examAware']) if (status[name].bridgeVersion) status[name].bridgeVersion = displayText(status[name].bridgeVersion, 64);
         await tx.npepDevice.update({where: {id: current.id}, data: {lastSequence: body.sequence, lastStatusDigest: digest(body), lastSeenAt: receivedAt, status}});
+        if (current.lastSequence === 0) await recordReplacementReport(tx, current, receivedAt, audit);
       }
       deviceValid(current, config);
       return {disposition: duplicate ? 'DUPLICATE' : 'APPLIED', acceptedSequence: body.sequence, receivedAt: receivedAt.toISOString(), nextPollSeconds: 20};
