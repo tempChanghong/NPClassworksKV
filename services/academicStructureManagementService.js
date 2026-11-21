@@ -1,3 +1,4 @@
+import {historicalPublicationTargets} from "./courseGroupPublicationHistory.js";
 import {workspaceIdentityConflict} from "../domain/workspaceIdentity.js";
 import {createHash} from "node:crypto";
 import {lockSchoolManagement} from "./schoolOwnerPolicy.js";
@@ -859,9 +860,12 @@ export async function updateManagedCourseGroup({
             schoolId, termId: existing.termId, gradeId: existing.gradeId,
             subjectId: next.subjectId, sourceClassIds: next.sourceClassIds,
         });
+        await tx.$queryRaw`SELECT id FROM "Workspace" WHERE id = ${existing.id} FOR UPDATE`;
         const current = await tx.workspace.findUnique({where: {id: existing.id},
             include: {_count: {select: {publicationTargets: true, teachingAssignments: true}}}});
         if (!current) throw structureError("走班教学班不存在", "COURSE_GROUP_NOT_FOUND", 404);
+        if (current.subjectId !== next.subjectId && !current._count.publicationTargets)
+            current._count.publicationTargets = (await historicalPublicationTargets(tx, [current.id])).length;
         const conflict = workspaceIdentityConflict(current, {...existing, subjectId: next.subjectId});
         if (conflict) throw structureError(conflict.message, conflict.code, 409);
         await updateVersionedRecord({

@@ -81,7 +81,8 @@ export async function importOrganization({accountId, document, dryRun = false}) 
         ? await bcrypt.hash(teacherSharedPassword, 12)
         : null;
     const result = await prisma.$transaction(async (tx) => {
-        const errors = await organizationWorkspaceConflicts(tx, existingSchool?.id, normalized);
+        if (existingSchool) await lockSchoolManagement(tx, accountId, existingSchool.id);
+        const errors = await organizationWorkspaceConflicts(tx, existingSchool?.id, normalized, true);
         if (errors.length) return {identityErrors: errors};
         const school = await tx.school.upsert({
             where: {code: normalized.school.code},

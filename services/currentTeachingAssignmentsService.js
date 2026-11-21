@@ -4,7 +4,7 @@ import {assertSchoolManager, authorizationError} from "./academicAuthorizationSe
 import {lockSchoolManagement} from "./schoolOwnerPolicy.js";
 import {normalizeSchoolCode} from "../domain/localAccount.js";
 import {normalizeTeachingAssignmentBatchInput} from "../domain/teachingRelationships.js";
-import {schoolTeachingAccount, upsertAssignmentRecords} from "./teachingRelationshipService.js";
+import {removeAssignmentRecord, schoolTeachingAccount, upsertAssignmentRecords} from "./teachingRelationshipService.js";
 
 const accountLabel = account => account.name || account.localUsername || account.email || "教师";
 const displayAccount = {id: true, name: true, localUsername: true, email: true};
@@ -14,7 +14,7 @@ const displayAccount = {id: true, name: true, localUsername: true, email: true};
 // so a membership row left over from another school can no longer widen the candidate list.
 // A local account that has left the school keeps its prefix but loses the membership and
 // therefore still drops out.
-function teacherAccountScope(schoolId, schoolCode) {
+export function teacherAccountScope(schoolId, schoolCode) {
     return {
         ...schoolTeachingAccount(schoolId),
         localDisabled: false,
@@ -207,7 +207,7 @@ export async function commitCurrentTeachingAssignments(args) {
         const savedByClass = new Map(saved.map(row => [row.workspaceId, row]));
         if ((draft.action === "REMOVE" && rows[0].state === "REMOVE") ||
             (draft.action === "CHANGE" && rows[0].state === "CHANGE" && saved[0].id !== draft.assignmentId))
-            await tx.teachingAssignment.delete({where: {id: draft.assignmentId}});
+            await removeAssignmentRecord(tx, draft.assignmentId, Boolean(args.courseGroup));
         return {state: "APPLIED", rows: rows.map(row => {
             const assignment = savedByClass.get(row.classId);
             const assignments = row.assignments.filter(item => item.id !== draft.assignmentId && item.id !== assignment?.id);

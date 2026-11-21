@@ -204,14 +204,24 @@ async function writeLegacyAssignments(managerAccountId, schoolId, draft) {
     }, {timeout: 30000});
 }
 
+// Keep former course-group assignments as evidence of the group's subject identity.
+export function removeAssignmentRecord(client, assignmentId, courseGroup) {
+    const where = {id: assignmentId};
+    return courseGroup ? client.teachingAssignment.update({where, data: {isActive: false}})
+        : client.teachingAssignment.delete({where});
+}
+
 export async function removeTeachingAssignment({managerAccountId, schoolId, assignmentId}) {
     return prisma.$transaction(async tx => {
         await lockSchoolManagement(tx, managerAccountId, schoolId);
         const assignment = await tx.teachingAssignment.findFirst({
             where: {id: assignmentId, workspace: {term: {schoolId}}},
+            select: {id: true, isActive: true, workspace: {select: {type: true}}},
         });
-        if (!assignment) throw relationshipError("任课关系不存在", "TEACHING_ASSIGNMENT_NOT_FOUND", 404);
-        await tx.teachingAssignment.delete({where: {id: assignment.id}});
+        const courseGroup = assignment?.workspace.type === "COURSE_GROUP";
+        if (!assignment || courseGroup && !assignment.isActive)
+            throw relationshipError("任课关系不存在", "TEACHING_ASSIGNMENT_NOT_FOUND", 404);
+        await removeAssignmentRecord(tx, assignment.id, courseGroup);
         return {id: assignment.id};
     });
 }

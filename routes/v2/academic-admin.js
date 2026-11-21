@@ -35,6 +35,8 @@ import {commitTermScreenPlacement, getTermScreenPlacement, getTermScreenPlacemen
 import {commitTermActivation, commitTermDraft, getTermActivationReceipt, getTermDraftReceipt, getTermPreparation,
     getTermPreparationCheck, previewTermDraft}
     from "../../services/termPreparationService.js";
+import {getGradeTeachingPlan} from "../../services/gradeTeachingPlanReadService.js";
+import {commitGradeTeachingPlan, getGradeTeachingPlanReceipt, previewGradeTeachingPlan} from "../../services/gradeTeachingPlanService.js";
 import {commitCurrentCourseGroup, getCurrentCourseGroupReceipt, getCurrentCourseGroups, previewCurrentCourseGroup}
     from "../../services/currentCourseGroupsService.js";
 import {createManagedTeacher, getManagedTeacherReceipt, listManagedTeachers, updateManagedTeacher}
@@ -548,6 +550,22 @@ router.get(currentCourseGroupsPath, currentCourseGroupOperation(getCurrentCourse
 router.post(currentCourseGroupsPath + "/preview", currentCourseGroupOperation(previewCurrentCourseGroup));
 router.get(currentCourseGroupsPath + "/receipts/:requestId", currentCourseGroupOperation(getCurrentCourseGroupReceipt));
 router.post(currentCourseGroupsPath, currentCourseGroupOperation(commitCurrentCourseGroup));
+
+const gradeTeachingPlanPath = "/schools/:schoolId/current-term/grade-teaching-plans";
+function gradeTeachingPlanOperation(operation) {
+    return errors.catchAsync(async (req, res) => {
+        res.set("Cache-Control", "private, no-store");
+        res.vary("Authorization");
+        const result = await operation({schoolId: req.params.schoolId, managerAccountId: res.locals.account.id,
+            termId: req.query.termId, gradeId: req.query.gradeId, subjectId: req.query.subjectId, requestId: req.params.requestId,
+            actorToken: termActorToken(res), input: req.body});
+        return res.json(errors.createSuccessResponse(result));
+    });
+}
+router.get(gradeTeachingPlanPath, gradeTeachingPlanOperation(getGradeTeachingPlan));
+router.post(gradeTeachingPlanPath + "/preview", gradeTeachingPlanOperation(previewGradeTeachingPlan));
+router.get(gradeTeachingPlanPath + "/receipts/:requestId", gradeTeachingPlanOperation(getGradeTeachingPlanReceipt));
+router.post(gradeTeachingPlanPath, gradeTeachingPlanOperation(commitGradeTeachingPlan));
 
 const currentTeachingPath = "/schools/:schoolId/current-term/administrative-classes/:classId/teaching-assignments";
 function currentClassOperation(operation, courseGroup = false) {
