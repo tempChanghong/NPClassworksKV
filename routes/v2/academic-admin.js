@@ -4,6 +4,7 @@ import {readFileSync} from "node:fs";
 import {jwtAuth} from "../../middleware/jwt-auth.js";
 import {localAuthLimiter} from "../../middleware/rateLimiter.js";
 import errors from "../../utils/errors.js";
+import {createCurrentClassBatch, getCurrentClassBatchReceipt, validateCurrentClassBatch} from "../../services/currentClassBatchService.js";
 import {
     cloneAcademicTerm,
     importOrganization,
@@ -343,6 +344,35 @@ router.post(currentGrades, errors.catchAsync(async (req, res) => {
 }));
 
 const currentClasses = "/schools/:schoolId/current-term/administrative-classes";
+const currentClassBatch = `${currentClasses}/batch`;
+router.post(`${currentClassBatch}/validate`, errors.catchAsync(async (req, res) => {
+    res.locals.auditRecorded = true;
+    const {schoolId} = req.params;
+    const {termId, gradeId, classes} = req.body ?? {};
+    await validateCurrentClassBatch({managerAccountId: res.locals.account.id, schoolId, termId, gradeId, classes});
+    return res.json(errors.createSuccessResponse({schoolId, termId, gradeId, rows: []}));
+}));
+
+router.get(`${currentClassBatch}/:requestId`, errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    res.vary("Authorization");
+    const {schoolId, requestId} = req.params;
+    const {termId, gradeId} = req.query;
+    const classes = await getCurrentClassBatchReceipt({managerAccountId: res.locals.account.id, schoolId, termId, gradeId, requestId});
+    return res.json(errors.createSuccessResponse({schoolId, termId, gradeId, requestId, classes}));
+}));
+
+router.post(currentClassBatch, errors.catchAsync(async (req, res) => {
+    const {schoolId} = req.params;
+    const {termId, gradeId, requestId, classes} = req.body ?? {};
+    const receipt = await createCurrentClassBatch({managerAccountId: res.locals.account.id, schoolId, termId, gradeId,
+        requestId, classes, clientIp: req.ip, userAgent: req.get("user-agent")});
+    res.locals.auditRecorded = true;
+    return res.status(receipt.replay ? 200 : 201).json(errors.createSuccessResponse({
+        schoolId, termId, gradeId, requestId, classes: receipt.classes,
+    }));
+}));
+
 router.get(currentClasses, errors.catchAsync(async (req, res) => {
     res.set("Cache-Control", "private, no-store");
     res.vary("Authorization");

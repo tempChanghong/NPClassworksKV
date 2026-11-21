@@ -315,6 +315,19 @@ model AdministrativeClassCreation {
   @@id([schoolId, requestId])
 }
 
+/// Preserves the original actor's batch result independently of later class edits.
+model AdministrativeClassBatchCreation {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  termId    String @db.VarChar(191)
+  gradeId   String @db.VarChar(191)
+  digest    String @db.Char(64)
+  classes   Json   @db.JsonB
+
+  @@id([schoolId, requestId])
+}
+
 /// Records desktop grade creation independently of the grade's later edits or removal.
 model CurrentGradeCreation {
   schoolId  String @db.VarChar(191)

@@ -3,6 +3,92 @@ import test from "node:test";
 import {randomUUID} from "node:crypto";
 import {setTimeout as delay} from "node:timers/promises";
 
+test("current class batch receipt ownership, atomicity and legacy race in PostgreSQL", {skip: process.env.RUN_DATABASE_TESTS !== "true"}, async () => {
+    const [{prisma}, {createCurrentClassBatch, getCurrentClassBatchReceipt, validateCurrentClassBatch},
+        {createManagedAdministrativeClassesBatch}] = await Promise.all([
+        import("../utils/prisma.js"), import("../services/currentClassBatchService.js"),
+        import("../services/academicStructureManagementService.js"),
+    ]);
+    const suffix = randomUUID();
+    const school = await prisma.school.create({data: {code: "BATCH-" + suffix, name: "批量建班测试"}});
+    const accounts = [];
+    try {
+        for (const role of ["ADMIN", "OWNER", "VIEWER"]) {
+            const account = await prisma.account.create({data: {provider: "integration-test", providerId: suffix + role}});
+            accounts.push(account.id);
+            await prisma.schoolMember.create({data: {schoolId: school.id, accountId: account.id, role}});
+        }
+        const term = await prisma.academicTerm.create({data: {
+            schoolId: school.id, name: "当前学期", academicYear: 2099, semester: 1, status: "ACTIVE",
+        }});
+        const next = await prisma.academicTerm.create({data: {
+            schoolId: school.id, name: "新学期", academicYear: 2099, semester: 2, status: "DRAFT",
+        }});
+        const grade = await prisma.grade.create({data: {termId: term.id, code: "G1", name: "高一"}});
+        const makeRow = code => ({code, name: `班级 ${code}`, isStudentSelectable: false});
+        const a = {schoolId: school.id, termId: term.id, gradeId: grade.id, managerAccountId: accounts[0],
+            requestId: randomUUID(), classes: [makeRow("GA-02"), makeRow("GA-01")]};
+        const b = {...a, managerAccountId: accounts[1], requestId: randomUUID()};
+        const duplicate = {...a, classes: [makeRow("DUP-X"), makeRow("dup-x")]};
+        await assert.rejects(validateCurrentClassBatch(duplicate), error =>
+            error.code === "ADMIN_CLASS_BATCH_INVALID" && error.details.rows.map(row => row.row).join() === "1,2");
+        await assert.rejects(createCurrentClassBatch({...a, managerAccountId: accounts[2]}), {code: "SCHOOL_ADMIN_REQUIRED"});
+
+        const outcomes = await Promise.allSettled([createCurrentClassBatch(a), createCurrentClassBatch(b)]);
+        assert.equal(outcomes.filter(item => item.status === "fulfilled").length, 1);
+        const winnerIndex = outcomes.findIndex(item => item.status === "fulfilled");
+        const [winner, loser] = winnerIndex === 0 ? [a, b] : [b, a];
+        const result = outcomes[winnerIndex].value;
+        assert.deepEqual(result.classes.map(row => row.code), ["GA-02", "GA-01"]);
+        assert.deepEqual(outcomes[1 - winnerIndex].reason.details.rows.map(row => row.row), [1, 2]);
+        assert.equal(outcomes[1 - winnerIndex].reason.code, "WORKSPACE_CODE_EXISTS");
+        assert.equal(await getCurrentClassBatchReceipt(loser), null);
+        await assert.rejects(getCurrentClassBatchReceipt({...winner, managerAccountId: loser.managerAccountId}),
+            {code: "CLASS_BATCH_REQUEST_CONFLICT"});
+        await assert.rejects(createCurrentClassBatch({...winner, classes: [makeRow("GA-03")]}),
+            {code: "CLASS_BATCH_REQUEST_CONFLICT"});
+        assert.deepEqual(await createCurrentClassBatch(winner), {classes: result.classes, replay: true});
+
+        // A legacy writer takes the code after the new batch starts validating.
+        const racing = {...a, requestId: randomUUID(), classes: ["GB-01", "GB-02", "GB-03"].map(makeRow)};
+        let raced;
+        await prisma.$transaction(async legacy => {
+            await legacy.workspace.create({data: {termId: term.id, gradeId: grade.id,
+                type: "ADMIN_CLASS", ...makeRow("GB-02")}});
+            raced = assert.rejects(createCurrentClassBatch(racing), error =>
+                error.code === "WORKSPACE_CODE_EXISTS" && error.details.rows.length === 1 && error.details.rows[0].row === 2);
+            for (let i = 0; ; i++) {
+                const [waiting] = await prisma.$queryRaw`SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                    WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%Workspace%ON CONFLICT%DO NOTHING%') AS blocked`;
+                if (waiting.blocked) break;
+                assert.ok(i < 100, "the batch insert should wait on the legacy writer");
+                await delay(20);
+            }
+        }, {timeout: 10000});
+        await raced;
+        const surviving = await prisma.workspace.findMany({where: {termId: term.id, code: {startsWith: "GB-"}}, select: {code: true}});
+        assert.deepEqual(surviving, [{code: "GB-02"}]);
+        assert.equal(await getCurrentClassBatchReceipt(racing), null);
+
+        await prisma.$transaction([
+            prisma.academicTerm.update({where: {id: term.id}, data: {status: "ARCHIVED"}}),
+            prisma.academicTerm.update({where: {id: next.id}, data: {status: "ACTIVE"}}),
+        ]);
+        await assert.rejects(createCurrentClassBatch(racing), {code: "CLASS_BATCH_TERM_CHANGED"});
+        assert.deepEqual(await getCurrentClassBatchReceipt(winner), result.classes);
+        assert.equal(await prisma.auditLog.count({where: {entityId: grade.id, action: "ADMIN_CLASSES_BATCH_CREATED", success: true}}), 1);
+        const legacy = await createManagedAdministrativeClassesBatch({...a, classes: [
+            {...makeRow("LEGACY-01"), gradeId: grade.id}, {...makeRow("LEGACY-02"), gradeId: grade.id},
+        ]});
+        assert.equal(legacy.count, 2, "the legacy route can still explicitly create in a historical term");
+    } finally {
+        await prisma.$executeRaw`DELETE FROM "AdministrativeClassBatchCreation" WHERE "schoolId" = ${school.id}`;
+        await prisma.school.delete({where: {id: school.id}});
+        await prisma.account.deleteMany({where: {id: {in: accounts}}});
+        await prisma.$disconnect();
+    }
+});
+
 test("concurrent OWNER demotions keep at least one OWNER in PostgreSQL", {skip: process.env.RUN_DATABASE_TESTS !== "true"}, async () => {
     const [{prisma}, {upsertSchoolMember}] = await Promise.all([
         import("../utils/prisma.js"), import("../services/schoolMembershipService.js"),
