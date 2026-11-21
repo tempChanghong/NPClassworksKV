@@ -5,6 +5,7 @@ import {localProviderId} from "../domain/localAccount.js";
 import {validateStaffConfigurationImport} from "../domain/staffConfigurationImport.js";
 import {mapWithConcurrency} from "../utils/asyncPool.js";
 import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
+import {lockSchoolManagement} from "./schoolOwnerPolicy.js";
 
 const LOCAL_PROVIDER = "school-local";
 const BCRYPT_ROUNDS = Math.min(14, Math.max(10, Number(process.env.LOCAL_AUTH_BCRYPT_ROUNDS) || 10));
@@ -159,6 +160,7 @@ export async function importStaffConfiguration({managerAccountId, schoolId, term
     });
 
     const result = await prisma.$transaction(async (tx) => {
+        await lockSchoolManagement(tx, managerAccountId, schoolId);
         const accountsByUsername = new Map();
         let createdAccounts = 0;
         for (const plan of credentialPlans) {

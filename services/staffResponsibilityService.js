@@ -1,5 +1,6 @@
 import {prisma} from "../utils/prisma.js";
 import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
+import {lockSchoolManagement} from "./schoolOwnerPolicy.js";
 import {
     buildStaffResponsibilityDiagnostics,
     normalizeClassLeadershipInput,
@@ -35,7 +36,7 @@ async function requireSchoolAccount(client, schoolId, accountId) {
     return account;
 }
 
-export async function getStaffResponsibilityOverview({managerAccountId, schoolId, termId}, client = prisma) {
+export async function getStaffResponsibilityOverview({managerAccountId, schoolId, termId}, client = prisma, {includePeople = true} = {}) {
     await assertSchoolManager(managerAccountId, schoolId, client);
     const [school, term] = await Promise.all([
         client.school.findUnique({
@@ -96,10 +97,10 @@ export async function getStaffResponsibilityOverview({managerAccountId, schoolId
             },
             orderBy: [{subject: {sortOrder: "asc"}}, {workspace: {code: "asc"}}],
         }),
-        client.schoolMember.findMany({
+        includePeople ? client.schoolMember.findMany({
             where: {schoolId},
             select: {accountId: true, role: true},
-        }),
+        }) : [],
     ]);
     const schoolRoleByAccountId = new Map(schoolMemberships.map((item) => [item.accountId, item.role]));
     const gradesWithAssignments = grades.map((grade) => ({
@@ -111,7 +112,7 @@ export async function getStaffResponsibilityOverview({managerAccountId, schoolId
         grades: gradesWithAssignments,
         administrativeClasses,
     });
-    const people = teacherAccounts.map((account) => ({
+    const people = includePeople ? teacherAccounts.map((account) => ({
         account,
         schoolRole: schoolRoleByAccountId.get(account.id) || null,
         gradeLeaderships: grades.flatMap((grade) => grade.leaderships
@@ -129,7 +130,7 @@ export async function getStaffResponsibilityOverview({managerAccountId, schoolId
                 },
             }))),
         teachingAssignments: teachingAssignments.filter((item) => item.accountId === account.id),
-    }));
+    })) : [];
     return {
         school,
         term,
@@ -150,19 +151,29 @@ export async function getStaffResponsibilityOverview({managerAccountId, schoolId
     };
 }
 
-export async function upsertGradeLeadership({managerAccountId, schoolId, input}) {
-    await assertSchoolManager(managerAccountId, schoolId);
+function changeStaff({managerAccountId, schoolId}, change) {
+    return prisma.$transaction(async tx => {
+        await lockSchoolManagement(tx, managerAccountId, schoolId);
+        return change(tx, schoolId);
+    });
+}
+
+export function upsertGradeLeadership(args) {
+    return changeStaff(args, (tx, schoolId) => writeGrade(tx, schoolId, args.input));
+}
+
+async function writeGrade(tx, schoolId, input) {
     const normalized = normalizeGradeLeadershipInput(input);
     if (!normalized.valid) {
         throw staffError("年级职责配置无效", "GRADE_LEADERSHIP_INVALID", 422, {errors: normalized.errors});
     }
     const {gradeId, accountId, position} = normalized.value;
     const [grade] = await Promise.all([
-        prisma.grade.findFirst({where: {id: gradeId, term: {schoolId}}}),
-        requireSchoolAccount(prisma, schoolId, accountId),
+        tx.grade.findFirst({where: {id: gradeId, term: {schoolId}}}),
+        requireSchoolAccount(tx, schoolId, accountId),
     ]);
     if (!grade) throw staffError("年级不存在或不属于该学校", "GRADE_NOT_FOUND", 404);
-    return prisma.gradeLeadership.upsert({
+    return tx.gradeLeadership.upsert({
         where: {gradeId_accountId: {gradeId, accountId}},
         update: {position, isActive: true},
         create: {gradeId, accountId, position},
@@ -170,19 +181,22 @@ export async function upsertGradeLeadership({managerAccountId, schoolId, input})
     });
 }
 
-export async function upsertClassLeadership({managerAccountId, schoolId, input}) {
-    await assertSchoolManager(managerAccountId, schoolId);
+export function upsertClassLeadership(args) {
+    return changeStaff(args, (tx, schoolId) => writeClass(tx, schoolId, args.input));
+}
+
+async function writeClass(tx, schoolId, input) {
     const normalized = normalizeClassLeadershipInput(input);
     if (!normalized.valid) {
         throw staffError("班主任职责配置无效", "CLASS_LEADERSHIP_INVALID", 422, {errors: normalized.errors});
     }
     const {administrativeClassId, accountId, position} = normalized.value;
     const [administrativeClass] = await Promise.all([
-        prisma.workspace.findFirst({where: {id: administrativeClassId, type: "ADMIN_CLASS", term: {schoolId}}}),
-        requireSchoolAccount(prisma, schoolId, accountId),
+        tx.workspace.findFirst({where: {id: administrativeClassId, type: "ADMIN_CLASS", term: {schoolId}}}),
+        requireSchoolAccount(tx, schoolId, accountId),
     ]);
     if (!administrativeClass) throw staffError("行政班不存在或不属于该学校", "ADMIN_CLASS_NOT_FOUND", 404);
-    return prisma.administrativeClassLeadership.upsert({
+    return tx.administrativeClassLeadership.upsert({
         where: {administrativeClassId_accountId: {administrativeClassId, accountId}},
         update: {position, isActive: true},
         create: {administrativeClassId, accountId, position},
@@ -190,34 +204,35 @@ export async function upsertClassLeadership({managerAccountId, schoolId, input})
     });
 }
 
-export async function removeGradeLeadership({managerAccountId, schoolId, leadershipId}) {
-    await assertSchoolManager(managerAccountId, schoolId);
-    const leadership = await prisma.gradeLeadership.findFirst({
-        where: {id: leadershipId, grade: {term: {schoolId}}},
+export function removeGradeLeadership(args) {
+    return changeStaff(args, async (tx, schoolId) => {
+        const leadership = await tx.gradeLeadership.findFirst({where: {id: args.leadershipId, grade: {term: {schoolId}}}});
+        if (!leadership) throw staffError("年级职责不存在", "GRADE_LEADERSHIP_NOT_FOUND", 404);
+        await tx.gradeLeadership.delete({where: {id: leadership.id}});
+        return {id: leadership.id};
     });
-    if (!leadership) throw staffError("年级职责不存在", "GRADE_LEADERSHIP_NOT_FOUND", 404);
-    await prisma.gradeLeadership.delete({where: {id: leadership.id}});
-    return {id: leadership.id};
 }
 
-export async function removeClassLeadership({managerAccountId, schoolId, leadershipId}) {
-    await assertSchoolManager(managerAccountId, schoolId);
-    const leadership = await prisma.administrativeClassLeadership.findFirst({
-        where: {id: leadershipId, administrativeClass: {term: {schoolId}}},
+export function removeClassLeadership(args) {
+    return changeStaff(args, async (tx, schoolId) => {
+        const leadership = await tx.administrativeClassLeadership.findFirst({where: {id: args.leadershipId, administrativeClass: {term: {schoolId}}}});
+        if (!leadership) throw staffError("班主任职责不存在", "CLASS_LEADERSHIP_NOT_FOUND", 404);
+        await tx.administrativeClassLeadership.delete({where: {id: leadership.id}});
+        return {id: leadership.id};
     });
-    if (!leadership) throw staffError("班主任职责不存在", "CLASS_LEADERSHIP_NOT_FOUND", 404);
-    await prisma.administrativeClassLeadership.delete({where: {id: leadership.id}});
-    return {id: leadership.id};
 }
 
-export async function updateStaffResponsibilityPolicy({managerAccountId, schoolId, input}) {
-    await assertSchoolManager(managerAccountId, schoolId);
+export function updateStaffResponsibilityPolicy(args) {
+    return changeStaff(args, (tx, schoolId) => writePolicy(tx, schoolId, args.input));
+}
+
+async function writePolicy(tx, schoolId, input) {
     const data = {};
     for (const key of ["gradeLeaderMustBeHomeroom", "gradeLeaderMustTeach", "homeroomMustTeach"]) {
         if (typeof input?.[key] === "boolean") data[key] = input[key];
     }
     if (!Object.keys(data).length) throw staffError("没有可更新的岗位联动规则", "STAFF_POLICY_EMPTY", 400);
-    return prisma.school.update({
+    return tx.school.update({
         where: {id: schoolId},
         data,
         select: {

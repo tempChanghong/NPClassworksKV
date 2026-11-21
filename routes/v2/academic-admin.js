@@ -90,6 +90,8 @@ import {
     upsertClassLeadership,
     upsertGradeLeadership,
 } from "../../services/staffResponsibilityService.js";
+import {getCurrentStaffResponsibilities, previewCurrentStaffResponsibilities, commitCurrentStaffResponsibilities}
+    from "../../services/currentStaffResponsibilitiesService.js";
 import {getCurrentSchoolManagementOverview, getSchoolManagementOverview} from "../../services/schoolManagementOverviewService.js";
 import {
     activateAcademicTermTransition,
@@ -511,6 +513,19 @@ router.get("/schools/:schoolId/staff-responsibilities", errors.catchAsync(async 
     return res.json(errors.createSuccessResponse(overview));
 }));
 
+const currentStaffPath = "/schools/:schoolId/current-term/staff-responsibilities/:kind/:targetId";
+function currentStaffOperation(operation) {
+    return errors.catchAsync(async (req, res) => {
+        res.set("Cache-Control", "private, no-store");
+        res.vary("Authorization");
+        const result = await operation({managerAccountId: res.locals.account.id, ...req.params, termId: req.query.termId, input: req.body});
+        return res.json(errors.createSuccessResponse(result));
+    });
+}
+router.get(currentStaffPath, currentStaffOperation(getCurrentStaffResponsibilities));
+router.post(currentStaffPath + "/preview", currentStaffOperation(previewCurrentStaffResponsibilities));
+router.put(currentStaffPath, currentStaffOperation(commitCurrentStaffResponsibilities));
+
 const currentTeachingPath = "/schools/:schoolId/current-term/administrative-classes/:classId/teaching-assignments";
 function currentClassOperation(operation) {
     return errors.catchAsync(async (req, res) => {
@@ -534,6 +549,7 @@ router.get("/schools/:schoolId/management-overview/current", errors.catchAsync(a
     res.vary("Authorization");
     const overview = await getCurrentSchoolManagementOverview({
         managerAccountId: res.locals.account.id, schoolId: req.params.schoolId,
+        staffActions: req.query.staffActions === "1",
     });
     return res.json(errors.createSuccessResponse(overview));
 }));

@@ -216,7 +216,7 @@ export async function getSchoolManagementOverview({managerAccountId, schoolId, t
     }, {isolationLevel: "RepeatableRead", timeout: 15000});
 }
 
-export async function getCurrentSchoolManagementOverview({managerAccountId, schoolId, deployment = readDeployment}) {
+export async function getCurrentSchoolManagementOverview({managerAccountId, schoolId, staffActions = false, deployment = readDeployment}) {
     return prisma.$transaction(async client => {
         await assertSchoolManager(managerAccountId, schoolId, client);
         const [school, term] = await Promise.all([
@@ -231,8 +231,11 @@ export async function getCurrentSchoolManagementOverview({managerAccountId, scho
         const {grades, administrativeClasses, screens} = result.summary;
         const tasks = result.diagnostics.map(item => ({
             code: item.code, source: item.source, severity: item.severity, message: item.message,
-            action: item.code === "ADMIN_CLASS_SUBJECT_WITHOUT_TEACHER" ? "OPEN_TEACHING" : item.action,
-            classId: item.workspaceId, subjectId: item.subjectId, screenId: item.screenId,
+            action: item.code === "ADMIN_CLASS_SUBJECT_WITHOUT_TEACHER" ? "OPEN_TEACHING"
+                : staffActions && item.source === "RESPONSIBILITY" && item.administrativeClassId ? "OPEN_CLASS_RESPONSIBILITY"
+                : staffActions && item.source === "RESPONSIBILITY" && item.gradeId ? "OPEN_GRADE_RESPONSIBILITY" : item.action,
+            classId: item.administrativeClassId ?? item.workspaceId, gradeId: item.gradeId, accountId: item.accountId,
+            subjectId: item.subjectId, screenId: item.screenId,
             targetTab: item.targetTab, lastReportedAt: item.lastReportedAt,
         }));
         return {school, term: {id: term.id, name: term.name}, counts: {grades, administrativeClasses, screens},
