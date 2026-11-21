@@ -7,7 +7,7 @@ import {seatingRepository} from './npepSeatingRepository.js';
 import {noiseScheduleRepository} from './npepNoiseScheduleRepository.js';
 const view = row => ({revision: row?.revision ?? 0, hash: row?.hash ?? null, width: row?.width ?? null,
   height: row?.height ?? null, createdAt: row?.createdAt ? new Date(row.createdAt).toISOString() : null,
-  restorable: Boolean(row?.hash && row?.imageBytes),
+  restorable: Boolean(row?.hash && (row?.imageRetained ?? row?.imageBytes)),
   source: row?.actorId?.startsWith('device:') ? 'Device' : 'Administrator',
   deviceId: row?.actorId?.startsWith('device:') ? row.actorId.slice(7) : null});
 export function createNpepSeatingService(base, study, repo = seatingRepository) {
@@ -43,7 +43,20 @@ export function createNpepSeatingService(base, study, repo = seatingRepository) 
     list: (claims, school, term, classroom) => base.withScheduleAdmin(claims, school, async (tx, config) => {
       await scope(tx, school, term, classroom);
       const versions = await repo.versions(tx, school, term, classroom), current = versions[0];
-      const receipts = await repo.receipts(tx, school, term, classroom);
+      const [receipts, screens] = await Promise.all([
+        repo.receipts(tx, school, term, classroom),
+        tx.classroomScreenBinding.findMany({where: {schoolId: school, administrativeClassId: classroom, isActive: true},
+          select: {id: true, name: true, npepBindingRevision: true}, orderBy: [{name: 'asc'}, {id: 'asc'}]}),
+      ]);
+      const now = new Date();
+      const paired = screens.length ? await tx.npepDevice.findMany({where: {schoolId: school, administrativeClassId: classroom,
+        screenBindingId: {in: screens.map(row => row.id)}, state: 'ACTIVE', serverInstanceId: config.serverInstanceId,
+        deploymentEpoch: config.deploymentEpoch, credentialExpiresAt: {gt: now}},
+        select: {id: true, screenBindingId: true, bindingRevision: true}}) : [];
+      const bindings = screens.map(screen => {
+        const devices = paired.filter(row => row.screenBindingId === screen.id && row.bindingRevision === screen.npepBindingRevision);
+        return {bindingId: screen.id, name: screen.name, deviceId: devices.length === 1 ? devices[0].id : null};
+      });
       const observations = [];
       for (const {deviceId, data} of receipts) {
         const device = await tx.npepDevice.findUnique({where: {id: deviceId}});
@@ -55,13 +68,31 @@ export function createNpepSeatingService(base, study, repo = seatingRepository) 
           && ctx && digest(ctx.identity) === digest(identityOf(device)) && device.sessionId === ctx.sessionId && device.statusEpoch === ctx.statusEpoch
           && session?.deviceId === deviceId && session.runId === ctx.runId && session.statusEpoch === ctx.statusEpoch && session.expiresAt > new Date();
         const currentPolicy = eligible ? await study.configurationForDevice(tx, device) : null;
-        const recent = stamp => eligible && Date.now() - Date.parse(stamp) >= 0 && Date.now() - Date.parse(stamp) < 15000;
-        observations.push({deviceId, revision: data.revision ?? 0, appliedHash: data.appliedHash ?? null, visible: data.visible ?? false,
-          renderAgeMs: data.renderAgeMs ?? null, receivedAt: data.receivedAt ?? null, fresh: Boolean(currentPolicy?.version === data.observationVersion && recent(data.receivedAt)),
+        const age = stamp => {
+          const elapsed = now.getTime() - Date.parse(stamp);
+          return elapsed >= 0 ? elapsed : null;
+        };
+        const observationAgeMs = age(data.receivedAt), downloadedAgeMs = data.downloaded ? age(data.downloadedReceivedAt) : null;
+        const fresh = Boolean(currentPolicy && currentPolicy.version === data.observationVersion &&
+          observationAgeMs !== null && observationAgeMs < 15000);
+        const downloaded = Boolean(current?.hash && currentPolicy && currentPolicy.version === data.downloadedVersion &&
+          downloadedAgeMs !== null && downloadedAgeMs < 15000 && data.downloaded?.hash === current.hash && data.downloaded?.revision === current.revision);
+        observations.push({deviceId, bindingId: bindings.find(row => row.deviceId === deviceId)?.bindingId ?? null,
+          revision: data.revision ?? 0, appliedHash: data.appliedHash ?? null, visible: data.visible ?? false,
+          renderAgeMs: data.renderAgeMs ?? null, receivedAt: data.receivedAt ?? null, fresh, observationAgeMs,
           current: data.revision === (current?.revision ?? 0) && data.appliedHash === (current?.hash ?? null),
-          downloaded: Boolean(currentPolicy?.version === data.downloadedVersion && recent(data.downloadedReceivedAt) && data.downloaded?.hash === current?.hash && data.downloaded?.revision === current?.revision)});
+          downloaded, downloadedAt: data.downloaded ? data.downloadedReceivedAt ?? null : null,
+          downloadedRevision: data.downloaded?.revision ?? null, downloadedAgeMs});
       }
-      return {current: view(current), versions: versions.slice(0, 20).map(view), receipts: observations};
+      return {current: view(current), versions: versions.slice(0, 20).map(view), receipts: observations, bindings};
+    }),
+    receipt: (claims, school, term, classroom, requestId) => base.withScheduleAdmin(claims, school, async tx => {
+      if (![term, classroom].every(value => typeof value === 'string' && OPAQUE_ID.test(value)) || !UUID.test(requestId || ''))
+        fail(400, 'INVALID_REQUEST');
+      const row = await repo.request(tx, school, requestId);
+      if (!row || row.actorId !== claims.accountId || row.termId !== term || row.classId !== classroom)
+        fail(404, 'SEATING_REQUEST_NOT_FOUND');
+      return view(row);
     }),
     publish: (claims, school, body) => base.withScheduleAdmin(claims, school, async tx => {
       if (!body || !UUID.test(body.requestId || '') || !Number.isInteger(body.expectedRevision) || body.expectedRevision < 0 || body.expectedRevision >= 2147483647

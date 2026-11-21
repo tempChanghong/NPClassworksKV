@@ -17,7 +17,9 @@ export function fixture() {
   const version='a'.repeat(64), claims={accountId:'admin',sessionId:'admin-session'};
   const applied={context,status:{version,policyState:'APPLIED'},receivedAt:new Date().toISOString()};
   const tx={academicTerm:{findUnique:async q=>q.where.id==='term'?{schoolId:'school',status:'ACTIVE'}:null},workspace:{findUnique:async q=>q.where.id==='one'?{termId:'term',type:'ADMIN_CLASS',isActive:true}:null},
-    npepDevice:{findUnique:async()=>device},classroomScreenBinding:{findUnique:async()=>({schoolId:'school',administrativeClassId:'one',npepBindingRevision:1,isActive:true})},
+    npepDevice:{findUnique:async()=>device, findMany:async()=>device.state==='ACTIVE'?[device]:[]},
+    classroomScreenBinding:{findUnique:async()=>({schoolId:'school',administrativeClassId:'one',npepBindingRevision:1,isActive:true}),
+      findMany:async()=>[{id:'screen',name:'前屏',npepBindingRevision:1}]},
     npepSessionReceipt:{findUnique:async q=>q.where.sessionId===device.sessionId?{...context,deviceId:device.id,expiresAt:new Date(Date.now()+60000)}:null},npepAudit:{create:async q=>audits.push(q.data)},
     $queryRaw:async(strings)=>strings.join('').includes('NpepStudyDevice')?[{data:applied}]:[],
   };

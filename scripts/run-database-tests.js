@@ -53,6 +53,7 @@ try {
         "tests/termActivation.integration.test.js",
         "tests/termScreenPlacement.integration.test.js",
         "tests/gradeTeachingPlans.integration.test.js",
+        "tests/npepSchoolStudyManagement.test.js",
         "tests/currentStaffResponsibilities.integration.test.js",
         "tests/currentSubjectSetup.integration.test.js",
         "tests/schoolSubjectCatalog.integration.test.js",

@@ -42,6 +42,8 @@ export function createNpepSeatingRouter({base, study, authenticate, rateLimits})
   router.get('/schools/:schoolId/seating/catalog', query(['termId']), send(r => service.catalog(r.seatClaims, r.params.schoolId, r.query.termId)));
   router.get('/schools/:schoolId/seating', query(['termId', 'classId']), send(r => service.list(r.seatClaims, r.params.schoolId, r.query.termId, r.query.classId)));
   router.post('/schools/:schoolId/seating', query([]), send(r => service.publish(r.seatClaims, r.params.schoolId, r.body)));
+  router.get('/schools/:schoolId/seating/requests/:requestId', query(['termId', 'classId']),
+    send(r => service.receipt(r.seatClaims, r.params.schoolId, r.query.termId, r.query.classId, r.params.requestId)));
   router.get('/schools/:schoolId/seating/image', query(['termId', 'classId', 'revision']), send(r => service.preview(r.seatClaims, r.params.schoolId, r.query.termId, r.query.classId, Number(r.query.revision))));
   const body = name => (r, _s, next) => next(validateSeating(name, r.body) ? undefined : new NpepError(400, 'INVALID_REQUEST'));
   router.post('/device/study-settings/seating', query([]), body('manifestRequest'), send(r => service.manifest(r.seatAuth, r.body,

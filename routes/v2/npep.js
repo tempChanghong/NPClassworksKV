@@ -69,7 +69,7 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
       if (/^\/(?:device\/noise-schedule|screen\/noise-schedule(?:\/resume)?|schools\/[^/]+\/devices\/[^/]+\/noise-schedule)\/?$/i.test(req.path)) req.npepVersion = '0.7';
       if (/^\/(?:screen\/noise-display(?:\/return)?|schools\/[^/]+\/noise-display-settings|device\/noise-management\/(?:status|authorize)|screen\/noise-management\/commands)\/?$/i.test(req.path)) req.npepVersion = '0.8';
       if (/^\/(?:screen\/noise-display\/presence|device\/noise-display\/(?:observe|return))\/?$/i.test(req.path)) req.npepVersion = '0.9';
-      if (/^\/schools\/[^/]+\/study-settings(?:\/preview)?\/?$/i.test(req.path)) req.npepVersion = '0.10';
+      if (/^\/schools\/[^/]+\/study-settings(?:\/(?:preview|calendar|requests\/[^/]+))?\/?$/i.test(req.path)) req.npepVersion = '0.10';
       if (/^\/device\/study-settings(?:\/(?:receipt|execution))?\/?$/i.test(req.path)) req.npepVersion = '0.10';
       if (/^\/schools\/[^/]+\/study-sessions\/?$/i.test(req.path)) req.npepVersion = '0.17';
       if (/^\/schools\/[^/]+\/devices\/[^/]+\/study-settings\/?$/i.test(req.path)) req.npepVersion = '0.10';
@@ -249,6 +249,10 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   router.get('/schools/:schoolId/study-settings', admin,
     (req, _res, next) => next(validateScheduleQuery(req.query) ? undefined : new NpepError(400, 'INVALID_REQUEST')),
     send(req => studySettings.list(req.npepClaims, req.params.schoolId, req.query.termId)));
+  router.get('/schools/:schoolId/study-settings/calendar', admin,
+    send(req => studySettings.calendar(req.npepClaims, req.params.schoolId, req.query)));
+  router.get('/schools/:schoolId/study-settings/requests/:id', admin, noQuery,
+    send(req => studySettings.receipt(req.npepClaims, req.params.schoolId, req.params.id)));
   router.get('/device/study-settings', noQuery, send(async req => {
     const auth = deviceAuth(req);
     await deviceRate(auth, 'study-settings', 30, 60);

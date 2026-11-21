@@ -14,7 +14,8 @@ export const seatingRepository = {
       FROM "NpepSeatingVersion" WHERE "schoolId"=${school} AND "termId"=${term} AND "classId"=${classroom} ORDER BY revision DESC LIMIT 20`;
   },
   async request(tx, school, requestId) {
-    const rows = await tx.$queryRaw`SELECT "termId", "classId", revision, hash, width, height, "createdAt", digest, "actorId"
+    const rows = await tx.$queryRaw`SELECT "termId", "classId", revision, hash, width, height, "createdAt", digest, "actorId",
+      "imageBytes" IS NOT NULL AS "imageRetained"
       FROM "NpepSeatingVersion" WHERE "schoolId"=${school} AND "requestId"=${requestId}::uuid`;
     return rows[0];
   },
