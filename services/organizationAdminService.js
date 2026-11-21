@@ -253,9 +253,8 @@ export async function setAcademicTermStatus({accountId, termId, status}) {
     }
     const term = await prisma.academicTerm.findUnique({where: {id: termId}});
     if (!term) throw authorizationError("学期不存在", "TERM_NOT_FOUND", 404);
-    await assertSchoolManager(accountId, term.schoolId);
-
     return prisma.$transaction(async (tx) => {
+        await lockSchoolManagement(tx, accountId, term.schoolId);
         if (status === "ACTIVE") {
             await tx.academicTerm.updateMany({
                 where: {schoolId: term.schoolId, status: "ACTIVE", id: {not: term.id}},

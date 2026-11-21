@@ -2,6 +2,7 @@ import {prisma} from "../utils/prisma.js";
 import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
 import {getTeachingRelationshipOverview} from "./teachingRelationshipService.js";
 import {getStaffResponsibilityOverview} from "./staffResponsibilityService.js";
+import {retainedTermScreens} from "./termActivationReceipts.js";
 import {teacherScope} from "./schoolTeacherAccountsService.js";
 import {localProviderId} from "../domain/localAccount.js";
 import {classroomScreenDutyState} from "../domain/classroomScreenDuty.js";
@@ -62,12 +63,13 @@ function acceptedReport(device, now) {
         ? seenAt(device.lastSeenAt, now) : null;
 }
 
-function nativeObservation(screen, devices, config, now) {
+export function nativeObservation(screen, devices, config, now) {
     if (!devices.length && !screen.npepPairingEnabled && !screen.npepPrepared)
         return noObservation("NOT_APPLICABLE");
     const previous = devices[0];
     if (!config) return {state: "UNKNOWN", lastReportedAt: previous ? acceptedReport(previous, now) : null};
-    const current = devices.find(device => device.state === "ACTIVE" && device.bindingRevision === screen.npepBindingRevision &&
+    const current = devices.find(device => device.state === "ACTIVE" && device.administrativeClassId === screen.administrativeClassId &&
+        device.bindingRevision === screen.npepBindingRevision &&
         device.deploymentEpoch === config.deploymentEpoch && device.serverInstanceId === config.serverInstanceId &&
         device.credentialExpiresAt > now);
     if (!current) return previous
@@ -138,7 +140,7 @@ async function readTerm(client, scope, term, deployment, now, includeCourseGroup
         }
         for (const binding of active) {
             const browser = browserObservation(binding, now);
-            const devices = (groupedDevices.get(binding.id) ?? []).filter(device => device.administrativeClassId === room.id);
+            const devices = groupedDevices.get(binding.id) ?? [];
             const native = term.status === "ACTIVE" ? nativeObservation(binding, devices, config, now) : noObservation("NOT_APPLICABLE");
             const screenName = sharedNames.get(binding.name).length > 1 ? `${binding.name}（编号 ${binding.id}）` : binding.name;
             const screen = {classId: room.id, className: room.name, screenId: binding.id, screenName, browser, native};
@@ -259,6 +261,13 @@ export async function getCurrentSchoolManagementOverview({managerAccountId, scho
             subjectId: item.subjectId, screenId: item.screenId,
             targetTab: item.targetTab, lastReportedAt: item.lastReportedAt,
         }));
+        if (termPreparation) {
+            for (const row of await retainedTermScreens(client, schoolId, term.id)) {
+                tasks.push(diagnostic("SCREEN", "WARNING", "TERM_SCREEN_RETAINED_ORIGINAL",
+                    `${row.name}（${row.bindingId}）仍在 ${row.fromClass.termName} · ${row.fromClass.name}，请选择新学期对应班级。`,
+                    {screenId: row.bindingId, sourceTermId: row.fromClass.termId, targetTab: "screens", action: "OPEN_WEB"}));
+            }
+        }
         return {school, term: {id: term.id, name: term.name}, counts: {grades, administrativeClasses, screens},
             screens: result.screens, tasks, generatedAt, adminUrl};
     }, {isolationLevel: "RepeatableRead", timeout: 15000});

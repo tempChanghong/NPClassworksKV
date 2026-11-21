@@ -322,8 +322,8 @@ function parseExpirationToMs(expiresIn) {
 /**
  * 验证账户并检查令牌版本
  */
-export async function validateAccountToken(decoded) {
-    const account = await prisma.account.findUnique({
+export async function validateAccountToken(decoded, client = prisma) {
+    const account = await client.account.findUnique({
         where: {id: decoded.accountId},
     });
 
@@ -343,7 +343,7 @@ export async function validateAccountToken(decoded) {
         if (typeof decoded.sessionId !== 'string' || !decoded.sessionId.trim()) {
             throw new Error('Invalid account session');
         }
-        const session = await prisma.accountSession.findUnique({where: {id: decoded.sessionId}});
+        const session = await client.accountSession.findUnique({where: {id: decoded.sessionId}});
         if (!session || session.accountId !== account.id || session.revokedAt
             || !session.expiresAt || new Date(session.expiresAt).getTime() <= Date.now()
             || !Number.isFinite(new Date(session.expiresAt).getTime())) {

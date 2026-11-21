@@ -16,7 +16,7 @@ function actionFor(method, routePath) {
         [/organization\/import/, "ORGANIZATION_IMPORT"],
         [/migration\/export/, "SCHOOL_MIGRATION_EXPORT_CREATED"],
         [/transition\/preview|\/term-preparation\/preview$/, "TERM_TRANSITION_PREVIEW"],
-        [/transition-readiness/, "TERM_ACTIVATION_PREVIEW"],
+        [/transition-readiness|\/term-preparation\/drafts\/[^/]+\/check$/, "TERM_ACTIVATION_PREVIEW"],
         [/\/activate$/, "TERM_ACTIVATED"],
         [/\/transition$|\/term-preparation$/, "TERM_DRAFT_CREATED"],
         [/\/status$/, "TERM_STATUS_CHANGED"],

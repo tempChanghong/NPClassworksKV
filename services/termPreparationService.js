@@ -2,9 +2,11 @@ import {createHash} from "node:crypto";
 import {readDeployment} from "../domain/npep/deployment.js";
 import {prisma} from "../utils/prisma.js";
 import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
-import {getAcademicTermReadiness} from "./academicTermTransitionService.js";
+import {activationChanged, activationDifferences, applyAcademicTermActivation, getAcademicTermReadiness, lockTermActivation, termActivationTransaction}
+    from "./academicTermTransitionService.js";
+import {findTermActivationReceipt, latestTermActivation} from "./termActivationReceipts.js";
 import {lockSchoolManagement} from "./schoolOwnerPolicy.js";
-import {schoolManagementAdminUrl, verifiedDeployment} from "./schoolManagementOverviewService.js";
+import {nativeObservation, schoolManagementAdminUrl, verifiedDeployment} from "./schoolManagementOverviewService.js";
 import {applyTermClonePlan, assertTermCloneTargetAvailable, readTermClonePlan} from "./termClonePlan.js";
 
 const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -29,14 +31,16 @@ async function readActiveTerm(client, schoolId, lock = false) {
 export function getTermPreparation({accountId, schoolId}) {
     return prisma.$transaction(async tx => {
         await assertSchoolManager(accountId, schoolId, tx);
-        const [activeTerm, drafts, count] = await Promise.all([
+        const [activeTerm, drafts, count, latestActivation] = await Promise.all([
             readActiveTerm(tx, schoolId),
             tx.academicTerm.findMany({where: {schoolId, status: "DRAFT"}, select: publicTerm,
                 orderBy: [{academicYear: "desc"}, {semester: "desc"}, {id: "asc"}]}),
             tx.academicTerm.count({where: {schoolId}}),
+            latestTermActivation(tx, schoolId, {accountId}),
         ]);
         const adminUrl = schoolManagementAdminUrl();
-        return {schoolId, activeTerm, drafts, hasAnyTerm: count > 0, adminUrl, setupUrl: adminUrl ? new URL("setup", adminUrl).href : null};
+        return {schoolId, activeTerm, drafts, hasAnyTerm: count > 0, latestActivationRequestId: latestActivation?.requestId ?? null,
+            adminUrl, setupUrl: adminUrl ? new URL("setup", adminUrl).href : null};
     }, readOptions);
 }
 
@@ -149,33 +153,113 @@ export async function commitTermDraft(args) {
     }
 }
 
-export function getTermPreparationCheck({accountId, schoolId, termId, deployment = readDeployment}) {
+async function readPreparationCheck(tx, {accountId, schoolId, termId}, deployment) {
+    const term = await tx.academicTerm.findFirst({where: {id: termId, schoolId}});
+    if (!term) throw fail("草稿不存在或不属于本校", "TERM_NOT_FOUND", 404);
+    if (term.status !== "DRAFT") throw fail("该学期已不再处于准备中，请刷新列表", "TERM_DRAFT_CHANGED");
+    const ready = await getAcademicTermReadiness({accountId, termId, deployment}, tx);
+    const activeTerm = presentTerm(ready.scopeActiveTerm);
+    const screens = ready.screenMappings.map(row => {
+        const needsRePair = row.paired && (row.targetClass !== null || activeTerm?.id === row.originalClass?.termId);
+        return {
+            bindingId: row.screenId, name: row.screenName, fromClass: row.originalClass, targetClass: row.targetClass,
+            nativeImpact: !row.targetClass ? "NO_REBIND" : needsRePair ? "REPAIR_REQUIRED" : "VERIFY",
+            archiveInvalidatesNative: needsRePair && !row.targetClass,
+        };
+    });
+    return {ready, check: {schoolId, term: presentTerm(term), activeTerm, activationProof: ready.activationProof, archiveInvalidatesNative: activeTerm !== null,
+        blockingDiagnostics: ready.blockingDiagnostics,
+        reminders: ready.overview.diagnostics.filter(row => row.severity !== "ERROR" && row.source !== "SCREEN"), screens}};
+}
+
+export function getTermPreparationCheck(args) {
+    return prisma.$transaction(async tx => {
+        await assertSchoolManager(args.accountId, args.schoolId, tx);
+        return (await readPreparationCheck(tx, args, args.deployment ?? readDeployment)).check;
+    }, readOptions);
+}
+
+const versionHash = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+function validateActivation(input) {
+    const {requestId, proof} = input ?? {};
+    if (typeof requestId !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestId) ||
+        !versionHash(proof?.version) || !versionHash(proof.termVersion) || !versionHash(proof.diagnosticsVersion) ||
+        !Array.isArray(proof.screens) || proof.screens.some(row => typeof row?.bindingId !== "string" ||
+            !row.bindingId.length || row.bindingId.length > 191 || !versionHash(row.version)) ||
+        new Set(proof.screens.map(row => row.bindingId)).size !== proof.screens.length)
+        throw fail("请重新读取启用检查后再确认", "TERM_ACTIVATION_REQUEST_INVALID", 422);
+    return {requestId: requestId.toLowerCase(), proof};
+}
+
+async function readActivationOutcome(tx, schoolId, receipt, deployment) {
+    const activeTerm = await readActiveTerm(tx, schoolId);
+    const ids = receipt.screens.map(row => row.bindingId);
+    const [bindings, config, devices] = ids.length ? await Promise.all([
+        tx.classroomScreenBinding.findMany({where: {schoolId, id: {in: ids}}, select: {id: true, administrativeClassId: true,
+            isActive: true, npepBindingRevision: true, npepPairingEnabled: true, npepPrepared: true}}),
+        verifiedDeployment(tx, deployment),
+        tx.npepDevice.findMany({
+            where: {schoolId, screenBindingId: {in: ids}}, orderBy: [{createdAt: "desc"}, {id: "desc"}],
+            select: {id: true, screenBindingId: true, administrativeClassId: true, serverInstanceId: true, deploymentEpoch: true,
+                state: true, bindingRevision: true, credentialExpiresAt: true, reportHistoryComplete: true,
+                lastSequence: true, lastSeenAt: true, lastReportedAt: true, status: true},
+        }),
+    ]) : [[], null, []];
+    const byBinding = new Map(bindings.map(row => [row.id, row]));
+    const deviceGroups = Map.groupBy(devices, row => row.screenBindingId);
+    const now = new Date();
+    const screens = receipt.screens.map(row => {
+        const binding = byBinding.get(row.bindingId);
+        const destination = row.rebound ? row.targetClass : row.fromClass;
+        if (!binding?.isActive || !destination || binding.administrativeClassId !== destination.id || activeTerm?.id !== receipt.term.id)
+            return {...row, status: "VERIFY", lastReportedAt: null};
+        if (!row.rebound) return {...row, status: "RETAINED_ORIGINAL", lastReportedAt: null};
+        const native = nativeObservation(binding, deviceGroups.get(row.bindingId) ?? [], config, now);
+        const status = native.state === "REPAIR_REQUIRED" || native.state === "AWAITING_REPORT" || native.state === "REPORTED" ||
+            native.state === "AWAITING_PAIRING" ? native.state : "VERIFY";
+        return {...row, status, lastReportedAt: native.lastReportedAt};
+    });
+    return {receipt, activeTerm, screens};
+}
+
+export function getTermActivationReceipt({accountId, schoolId, requestId, deployment = readDeployment}) {
     return prisma.$transaction(async tx => {
         await assertSchoolManager(accountId, schoolId, tx);
-        const term = await tx.academicTerm.findFirst({where: {id: termId, schoolId}});
-        if (!term) throw fail("草稿不存在或不属于本校", "TERM_NOT_FOUND", 404);
-        if (term.status !== "DRAFT") throw fail("该学期已不再处于准备中，请刷新列表", "TERM_DRAFT_CHANGED");
-        const [ready, activeTerm] = await Promise.all([
-            getAcademicTermReadiness({accountId, termId}, tx),
-            readActiveTerm(tx, schoolId),
-        ]);
-        const mapped = ready.screenMappings.filter(row => row.targetClass);
-        const config = mapped.length ? await verifiedDeployment(tx, deployment) : null;
-        const now = new Date();
-        const devices = config ? await tx.npepDevice.findMany({
-            where: {schoolId, screenBindingId: {in: mapped.map(row => row.screenId)}, state: "ACTIVE",
-                serverInstanceId: config.serverInstanceId, deploymentEpoch: config.deploymentEpoch, credentialExpiresAt: {gt: now}},
-            select: {screenBindingId: true, bindingRevision: true, administrativeClassId: true},
-        }) : [];
-        const byBinding = Map.groupBy(devices, row => row.screenBindingId);
-        const screens = ready.screenMappings.map(row => ({
-            bindingId: row.screenId, name: row.screenName, fromClass: row.originalClass, targetClass: row.targetClass,
-            nativeImpact: !row.targetClass ? "NO_REBIND" : (byBinding.get(row.screenId) ?? []).some(device =>
-                device.bindingRevision === row.bindingRevision && device.administrativeClassId === row.originalClass?.id)
-                ? "REPAIR_REQUIRED" : "VERIFY",
-        }));
-        return {schoolId, term: presentTerm(term), activeTerm,
-            blockingDiagnostics: ready.blockingDiagnostics,
-            reminders: ready.overview.diagnostics.filter(row => row.severity !== "ERROR" && row.source !== "SCREEN"), screens};
+        if (typeof requestId !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestId))
+            throw fail("未找到本次启用回执", "TERM_ACTIVATION_RECEIPT_NOT_FOUND", 404);
+        const known = await findTermActivationReceipt(tx, schoolId, requestId);
+        if (known?.actorId !== accountId) throw fail("未找到本次启用回执", "TERM_ACTIVATION_RECEIPT_NOT_FOUND", 404);
+        return readActivationOutcome(tx, schoolId, known.result, deployment);
     }, readOptions);
+}
+
+export async function commitTermActivation({accountId, schoolId, termId, input, actorToken, deployment = readDeployment}) {
+    try {
+        return await prisma.$transaction(async tx => {
+            await lockTermActivation(tx, accountId, schoolId, actorToken);
+            const {requestId, proof} = validateActivation(input);
+            const digest = hash([termId, proof.version]);
+            const known = await findTermActivationReceipt(tx, schoolId, requestId);
+            if (known) {
+                if (known.actorId !== accountId || known.termId !== termId || known.digest !== digest)
+                    throw fail("启用请求编号已用于其他操作", "TERM_ACTIVATION_REQUEST_CONFLICT");
+                return {state: "APPLIED", ...await readActivationOutcome(tx, schoolId, known.result, deployment)};
+            }
+            const {ready, check} = await readPreparationCheck(tx, {accountId, schoolId, termId}, deployment);
+            if (check.activationProof.version !== proof.version)
+                return {state: "STALE", changes: activationDifferences(proof, check.activationProof,
+                    new Map(check.screens.map(row => [row.bindingId, row.name]))), check};
+            const applied = await applyAcademicTermActivation(tx, ready);
+            const receipt = {requestId, term: presentTerm(applied.term), archivedTerm: presentTerm(applied.archivedTerm),
+                archiveInvalidatesNative: applied.archivedTerm !== null,
+                reboundScreens: applied.reboundScreens, screens: check.screens.map(row => ({...row,
+                    rebound: Boolean(row.targetClass && row.targetClass.id !== row.fromClass?.id)}))};
+            await tx.$executeRaw`INSERT INTO "TermActivationReceipt" ("schoolId", "requestId", "actorId", "termId", result, digest)
+                VALUES (${schoolId}, ${requestId}::uuid, ${accountId}, ${termId}, ${JSON.stringify(receipt)}::jsonb, ${digest})`;
+            return {state: "APPLIED", ...await readActivationOutcome(tx, schoolId, receipt, deployment)};
+        }, termActivationTransaction);
+    } catch (error) {
+        if (error.code === "P2034" || error.code === "TERM_DRAFT_CHANGED") throw activationChanged();
+        throw error;
+    }
 }

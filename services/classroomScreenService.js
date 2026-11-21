@@ -9,6 +9,7 @@ import {
     validateScreenPin,
 } from "../domain/classroomScreenAccount.js";
 import {sanitizeHomeworkQuickDeadlines, sanitizeHomeworkQuickInputs} from "../domain/schoolHomeworkSettings.js";
+import {lockSchoolManagement} from "./schoolOwnerPolicy.js";
 import {classroomScreenDutyState} from "../domain/classroomScreenDuty.js";
 
 const MAX_LOGIN_FAILURES = 5;
@@ -45,8 +46,11 @@ function publicScreenBinding(binding) {
     return safeBinding;
 }
 
-function withScreenDestination(schoolId, administrativeClassId, write) {
+function withScreenDestination(managerAccountId, schoolId, administrativeClassId, write) {
     return prisma.$transaction(async tx => {
+        // School-level term activation reads the complete binding set under this same lock.
+        await lockSchoolManagement(tx, managerAccountId, schoolId);
+        if (administrativeClassId === undefined) return write(tx);
         // The native first-screen writer takes the same term lock and an exclusive class lock.
         const [term] = await tx.$queryRaw`SELECT t.id, t.status::text FROM "AcademicTerm" t
             JOIN "Workspace" w ON w."termId" = t.id
@@ -120,7 +124,7 @@ export async function createClassroomScreenAccount({
     });
     if (existing) throw screenError("该大屏账号已存在", "SCREEN_LOGIN_CODE_EXISTS", 409);
     const pinHash = await bcrypt.hash(pin, BCRYPT_ROUNDS);
-    const binding = await withScreenDestination(schoolId, administrativeClassId, tx => tx.classroomScreenBinding.create({
+    const binding = await withScreenDestination(managerAccountId, schoolId, administrativeClassId, tx => tx.classroomScreenBinding.create({
         data: {
             schoolId,
             administrativeClassId,
@@ -229,8 +233,7 @@ export async function updateClassroomScreenAccount({
         data,
         include: screenInclude,
     });
-    const updated = administrativeClassId === undefined ? await update(prisma)
-        : await withScreenDestination(schoolId, administrativeClassId, update);
+    const updated = await withScreenDestination(managerAccountId, schoolId, administrativeClassId, update);
     return publicScreenBinding(updated);
 }
 
@@ -343,7 +346,7 @@ export async function bindClassroomScreen({
         throw screenError("大屏名称不能为空且不能超过191个字符", "SCREEN_NAME_INVALID", 422);
     }
     const rawToken = randomBytes(32).toString("base64url");
-    const binding = await withScreenDestination(schoolId, administrativeClassId, tx => tx.classroomScreenBinding.upsert({
+    const binding = await withScreenDestination(managerAccountId, schoolId, administrativeClassId, tx => tx.classroomScreenBinding.upsert({
         where: {schoolId_deviceFingerprint: {schoolId, deviceFingerprint: cleanFingerprint}},
         create: {
             schoolId,
@@ -471,11 +474,11 @@ export async function setClassroomScreenActive({managerAccountId, schoolId, bind
         where: {id: bindingId, schoolId},
     });
     if (!binding) throw screenError("大屏绑定不存在", "SCREEN_BINDING_NOT_FOUND", 404);
-    const updated = await prisma.classroomScreenBinding.update({
-        where: {id: bindingId},
+    const updated = await withScreenDestination(managerAccountId, schoolId, undefined, tx => tx.classroomScreenBinding.update({
+        where: {id: bindingId, schoolId},
         data: {isActive: Boolean(isActive)},
         include: screenInclude,
-    });
+    }));
     return publicScreenBinding(updated);
 }
 

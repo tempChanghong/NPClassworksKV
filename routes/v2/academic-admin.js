@@ -31,7 +31,8 @@ import {
     listSchoolLocalAccounts,
     updateManagedLocalAccount,
 } from "../../services/localAccountService.js";
-import {commitTermDraft, getTermDraftReceipt, getTermPreparation, getTermPreparationCheck, previewTermDraft}
+import {commitTermActivation, commitTermDraft, getTermActivationReceipt, getTermDraftReceipt, getTermPreparation,
+    getTermPreparationCheck, previewTermDraft}
     from "../../services/termPreparationService.js";
 import {commitCurrentCourseGroup, getCurrentCourseGroupReceipt, getCurrentCourseGroups, previewCurrentCourseGroup}
     from "../../services/currentCourseGroupsService.js";
@@ -877,6 +878,9 @@ router.delete(
     }),
 );
 
+const termActorToken = res => res.locals.isLegacyToken
+    ? {accountId: res.locals.account.id, tokenVersion: 1} : res.locals.tokenDecoded;
+
 router.post("/terms/:termId/status", errors.catchAsync(async (req, res) => {
     if (req.body?.status === "ACTIVE") {
         const result = await activateAcademicTermTransition({
@@ -884,6 +888,9 @@ router.post("/terms/:termId/status", errors.catchAsync(async (req, res) => {
             termId: req.params.termId,
             force: req.body?.force === true,
             rebindScreens: req.body?.rebindScreens !== false,
+            expectedVersion: req.body?.expectedVersion,
+            expectedProof: req.body?.expectedProof,
+            actorToken: termActorToken(res),
         });
         return res.json(errors.createSuccessResponse(result.term, "学期已通过启用检查并完成切换"));
     }
@@ -910,7 +917,7 @@ function termPreparationOperation(operation) {
         res.set("Cache-Control", "private, no-store");
         res.vary("Authorization");
         const value = await operation({accountId: res.locals.account.id, schoolId: req.params.schoolId,
-            termId: req.params.termId, requestId: req.params.requestId, input: req.body});
+            termId: req.params.termId, requestId: req.params.requestId, input: req.body, actorToken: termActorToken(res)});
         return res.json(errors.createSuccessResponse(value));
     });
 }
@@ -919,6 +926,8 @@ router.post(termPreparationPath + "/preview", termPreparationOperation(previewTe
 router.post(termPreparationPath, termPreparationOperation(commitTermDraft));
 router.get(termPreparationPath + "/receipts/:requestId", termPreparationOperation(getTermDraftReceipt));
 router.get(termPreparationPath + "/drafts/:termId/check", termPreparationOperation(getTermPreparationCheck));
+router.post(termPreparationPath + "/drafts/:termId/activate", termPreparationOperation(commitTermActivation));
+router.get(termPreparationPath + "/activation-receipts/:requestId", termPreparationOperation(getTermActivationReceipt));
 
 router.post("/terms/:termId/transition/preview", errors.catchAsync(async (req, res) => {
     const preview = await previewAcademicTermTransition({
@@ -943,7 +952,9 @@ router.get("/terms/:termId/transition-readiness", errors.catchAsync(async (req, 
         accountId: res.locals.account.id,
         termId: req.params.termId,
     });
-    return res.json(errors.createSuccessResponse(readiness));
+    const previewed = req.query.activationVersion;
+    return res.json(errors.createSuccessResponse(typeof previewed === "string" ?
+        {...readiness, stale: previewed !== readiness.activationVersion} : readiness));
 }));
 
 router.post("/terms/:termId/activate", errors.catchAsync(async (req, res) => {
@@ -952,6 +963,9 @@ router.post("/terms/:termId/activate", errors.catchAsync(async (req, res) => {
         termId: req.params.termId,
         force: req.body?.force === true,
         rebindScreens: req.body?.rebindScreens !== false,
+        expectedVersion: req.body?.expectedVersion,
+        expectedProof: req.body?.expectedProof,
+        actorToken: termActorToken(res),
     });
     return res.json(errors.createSuccessResponse(result, "学期已启用"));
 }));

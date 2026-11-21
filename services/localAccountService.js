@@ -384,6 +384,7 @@ export async function updateManagedLocalAccount({managerAccountId, schoolId, acc
     }
     const shouldRevokeSessions = pin !== undefined || disabled === true;
     return prisma.$transaction(async (tx) => {
+        await lockSchoolManagement(tx, managerAccountId, schoolId);
         const account = await tx.account.update({
             where: {id: accountId},
             data: {
@@ -413,6 +414,7 @@ export async function deactivateLocalAccount({managerAccountId, schoolId, accoun
         }
     }
     return prisma.$transaction(async (tx) => {
+        await lockSchoolManagement(tx, managerAccountId, schoolId);
         const removedWorkspaces = await tx.workspaceMember.deleteMany({
             where: {accountId, workspace: {term: {schoolId}}},
         });
