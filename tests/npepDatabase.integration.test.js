@@ -13,6 +13,7 @@ import {readDeployment} from '../domain/npep/deployment.js';
 import {closeBeforeRestore, activateDeployment} from '../scripts/npep-deployment.js';
 import {verifyNoiseScheduleDatabase} from './helpers/noiseScheduleDatabase.js';
 import {verifyScreenPairingDatabase} from './helpers/screenPairingDatabase.js';
+import {verifyReplacementPairingDatabase} from './helpers/replacementPairingDatabase.js';
 import {verifyPairingBatchDatabase} from './helpers/pairingBatchDatabase.js';
 import {verifyNoiseScheduleRuntimeDatabase} from './helpers/noiseScheduleRuntimeDatabase.js';
 import {verifyNoiseManagementDatabase} from './helpers/noiseManagementDatabase.js';
@@ -542,6 +543,7 @@ test('N1 real HTTP/PostgreSQL pairing, lifecycle fencing and recovery gate', {sk
   });
   await verifyNoiseScheduleDatabase(t, {fixture, request, prisma, req, activate});
   await verifyScreenPairingDatabase(t, {fixture, request, prisma, req, identity, activate, directory, origin});
+  await verifyReplacementPairingDatabase(t, {fixture, request, prisma, req, identity, activate, open, sample});
   await verifyPairingBatchDatabase(t, {fixture, request, prisma, req, identity, activate});
   await verifyNoiseScheduleRuntimeDatabase(t, {fixture,request,prisma,req,activate,open,identity,directory,origin});
   await t.test('external epoch blocks restored authorization rows and explicit recovery revokes them', async () => {
