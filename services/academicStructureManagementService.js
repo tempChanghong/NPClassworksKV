@@ -1,4 +1,7 @@
 import {workspaceIdentityConflict} from "../domain/workspaceIdentity.js";
+import {createHash} from "node:crypto";
+import {lockSchoolManagement} from "./schoolOwnerPolicy.js";
+import {writeAuditLog} from "./auditLogService.js";
 import {prisma} from "../utils/prisma.js";
 import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
 import {
@@ -176,42 +179,95 @@ export async function updateManagedSubject({
     });
 }
 
-export async function createManagedAdministrativeClass({
-    managerAccountId,
-    schoolId,
-    termId,
-    gradeId,
-    code,
-    name,
-    isStudentSelectable = true,
-}) {
-    await assertSchoolManager(managerAccountId, schoolId);
-    await requireManagedTerm(prisma, schoolId, termId);
+function administrativeClassInput({gradeId, code, name, isStudentSelectable = true}) {
     const input = {
         code: normalizeWorkspaceCode(code),
         name: typeof name === "string" ? name.trim() : "",
         gradeId,
+        isStudentSelectable: Boolean(isStudentSelectable),
     };
     const validationErrors = validateAdministrativeClassFields(input);
     if (validationErrors.length) {
         throw structureError("行政班配置无效", "ADMIN_CLASS_INVALID", 422, {errors: validationErrors});
     }
-    const [grade, duplicate] = await Promise.all([
-        prisma.grade.findFirst({where: {id: gradeId, termId}}),
-        prisma.workspace.findUnique({where: {termId_code: {termId, code: input.code}}}),
-    ]);
+    return input;
+}
+
+async function insertAdministrativeClass(client, termId, input) {
+    try {
+        return await client.workspace.create({
+            data: {termId, ...input, type: "ADMIN_CLASS"},
+            include: managedWorkspaceInclude,
+        });
+    } catch (error) {
+        if (error.code === "P2002") throw structureError("该教学空间代码已存在", "WORKSPACE_CODE_EXISTS", 409);
+        throw error;
+    }
+}
+
+export async function createManagedAdministrativeClass({managerAccountId, schoolId, termId, ...fields}) {
+    await assertSchoolManager(managerAccountId, schoolId);
+    await requireManagedTerm(prisma, schoolId, termId);
+    const input = administrativeClassInput(fields);
+    const grade = await prisma.grade.findFirst({where: {id: input.gradeId, termId}, select: {id: true}});
     if (!grade) throw structureError("年级不存在或不属于该学期", "GRADE_INVALID", 404);
-    if (duplicate) throw structureError("该教学空间代码已存在", "WORKSPACE_CODE_EXISTS", 409);
-    return prisma.workspace.create({
-        data: {
-            termId,
-            gradeId,
-            code: input.code,
-            name: input.name,
-            type: "ADMIN_CLASS",
-            isStudentSelectable: Boolean(isStudentSelectable),
-        },
-        include: managedWorkspaceInclude,
+    return insertAdministrativeClass(prisma, termId, input);
+}
+
+export async function getCurrentClassCreationContext({managerAccountId, schoolId}) {
+    await assertSchoolManager(managerAccountId, schoolId);
+    const terms = await prisma.academicTerm.findMany({
+        where: {schoolId, status: "ACTIVE"}, take: 2,
+        select: {id: true, schoolId: true, name: true, status: true, grades: {
+            orderBy: [{sortOrder: "asc"}, {code: "asc"}],
+            select: {id: true, termId: true, code: true, name: true},
+        }},
+    });
+    if (terms.length > 1) throw structureError("学校有多个启用学期，请先核对学期设置", "CLASS_CREATION_TERM_CHANGED", 409);
+    if (!terms.length) return {term: null, grades: []};
+    const {grades, ...term} = terms[0];
+    return {term, grades};
+}
+
+export async function createCurrentAdministrativeClass({managerAccountId, schoolId, termId, requestId, clientIp, userAgent, ...fields}) {
+    return prisma.$transaction(async tx => {
+        await lockSchoolManagement(tx, managerAccountId, schoolId);
+        if (typeof requestId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId) ||
+            typeof termId !== "string" || !termId.trim() || typeof fields.isStudentSelectable !== "boolean") {
+            throw structureError("建班请求参数无效", "ADMIN_CLASS_INVALID");
+        }
+        const input = administrativeClassInput(fields);
+        const digest = createHash("sha256").update(JSON.stringify([termId, input])).digest("hex");
+        const [prior] = await tx.$queryRaw`SELECT "actorId", digest, "classId" FROM "AdministrativeClassCreation"
+            WHERE "schoolId" = ${schoolId} AND "requestId" = ${requestId}::uuid`;
+        if (prior && (prior.actorId !== managerAccountId || prior.digest !== digest))
+            throw structureError("此建班请求已用于其他操作", "CLASS_CREATION_REQUEST_CONFLICT", 409);
+        const terms = await tx.$queryRaw`SELECT id FROM "AcademicTerm"
+            WHERE "schoolId" = ${schoolId} AND status = 'ACTIVE' FOR SHARE`;
+        if (terms.length !== 1 || terms[0].id !== termId) {
+            if (prior) throw structureError("该请求已在原学期建班，请核对班级列表", "CLASS_CREATION_TARGET_CHANGED", 409);
+            throw structureError("启用学期已改变，请重新选择年级", "CLASS_CREATION_TERM_CHANGED", 409);
+        }
+        if (prior) {
+            const target = await tx.workspace.findFirst({
+                where: {id: prior.classId, termId, ...input, type: "ADMIN_CLASS", isActive: true}, select: {id: true},
+            });
+            if (!target) throw structureError("该请求已建班，班级现状已改变，请刷新班级列表", "CLASS_CREATION_TARGET_CHANGED", 409);
+            return {id: target.id, replay: true};
+        }
+        // Grade and workspace use Prisma-emulated relations; hold the grade through the insert.
+        const grades = await tx.$queryRaw`SELECT id FROM "Grade" WHERE id = ${input.gradeId} AND "termId" = ${termId} FOR SHARE`;
+        if (!grades.length) throw structureError("年级不存在或不属于该学期", "GRADE_INVALID", 404);
+        const room = await insertAdministrativeClass(tx, termId, input);
+        await tx.$executeRaw`INSERT INTO "AdministrativeClassCreation" ("schoolId", "requestId", "actorId", digest, "classId")
+            VALUES (${schoolId}, ${requestId}::uuid, ${managerAccountId}, ${digest}, ${room.id})`;
+        await writeAuditLog({
+            schoolId, actorType: "ACCOUNT", actorAccountId: managerAccountId, action: "ADMIN_CLASS_CREATED",
+            entityType: "WORKSPACE", entityId: room.id, summary: `创建行政班（${room.name}）`,
+            metadata: {termId, ...input}, clientIp, userAgent, requestMethod: "POST", statusCode: 201,
+            requestPath: `/api/v2/admin/schools/${schoolId}/current-term/administrative-classes`,
+        }, tx);
+        return {id: room.id, replay: false};
     });
 }
 

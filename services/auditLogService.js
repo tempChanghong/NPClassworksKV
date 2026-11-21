@@ -137,8 +137,8 @@ function entityFromRequest(req) {
     return found ? {entityType: found[0], entityId: found[1]} : {};
 }
 
-export async function writeAuditLog(input) {
-    return prisma.auditLog.create({
+export async function writeAuditLog(input, client = prisma) {
+    return client.auditLog.create({
         data: {
             schoolId: input.schoolId || null,
             actorAccountId: input.actorAccountId || null,
@@ -164,6 +164,7 @@ export function createAuditMiddleware({actorType, actorResolver}) {
         if (!new Set(["POST", "PUT", "PATCH", "DELETE"]).has(req.method)) return next();
         if (/\/heartbeat$|\/commands\/[^/]+\/ack$/.test(req.path)) return next();
         res.on("finish", () => {
+            if (res.locals.auditRecorded) return;
             const actor = actorResolver(req, res) || {};
             const routePath = req.route?.path || req.path;
             const entity = entityFromRequest(req);

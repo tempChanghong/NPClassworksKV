@@ -39,6 +39,8 @@ import {
 } from "../../services/classroomScreenService.js";
 import {
     createManagedAdministrativeClass,
+    createCurrentAdministrativeClass,
+    getCurrentClassCreationContext,
     createManagedAdministrativeClassesBatch,
     createManagedCourseGroup,
     createManagedGrade,
@@ -307,6 +309,25 @@ router.patch("/schools/:schoolId/grades/:gradeId", errors.catchAsync(async (req,
         expectedUpdatedAt: req.body?.expectedUpdatedAt,
     });
     return res.json(errors.createSuccessResponse(grade, "年级已更新"));
+}));
+
+const currentClasses = "/schools/:schoolId/current-term/administrative-classes";
+router.get(currentClasses, errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    res.vary("Authorization");
+    const context = await getCurrentClassCreationContext({managerAccountId: res.locals.account.id, schoolId: req.params.schoolId});
+    return res.json(errors.createSuccessResponse(context));
+}));
+
+router.post(currentClasses, errors.catchAsync(async (req, res) => {
+    const {termId, gradeId, requestId, code, name, isStudentSelectable} = req.body ?? {};
+    const schoolId = req.params.schoolId;
+    const result = await createCurrentAdministrativeClass({
+        managerAccountId: res.locals.account.id, schoolId, termId, gradeId, requestId, code, name, isStudentSelectable,
+        clientIp: req.ip, userAgent: req.get("user-agent"),
+    });
+    res.locals.auditRecorded = true;
+    return res.status(result.replay ? 200 : 201).json(errors.createSuccessResponse({id: result.id, schoolId, termId, gradeId, requestId}));
 }));
 
 router.post("/schools/:schoolId/administrative-classes", errors.catchAsync(async (req, res) => {

@@ -304,6 +304,17 @@ model AcademicTerm {
   @@index([schoolId, status])
 }
 
+/// Binds a desktop class creation attempt to its original result, even if the class is later removed.
+model AdministrativeClassCreation {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  digest    String @db.Char(64)
+  classId   String @db.VarChar(191)
+
+  @@id([schoolId, requestId])
+}
+
 model Grade {
   id        String   @id @default(cuid()) @db.VarChar(191)
   termId    String   @db.VarChar(191)
