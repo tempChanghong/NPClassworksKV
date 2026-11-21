@@ -75,6 +75,11 @@ import {
     upsertTeachingAssignmentBatch,
 } from "../../services/teachingRelationshipService.js";
 import {
+    commitCurrentTeachingAssignments,
+    getCurrentTeachingAssignments,
+    previewCurrentTeachingAssignments,
+} from "../../services/currentTeachingAssignmentsService.js";
+import {
     getStaffResponsibilityOverview,
     removeClassLeadership,
     removeGradeLeadership,
@@ -488,6 +493,20 @@ router.get("/schools/:schoolId/staff-responsibilities", errors.catchAsync(async 
     });
     return res.json(errors.createSuccessResponse(overview));
 }));
+
+const currentTeachingPath = "/schools/:schoolId/current-term/administrative-classes/:classId/teaching-assignments";
+function currentTeachingRoute(operation) {
+    return errors.catchAsync(async (req, res) => {
+        res.set("Cache-Control", "private, no-store");
+        res.vary("Authorization");
+        const result = await operation({managerAccountId: res.locals.account.id,
+            schoolId: req.params.schoolId, classId: req.params.classId, termId: req.query.termId, input: req.body});
+        return res.json(errors.createSuccessResponse(result));
+    });
+}
+router.get(currentTeachingPath, currentTeachingRoute(getCurrentTeachingAssignments));
+router.post(currentTeachingPath + "/preview", currentTeachingRoute(previewCurrentTeachingAssignments));
+router.post(currentTeachingPath, currentTeachingRoute(commitCurrentTeachingAssignments));
 
 router.get("/schools/:schoolId/management-overview/current", errors.catchAsync(async (req, res) => {
     res.set("Cache-Control", "private, no-store");

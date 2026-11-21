@@ -1,5 +1,6 @@
 import {prisma} from "../utils/prisma.js";
 import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
+import {lockSchoolManagement} from "./schoolOwnerPolicy.js";
 import {
     buildTeachingRelationshipDiagnostics,
     normalizeTeachingAssignmentBatchInput,
@@ -116,10 +117,7 @@ async function requireAssignmentContext(client, schoolId, {workspaceIds, subject
         client.account.findFirst({
             where: {
                 id: accountId,
-                OR: [
-                    {schoolMemberships: {some: {schoolId}}},
-                    {workspaceMemberships: {some: {workspace: {term: {schoolId}}}}},
-                ],
+                ...schoolTeachingAccount(schoolId),
             },
         }),
     ]);
@@ -141,7 +139,14 @@ async function requireAssignmentContext(client, schoolId, {workspaceIds, subject
     return {workspaces, subject, account};
 }
 
-async function upsertAssignmentRecords(client, {workspaceIds, subjectId, accountId, position}) {
+export function schoolTeachingAccount(schoolId) {
+    return {OR: [
+        {schoolMemberships: {some: {schoolId}}},
+        {workspaceMemberships: {some: {workspace: {term: {schoolId}}}}},
+    ]};
+}
+
+export async function upsertAssignmentRecords(client, {workspaceIds, subjectId, accountId, position}) {
     const membershipRole = position === "PRIMARY" ? "TEACHER" : "ASSISTANT";
     const results = [];
     for (const workspaceId of workspaceIds) {
@@ -177,9 +182,8 @@ export async function upsertTeachingAssignment({managerAccountId, schoolId, inpu
         throw relationshipError("任课关系配置无效", "TEACHING_ASSIGNMENT_INVALID", 422, {errors: normalized.errors});
     }
     const batch = {...normalized.value, workspaceIds: [normalized.value.workspaceId]};
-    await requireAssignmentContext(prisma, schoolId, batch);
-    const assignments = await prisma.$transaction((tx) => upsertAssignmentRecords(tx, batch));
-    return assignments[0];
+    const result = await writeLegacyAssignments(managerAccountId, schoolId, batch);
+    return result.assignments[0];
 }
 
 export async function upsertTeachingAssignmentBatch({managerAccountId, schoolId, input}) {
@@ -188,20 +192,26 @@ export async function upsertTeachingAssignmentBatch({managerAccountId, schoolId,
     if (!normalized.valid) {
         throw relationshipError("批量任课配置无效", "TEACHING_ASSIGNMENT_BATCH_INVALID", 422, {errors: normalized.errors});
     }
-    await requireAssignmentContext(prisma, schoolId, normalized.value);
-    const assignments = await prisma.$transaction(
-        (tx) => upsertAssignmentRecords(tx, normalized.value),
-        {timeout: 30000},
-    );
-    return {assignments, count: assignments.length};
+    return writeLegacyAssignments(managerAccountId, schoolId, normalized.value);
+}
+
+async function writeLegacyAssignments(managerAccountId, schoolId, draft) {
+    return prisma.$transaction(async tx => {
+        await lockSchoolManagement(tx, managerAccountId, schoolId);
+        await requireAssignmentContext(tx, schoolId, draft);
+        const assignments = await upsertAssignmentRecords(tx, draft);
+        return {assignments, count: assignments.length};
+    }, {timeout: 30000});
 }
 
 export async function removeTeachingAssignment({managerAccountId, schoolId, assignmentId}) {
-    await assertSchoolManager(managerAccountId, schoolId);
-    const assignment = await prisma.teachingAssignment.findFirst({
-        where: {id: assignmentId, workspace: {term: {schoolId}}},
+    return prisma.$transaction(async tx => {
+        await lockSchoolManagement(tx, managerAccountId, schoolId);
+        const assignment = await tx.teachingAssignment.findFirst({
+            where: {id: assignmentId, workspace: {term: {schoolId}}},
+        });
+        if (!assignment) throw relationshipError("任课关系不存在", "TEACHING_ASSIGNMENT_NOT_FOUND", 404);
+        await tx.teachingAssignment.delete({where: {id: assignment.id}});
+        return {id: assignment.id};
     });
-    if (!assignment) throw relationshipError("任课关系不存在", "TEACHING_ASSIGNMENT_NOT_FOUND", 404);
-    await prisma.teachingAssignment.delete({where: {id: assignment.id}});
-    return {id: assignment.id};
 }

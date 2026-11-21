@@ -230,8 +230,10 @@ export async function getCurrentSchoolManagementOverview({managerAccountId, scho
         const result = await readTerm(client, {managerAccountId, schoolId}, term, deployment, generatedAt);
         const {grades, administrativeClasses, screens} = result.summary;
         const tasks = result.diagnostics.map(item => ({
-            code: item.code, source: item.source, severity: item.severity, message: item.message, action: item.action,
-            classId: item.workspaceId, screenId: item.screenId, targetTab: item.targetTab, lastReportedAt: item.lastReportedAt,
+            code: item.code, source: item.source, severity: item.severity, message: item.message,
+            action: item.code === "ADMIN_CLASS_SUBJECT_WITHOUT_TEACHER" ? "OPEN_TEACHING" : item.action,
+            classId: item.workspaceId, subjectId: item.subjectId, screenId: item.screenId,
+            targetTab: item.targetTab, lastReportedAt: item.lastReportedAt,
         }));
         return {school, term: {id: term.id, name: term.name}, counts: {grades, administrativeClasses, screens},
             screens: result.screens, tasks, generatedAt, adminUrl};
