@@ -15,6 +15,7 @@ import {
     validGradeName,
 } from "../domain/academicStructureManagement.js";
 import {assertRecordVersion, parseExpectedUpdatedAt, updateVersionedRecord} from "./optimisticConcurrencyService.js";
+import {readClassDeactivationImpact} from "./classDeactivationImpact.js";
 
 const managedWorkspaceInclude = {
     grade: {select: {id: true, code: true, name: true}},
@@ -430,9 +431,9 @@ export async function createManagedAdministrativeClassesBatch({managerAccountId,
     }, {timeout: 30000});
 }
 
-export async function getWorkspaceChangeImpact({managerAccountId, schoolId, workspaceId}) {
-    await assertSchoolManager(managerAccountId, schoolId);
-    const workspace = await prisma.workspace.findFirst({
+export async function getWorkspaceChangeImpact({managerAccountId, schoolId, workspaceId}, client = prisma) {
+    await assertSchoolManager(managerAccountId, schoolId, client);
+    const workspace = await client.workspace.findFirst({
         where: {id: workspaceId, term: {schoolId}},
         select: {id: true, code: true, name: true, type: true, isActive: true},
     });
@@ -440,26 +441,26 @@ export async function getWorkspaceChangeImpact({managerAccountId, schoolId, work
     const now = new Date();
     const [workspaceMembers, teachingAssignments, pendingInvitations, publicationHistory, activePublications,
         screenBindings, students, leaderships, sourceLinks] = await Promise.all([
-        prisma.workspaceMember.count({where: {workspaceId}}),
-        prisma.teachingAssignment.count({where: {workspaceId, isActive: true}}),
-        prisma.workspaceMemberInvite.count({where: {workspaceId, claimedAt: null}}),
-        prisma.publicationTarget.count({where: {workspaceId}}),
-        prisma.publicationTarget.count({where: {
+        client.workspaceMember.count({where: {workspaceId}}),
+        client.teachingAssignment.count({where: {workspaceId, isActive: true}}),
+        client.workspaceMemberInvite.count({where: {workspaceId, claimedAt: null}}),
+        client.publicationTarget.count({where: {workspaceId}}),
+        client.publicationTarget.count({where: {
             workspaceId,
             publication: {status: "PUBLISHED", OR: [{expiresAt: null}, {expiresAt: {gt: now}}]},
         }}),
         workspace.type === "ADMIN_CLASS"
-            ? prisma.classroomScreenBinding.count({where: {administrativeClassId: workspaceId, isActive: true}})
+            ? client.classroomScreenBinding.count({where: {administrativeClassId: workspaceId, isActive: true}})
             : 0,
         workspace.type === "ADMIN_CLASS"
-            ? prisma.administrativeClassStudent.count({where: {administrativeClassId: workspaceId}})
+            ? client.administrativeClassStudent.count({where: {administrativeClassId: workspaceId}})
             : 0,
         workspace.type === "ADMIN_CLASS"
-            ? prisma.administrativeClassLeadership.count({where: {administrativeClassId: workspaceId, isActive: true}})
+            ? client.administrativeClassLeadership.count({where: {administrativeClassId: workspaceId, isActive: true}})
             : 0,
         workspace.type === "ADMIN_CLASS"
-            ? prisma.workspaceSourceClass.count({where: {administrativeClassId: workspaceId}})
-            : prisma.workspaceSourceClass.count({where: {workspaceId}}),
+            ? client.workspaceSourceClass.count({where: {administrativeClassId: workspaceId}})
+            : client.workspaceSourceClass.count({where: {workspaceId}}),
     ]);
     const counts = {workspaceMembers, teachingAssignments, pendingInvitations, publicationHistory,
         activePublications, screenBindings, students, leaderships, sourceLinks};
@@ -475,28 +476,14 @@ export async function getWorkspaceChangeImpact({managerAccountId, schoolId, work
     return {workspace, counts, warnings, requiresConfirmation: warnings.length > 0};
 }
 
-export async function updateManagedAdministrativeClass({
-    managerAccountId,
-    schoolId,
-    administrativeClassId,
-    code,
-    name,
-    isStudentSelectable,
-    isActive,
-    confirmImpact = false,
-    expectedUpdatedAt,
-}) {
-    await assertSchoolManager(managerAccountId, schoolId);
-    const existing = await prisma.workspace.findFirst({
-        where: {id: administrativeClassId, type: "ADMIN_CLASS", term: {schoolId}},
-    });
-    if (!existing) throw structureError("行政班不存在或不属于该学校", "ADMIN_CLASS_NOT_FOUND", 404);
-    if (existing.isActive && isActive === false && !confirmImpact) {
-        const impact = await getWorkspaceChangeImpact({managerAccountId, schoolId, workspaceId: existing.id});
-        if (impact.requiresConfirmation) {
-            throw structureError("停用行政班前需要确认影响", "ORGANIZATION_CHANGE_CONFIRMATION_REQUIRED", 409, impact);
-        }
-    }
+async function lockAdministrativeClass(tx, schoolId, classId) {
+    const [row] = await tx.$queryRaw`SELECT w.id FROM "Workspace" w JOIN "AcademicTerm" t ON t.id = w."termId"
+        WHERE w.id = ${classId} AND w.type = 'ADMIN_CLASS' AND t."schoolId" = ${schoolId} FOR UPDATE OF w`;
+    if (!row) throw structureError("行政班不存在或不属于该学校", "ADMIN_CLASS_NOT_FOUND", 404);
+    return requireAdministrativeClass(tx, schoolId, row.id);
+}
+
+function administrativeClassFields(existing, {code, name, isStudentSelectable}) {
     const input = {
         code: code === undefined ? existing.code : normalizeWorkspaceCode(code),
         name: name === undefined ? existing.name : String(name).trim(),
@@ -506,23 +493,135 @@ export async function updateManagedAdministrativeClass({
     if (validationErrors.length) {
         throw structureError("行政班配置无效", "ADMIN_CLASS_INVALID", 422, {errors: validationErrors});
     }
-    const duplicate = await prisma.workspace.findFirst({
-        where: {termId: existing.termId, code: input.code, NOT: {id: existing.id}},
-    });
-    if (duplicate) throw structureError("该教学空间代码已存在", "WORKSPACE_CODE_EXISTS", 409);
-    await updateVersionedRecord({
-        client: prisma,
-        model: "workspace",
-        id: existing.id,
-        expectedUpdatedAt,
-        data: {
-            code: input.code,
-            name: input.name,
-            ...(isStudentSelectable === undefined ? {} : {isStudentSelectable: Boolean(isStudentSelectable)}),
+    return {code: input.code, name: input.name,
+        ...(isStudentSelectable === undefined ? {} : {isStudentSelectable: Boolean(isStudentSelectable)})};
+}
+
+async function saveLockedAdministrativeClass(tx, existing, data) {
+    const updatedAt = new Date(Math.max(Date.now(), existing.updatedAt.getTime() + 1));
+    try {
+        return await tx.workspace.update({where: {id: existing.id}, data: {...data, updatedAt},
+            include: {term: true, grade: true, subjectRules: true}});
+    } catch (error) {
+        if (error.code === "P2002") throw structureError("该教学空间代码已存在", "WORKSPACE_CODE_EXISTS", 409);
+        throw error;
+    }
+}
+
+export async function updateManagedAdministrativeClass({managerAccountId, schoolId, administrativeClassId,
+    code, name, isStudentSelectable, isActive, confirmImpact = false, expectedUpdatedAt}) {
+    return prisma.$transaction(async tx => {
+        await assertSchoolManager(managerAccountId, schoolId, tx);
+        const existing = await lockAdministrativeClass(tx, schoolId, administrativeClassId);
+        if (existing.isActive && isActive === false && !confirmImpact) {
+            const impact = await getWorkspaceChangeImpact({managerAccountId, schoolId, workspaceId: existing.id}, tx);
+            if (impact.requiresConfirmation) {
+                throw structureError("停用行政班前需要确认影响", "ORGANIZATION_CHANGE_CONFIRMATION_REQUIRED", 409, impact);
+            }
+        }
+        assertRecordVersion(existing, parseExpectedUpdatedAt(expectedUpdatedAt));
+        return saveLockedAdministrativeClass(tx, existing, {
+            ...administrativeClassFields(existing, {code, name, isStudentSelectable}),
             ...(isActive === undefined ? {} : {isActive: Boolean(isActive)}),
-        },
+        });
     });
-    return requireAdministrativeClass(prisma, schoolId, existing.id);
+}
+
+const maintenanceClassInclude = {grade: {select: {id: true, name: true}}};
+
+function maintenanceClass({id, termId, grade, code, name, isStudentSelectable, isActive, updatedAt}) {
+    return {id, termId, gradeName: grade?.name ?? null, code, name, isStudentSelectable, isActive, updatedAt};
+}
+
+async function lockMaintenanceTerm(tx, schoolId, expectedTermId) {
+    const terms = await tx.$queryRaw`SELECT id, name FROM "AcademicTerm"
+        WHERE "schoolId" = ${schoolId} AND status = 'ACTIVE' FOR SHARE`;
+    const term = terms.length === 1 ? terms[0] : null;
+    if (expectedTermId !== undefined && term?.id !== expectedTermId) {
+        throw structureError("当前启用学期已改变，请刷新后重新选择班级", "CLASS_MAINTENANCE_TERM_CHANGED", 409);
+    }
+    return term;
+}
+
+function requireMaintenanceTermId(termId) {
+    if (typeof termId !== "string" || !termId.trim() || termId.length > 191) {
+        throw structureError("请提供当前学期", "ADMIN_CLASS_INVALID");
+    }
+}
+
+export async function listInactiveCurrentClasses({managerAccountId, schoolId}) {
+    return prisma.$transaction(async tx => {
+        await assertSchoolManager(managerAccountId, schoolId, tx);
+        const term = await lockMaintenanceTerm(tx, schoolId);
+        const classes = term ? await tx.workspace.findMany({where: {termId: term.id, type: "ADMIN_CLASS", isActive: false},
+            include: maintenanceClassInclude, orderBy: [{grade: {sortOrder: "asc"}}, {code: "asc"}]}) : [];
+        return {schoolId, term, classes: classes.map(maintenanceClass)};
+    });
+}
+
+export async function readCurrentClassMaintenance({managerAccountId, schoolId, termId, classId, preview = false}) {
+    requireMaintenanceTermId(termId);
+    return prisma.$transaction(async tx => {
+        await assertSchoolManager(managerAccountId, schoolId, tx);
+        await lockMaintenanceTerm(tx, schoolId, termId);
+        const workspace = await tx.workspace.findFirst({where: {id: classId, termId, type: "ADMIN_CLASS"},
+            include: maintenanceClassInclude});
+        if (!workspace) throw structureError("该行政班不属于当前学期", "ADMIN_CLASS_NOT_FOUND", 404);
+        const result = {schoolId, administrativeClass: maintenanceClass(workspace)};
+        if (!preview) return result;
+        if (!workspace.isActive) throw structureError("该行政班已停用", "CLASS_MAINTENANCE_STATE_CHANGED", 409);
+        return {...result, ...await readClassDeactivationImpact(tx, {managerAccountId, schoolId, workspace})};
+    });
+}
+
+export async function maintainCurrentClass({managerAccountId, schoolId, termId, classId, action,
+    expectedUpdatedAt, name, code, isStudentSelectable, impactToken, clientIp, userAgent}) {
+    return prisma.$transaction(async tx => {
+        await lockSchoolManagement(tx, managerAccountId, schoolId);
+        requireMaintenanceTermId(termId);
+        await lockMaintenanceTerm(tx, schoolId, termId);
+        const existing = await lockAdministrativeClass(tx, schoolId, classId);
+        if (existing.termId !== termId) throw structureError("该行政班不属于当前学期", "ADMIN_CLASS_NOT_FOUND", 404);
+        const expected = typeof expectedUpdatedAt === "string" ? parseExpectedUpdatedAt(expectedUpdatedAt) : null;
+        if (!expected || expected.toISOString() !== expectedUpdatedAt) {
+            throw structureError("行政班版本无效，请刷新后再保存", "EXPECTED_UPDATED_AT_INVALID");
+        }
+        assertRecordVersion(existing, expected);
+
+        let data, counts, change;
+        if (action === "EDIT" && typeof name === "string" && typeof code === "string" && typeof isStudentSelectable === "boolean") {
+            if (!existing.isActive) throw structureError("请先重新启用该行政班", "CLASS_MAINTENANCE_STATE_CHANGED", 409);
+            data = administrativeClassFields(existing, {name, code, isStudentSelectable});
+            change = "修改行政班";
+        } else if (action === "DEACTIVATE" || action === "REACTIVATE") {
+            const isActive = action === "REACTIVATE";
+            if (existing.isActive === isActive) throw structureError("行政班启用状态已改变，请刷新后核对", "CLASS_MAINTENANCE_STATE_CHANGED", 409);
+            if (!isActive) {
+                if (typeof impactToken !== "string" || !/^[a-f0-9]{64}$/.test(impactToken)) {
+                    throw structureError("停用前请先读取并核对影响", "CLASS_DEACTIVATION_PREVIEW_REQUIRED", 409);
+                }
+                // Screen creation and moves into this class must take a shared lock on the same
+                // Workspace row. Changes they commit before we acquire it are visible here.
+                const impact = await readClassDeactivationImpact(tx, {managerAccountId, schoolId, workspace: existing});
+                if (impactToken !== impact.impactToken) {
+                    throw structureError("关联数据已变化，请重新核对停用影响", "CLASS_DEACTIVATION_IMPACT_CHANGED", 409);
+                }
+                counts = impact.counts;
+            }
+            data = {isActive};
+            change = isActive ? "重新启用行政班" : "停用行政班";
+        } else {
+            throw structureError("请核对行政班修改内容", "ADMIN_CLASS_INVALID");
+        }
+        const updated = await saveLockedAdministrativeClass(tx, existing, data);
+        await writeAuditLog({schoolId, actorType: "ACCOUNT", actorAccountId: managerAccountId,
+            action: "ADMIN_CLASS_UPDATED", entityType: "WORKSPACE", entityId: classId, summary: `${change}（${updated.name}）`,
+            metadata: {termId, operation: action, before: {name: existing.name, code: existing.code,
+                isStudentSelectable: existing.isStudentSelectable, isActive: existing.isActive}, ...data,
+                ...(counts ? {impact: counts} : {})}, clientIp, userAgent, requestMethod: "PATCH", statusCode: 200,
+            requestPath: `/api/v2/admin/schools/${schoolId}/current-term/administrative-classes/maintenance/${classId}`}, tx);
+        return {schoolId, administrativeClass: maintenanceClass(updated)};
+    });
 }
 
 export async function replaceAdministrativeClassSubjectRules({

@@ -42,6 +42,9 @@ import {
     createManagedAdministrativeClass,
     createCurrentAdministrativeClass,
     getCurrentClassCreationContext,
+    listInactiveCurrentClasses,
+    readCurrentClassMaintenance,
+    maintainCurrentClass,
     createManagedAdministrativeClassesBatch,
     createManagedCourseGroup,
     createManagedGrade,
@@ -344,6 +347,35 @@ router.post(currentGrades, errors.catchAsync(async (req, res) => {
 }));
 
 const currentClasses = "/schools/:schoolId/current-term/administrative-classes";
+const currentClassMaintenance = `${currentClasses}/maintenance`;
+router.get(currentClassMaintenance, errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    res.vary("Authorization");
+    return res.json(errors.createSuccessResponse(await listInactiveCurrentClasses({
+        managerAccountId: res.locals.account.id, schoolId: req.params.schoolId,
+    })));
+}));
+
+for (const preview of [false, true]) {
+    router.get(`${currentClassMaintenance}/:classId${preview ? "/deactivation-impact" : ""}`, errors.catchAsync(async (req, res) => {
+        res.set("Cache-Control", "private, no-store");
+        res.vary("Authorization");
+        return res.json(errors.createSuccessResponse(await readCurrentClassMaintenance({
+            managerAccountId: res.locals.account.id, schoolId: req.params.schoolId, classId: req.params.classId,
+            termId: req.query.termId, preview,
+        })));
+    }));
+}
+
+router.patch(`${currentClassMaintenance}/:classId`, errors.catchAsync(async (req, res) => {
+    const {schoolId, classId} = req.params;
+    const {termId, action, expectedUpdatedAt, name, code, isStudentSelectable, impactToken} = req.body ?? {};
+    const result = await maintainCurrentClass({managerAccountId: res.locals.account.id, schoolId, classId, termId,
+        action, expectedUpdatedAt, name, code, isStudentSelectable, impactToken, clientIp: req.ip, userAgent: req.get("user-agent")});
+    res.locals.auditRecorded = true;
+    return res.json(errors.createSuccessResponse(result));
+}));
+
 const currentClassBatch = `${currentClasses}/batch`;
 router.post(`${currentClassBatch}/validate`, errors.catchAsync(async (req, res) => {
     res.locals.auditRecorded = true;
