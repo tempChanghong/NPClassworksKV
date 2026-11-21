@@ -92,7 +92,7 @@ async function verifiedDeployment(client, deployment) {
     }
 }
 
-async function readTerm(client, scope, term, deployment, now) {
+async function readTerm(client, scope, term, deployment, now, includeCourseGroupIds = false) {
     const args = {...scope, termId: term.id};
     const [teaching, staff, bindings] = await Promise.all([
         getTeachingRelationshipOverview(args, client),
@@ -165,6 +165,7 @@ async function readTerm(client, scope, term, deployment, now) {
     const warnings = diagnostics.filter(item => item.severity === "WARNING").length;
     return {
         school: staff.school, term, screens, diagnostics: sortDiagnostics(diagnostics), generatedAt: now,
+        ...(includeCourseGroupIds ? {courseGroupIds: teaching.courseGroups.filter(item => item.isActive).map(item => item.id)} : {}),
         summary: {
             grades: teaching.grades.length, administrativeClasses: activeClasses.length,
             courseGroups: teaching.courseGroups.filter(item => item.isActive).length,
@@ -219,7 +220,7 @@ export async function getSchoolManagementOverview({managerAccountId, schoolId, t
 }
 
 export async function getCurrentSchoolManagementOverview({managerAccountId, schoolId, staffActions = false,
-    teacherAccountActions = false, deployment = readDeployment}) {
+    teacherAccountActions = false, courseGroupActions = false, deployment = readDeployment}) {
     return prisma.$transaction(async client => {
         await assertSchoolManager(managerAccountId, schoolId, client);
         const [school, term] = await Promise.all([
@@ -230,7 +231,7 @@ export async function getCurrentSchoolManagementOverview({managerAccountId, scho
         if (!term) return {school, term: null, counts: {grades: 0, administrativeClasses: 0, screens: 0}, screens: [],
             tasks: [diagnostic("TERM", "ERROR", "NO_ACTIVE_TERM", "学校当前没有启用学期。请在网页学校管理的「学期」核对。",
                 {targetTab: "terms", action: "OPEN_WEB"})], generatedAt, adminUrl};
-        const result = await readTerm(client, {managerAccountId, schoolId}, term, deployment, generatedAt);
+        const result = await readTerm(client, {managerAccountId, schoolId}, term, deployment, generatedAt, true);
         const {grades, administrativeClasses, screens} = result.summary;
         const accountIds = teacherAccountActions ? [...new Set(result.diagnostics.filter(item => item.source === "ACCOUNT")
             .map(item => item.accountId).filter(Boolean))] : [];
@@ -238,13 +239,21 @@ export async function getCurrentSchoolManagementOverview({managerAccountId, scho
             select: {id: true, providerId: true, localUsername: true}}) : [];
         const managedIds = new Set(accounts.filter(account => account.providerId === localProviderId(result.school.code, account.localUsername))
             .map(account => account.id));
+        const courseGroupIds = new Set(result.courseGroupIds);
         const tasks = result.diagnostics.map(item => ({
             code: item.code, source: item.source, severity: item.severity, message: item.message,
             action: item.code === "ADMIN_CLASS_SUBJECT_WITHOUT_TEACHER" ? "OPEN_TEACHING"
+                : courseGroupActions && item.code === "WALKING_SUBJECT_WITHOUT_GROUP" ? "OPEN_COURSE_GROUP_SOURCE"
+                : courseGroupActions && courseGroupIds.has(item.workspaceId) && ["COURSE_GROUP_WITHOUT_TEACHER", "MULTIPLE_PRIMARY_TEACHERS"].includes(item.code)
+                    ? "OPEN_COURSE_GROUP_TEACHING"
+                : courseGroupActions && courseGroupIds.has(item.workspaceId) && ["COURSE_GROUP_WITHOUT_SOURCE", "COURSE_GROUP_SOURCE_CONFLICT"].includes(item.code)
+                    ? "OPEN_COURSE_GROUP_SOURCE"
                 : item.source === "ACCOUNT" && managedIds.has(item.accountId) ? "OPEN_TEACHER_ACCOUNT"
                 : staffActions && item.source === "RESPONSIBILITY" && item.administrativeClassId ? "OPEN_CLASS_RESPONSIBILITY"
                 : staffActions && item.source === "RESPONSIBILITY" && item.gradeId ? "OPEN_GRADE_RESPONSIBILITY" : item.action,
-            classId: item.administrativeClassId ?? item.workspaceId, gradeId: item.gradeId, accountId: item.accountId,
+            classId: item.administrativeClassId ?? (courseGroupIds.has(item.workspaceId) ? undefined : item.workspaceId),
+            ...(courseGroupActions && courseGroupIds.has(item.workspaceId) ? {courseGroupId: item.workspaceId} : {}),
+            gradeId: item.gradeId, accountId: item.accountId,
             subjectId: item.subjectId, screenId: item.screenId,
             targetTab: item.targetTab, lastReportedAt: item.lastReportedAt,
         }));

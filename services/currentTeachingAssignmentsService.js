@@ -25,7 +25,7 @@ function teacherAccountScope(schoolId, schoolCode) {
     };
 }
 
-const classSelect = {id: true, name: true, gradeId: true, isActive: true};
+const classSelect = {id: true, name: true, gradeId: true, subjectId: true, isActive: true};
 const blocked = new Set(["OTHER_PRIMARY", "EXISTING_ROLE", "INVALID"]);
 const validId = value => typeof value === "string" && value.length > 0 && value.length <= 191 && value.trim() === value;
 
@@ -33,11 +33,11 @@ function invalidDraft() {
     return authorizationError("请核对班级、科目和任课安排", "TEACHING_DRAFT_INVALID", 422);
 }
 
-function readDraft(classId, input) {
+function readDraft(classId, input, courseGroup) {
     const {termId, subjectId, classIds, action, accountId, position, assignmentId} = input ?? {};
     if (!validId(termId) || !validId(subjectId) || !Array.isArray(classIds) || !classIds.includes(classId) ||
         !classIds.every(validId) || classIds.length > 64 || new Set(classIds).size !== classIds.length ||
-        !["ASSIGN", "CHANGE", "REMOVE"].includes(action)) throw invalidDraft();
+        !["ASSIGN", "CHANGE", "REMOVE"].includes(action) || courseGroup && classIds.length !== 1) throw invalidDraft();
     if (action === "ASSIGN" ? assignmentId != null : classIds.length !== 1 || !validId(assignmentId)) throw invalidDraft();
     if (action !== "REMOVE" && (!validId(accountId) || !["PRIMARY", "CO_TEACHER"].includes(position))) throw invalidDraft();
     const requested = action === "REMOVE" ? {subjectId, classIds, assignmentId} : {
@@ -66,21 +66,21 @@ function candidatesWhere(termId, room) {
     return {termId, type: "ADMIN_CLASS", isActive: true, ...(room.gradeId ? {gradeId: room.gradeId} : {id: room.id})};
 }
 
-async function anchorClass(tx, termId, classId) {
-    const room = await tx.workspace.findFirst({where: {id: classId, termId, type: "ADMIN_CLASS"}, select: classSelect});
+async function anchorClass(tx, termId, classId, courseGroup) {
+    const room = await tx.workspace.findFirst({where: {id: classId, termId, type: courseGroup ? "COURSE_GROUP" : "ADMIN_CLASS"}, select: classSelect});
     if (!room?.isActive) throw authorizationError("原班级已停用或不在当前学期", "TEACHING_CLASS_CHANGED", 409);
     return room;
 }
 
-export async function getCurrentTeachingAssignments({managerAccountId, schoolId, classId, termId}) {
+export async function getCurrentTeachingAssignments({managerAccountId, schoolId, classId, termId, courseGroup = false}) {
     return prisma.$transaction(async tx => {
         await assertSchoolManager(managerAccountId, schoolId, tx);
         await checkTerm(tx, schoolId, termId, false);
-        const classroom = await anchorClass(tx, termId, classId);
+        const classroom = await anchorClass(tx, termId, classId, courseGroup);
         const school = await tx.school.findUniqueOrThrow({where: {id: schoolId}, select: {code: true}});
-        const [classes, accounts] = await Promise.all([
+        const [classes, accounts, groupSubject] = await Promise.all([
             tx.workspace.findMany({
-                where: candidatesWhere(termId, classroom),
+                where: courseGroup ? {id: classId, termId, type: "COURSE_GROUP"} : candidatesWhere(termId, classroom),
                 select: {...classSelect,
                     subjectRules: {where: {deliveryMode: "ADMIN_CLASS", subject: {schoolId}},
                         select: {subject: {select: {id: true, name: true, sortOrder: true}}}},
@@ -91,13 +91,15 @@ export async function getCurrentTeachingAssignments({managerAccountId, schoolId,
             }),
             tx.account.findMany({where: teacherAccountScope(schoolId, school.code),
                 select: displayAccount, orderBy: [{name: "asc"}, {localUsername: "asc"}, {id: "asc"}]}),
+            courseGroup && classroom.subjectId ? tx.subject.findFirst({where: {id: classroom.subjectId, schoolId},
+                select: {id: true, name: true}}) : null,
         ]);
-        const subjects = classes.find(row => row.id === classId).subjectRules.map(rule => rule.subject)
+        const subjects = courseGroup ? (groupSubject ? [groupSubject] : []) : classes.find(row => row.id === classId).subjectRules.map(rule => rule.subject)
             .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
         return {schoolId, termId, classroom: {id: classroom.id, name: classroom.name},
             teachers: accounts.map(account => ({id: account.id, name: accountLabel(account), username: account.localUsername})),
             subjects: subjects.map(({id, name}) => ({id, name, classes: classes
-                .filter(room => room.subjectRules.some(rule => rule.subject.id === id))
+                .filter(room => courseGroup || room.subjectRules.some(rule => rule.subject.id === id))
                 .map(room => ({id: room.id, name: room.name,
                     assignments: assignmentsFor({...room, teachingAssignments: room.teachingAssignments.filter(row => row.subjectId === id)})}))})),
         };
@@ -121,7 +123,8 @@ function describeRow(draft, room, current, target, eligible, allowed) {
     return draft.action === "CHANGE" ? ["CHANGE", "修改所选任课关系，保留原成员权限。"] : ["ADD", "新增此项任课。"];
 }
 
-async function buildRows(tx, {managerAccountId, schoolId, classId}, draft, lock) {
+async function buildRows(tx, {managerAccountId, schoolId, classId, courseGroup = false}, draft, lock) {
+    const type = courseGroup ? "COURSE_GROUP" : "ADMIN_CLASS";
     await checkTerm(tx, schoolId, draft.termId, lock);
     if (lock) {
         await tx.$queryRaw`SELECT id FROM "Workspace" WHERE "termId" = ${draft.termId}
@@ -136,13 +139,13 @@ async function buildRows(tx, {managerAccountId, schoolId, classId}, draft, lock)
         }
     }
     const school = await tx.school.findUniqueOrThrow({where: {id: schoolId}, select: {code: true}});
-    const anchor = await tx.workspace.findFirst({where: {id: classId, termId: draft.termId, type: "ADMIN_CLASS"}, select: classSelect});
+    const anchor = await tx.workspace.findFirst({where: {id: classId, termId: draft.termId, type}, select: classSelect});
     const [subject, account, rooms] = await Promise.all([
         tx.subject.findFirst({where: {schoolId, id: draft.subjectId}, select: {id: true, name: true}}),
         draft.accountId ? tx.account.findFirst({where: {id: draft.accountId, ...teacherAccountScope(schoolId, school.code)},
             select: displayAccount}) : null,
         tx.workspace.findMany({
-            where: {id: {in: draft.classIds}, termId: draft.termId, type: "ADMIN_CLASS"},
+            where: {id: {in: draft.classIds}, termId: draft.termId, type},
             select: {...classSelect,
                 subjectRules: {where: {subjectId: draft.subjectId}, select: {deliveryMode: true}},
                 members: {where: {accountId: draft.accountId ?? ""}, select: {role: true}},
@@ -156,15 +159,18 @@ async function buildRows(tx, {managerAccountId, schoolId, classId}, draft, lock)
     return draft.classIds.map(id => {
         const room = byId.get(id);
         const sameGrade = id === classId || anchor?.gradeId && anchor.gradeId === room?.gradeId;
-        const allowed = Boolean(anchor?.isActive && room?.isActive && sameGrade && room.subjectRules[0]?.deliveryMode === "ADMIN_CLASS" &&
-            byId.get(classId)?.subjectRules[0]?.deliveryMode === "ADMIN_CLASS");
+        const allowed = Boolean(anchor?.isActive && room?.isActive && (courseGroup
+            ? id === classId && room.subjectId === draft.subjectId
+            : sameGrade && room.subjectRules[0]?.deliveryMode === "ADMIN_CLASS" &&
+                byId.get(classId)?.subjectRules[0]?.deliveryMode === "ADMIN_CLASS"));
         const assignments = allowed ? assignmentsFor(room) : [];
         const current = assignments.find(row => row.id === draft.assignmentId);
         const target = assignments.find(row => row.accountId === draft.accountId);
-        const [state, message] = describeRow(draft, room, current, target, account, allowed);
+        const [state, reason] = describeRow(draft, room, current, target, account, allowed);
+        const message = courseGroup && !allowed ? "走班教学班已停用或学科已变化。" : reason;
         const className = room?.name ?? "原班级";
         const version = createHash("sha256").update(JSON.stringify([
-            managerAccountId, schoolId, classId, draft.termId, draft.subjectId, subject.name, draft.action,
+            managerAccountId, schoolId, classId, type, draft.termId, draft.subjectId, subject.name, draft.action,
             draft.accountId, draft.position, draft.assignmentId, id, className, anchor?.gradeId, room?.gradeId, allowed,
             account ? accountLabel(account) : null, state, room?.members[0]?.role, assignments,
             allowed ? room.teachingAssignments.map(row => [row.id, row.updatedAt, row.isActive]) : [],
@@ -176,7 +182,7 @@ async function buildRows(tx, {managerAccountId, schoolId, classId}, draft, lock)
 export async function previewCurrentTeachingAssignments(args) {
     return prisma.$transaction(async tx => {
         await assertSchoolManager(args.managerAccountId, args.schoolId, tx);
-        return {rows: await buildRows(tx, args, readDraft(args.classId, args.input), false)};
+        return {rows: await buildRows(tx, args, readDraft(args.classId, args.input, args.courseGroup), false)};
     }, {isolationLevel: "RepeatableRead", timeout: 15000});
 }
 
@@ -185,7 +191,7 @@ export async function commitCurrentTeachingAssignments(args) {
     // locks also cover activation, changes to teaching mode, and class deactivation.
     return prisma.$transaction(async tx => {
         await lockSchoolManagement(tx, args.managerAccountId, args.schoolId);
-        const draft = readDraft(args.classId, args.input);
+        const draft = readDraft(args.classId, args.input, args.courseGroup);
         const expected = args.input.expected;
         if (!Array.isArray(expected) || expected.length !== draft.classIds.length ||
             expected.some(row => !draft.classIds.includes(row?.classId) || typeof row.version !== "string" ||

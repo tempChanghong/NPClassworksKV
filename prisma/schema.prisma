@@ -352,6 +352,17 @@ model SchoolTeacherAccountReceipt {
   @@id([schoolId, requestId])
 }
 
+model CurrentCourseGroupReceipt {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  termId    String @db.VarChar(191)
+  groupId   String @db.VarChar(191)
+  digest    String @db.Char(64)
+
+  @@id([schoolId, requestId])
+}
+
 model Grade {
   id        String   @id @default(cuid()) @db.VarChar(191)
   termId    String   @db.VarChar(191)

@@ -31,6 +31,8 @@ import {
     listSchoolLocalAccounts,
     updateManagedLocalAccount,
 } from "../../services/localAccountService.js";
+import {commitCurrentCourseGroup, getCurrentCourseGroupReceipt, getCurrentCourseGroups, previewCurrentCourseGroup}
+    from "../../services/currentCourseGroupsService.js";
 import {createManagedTeacher, getManagedTeacherReceipt, listManagedTeachers, updateManagedTeacher}
     from "../../services/schoolTeacherAccountsService.js";
 import {
@@ -528,19 +530,38 @@ router.get(currentStaffPath, currentStaffOperation(getCurrentStaffResponsibiliti
 router.post(currentStaffPath + "/preview", currentStaffOperation(previewCurrentStaffResponsibilities));
 router.put(currentStaffPath, currentStaffOperation(commitCurrentStaffResponsibilities));
 
+const currentCourseGroupsPath = "/schools/:schoolId/current-term/course-groups";
+function currentCourseGroupOperation(operation) {
+    return errors.catchAsync(async (req, res) => {
+        res.set("Cache-Control", "private, no-store");
+        res.vary("Authorization");
+        const result = await operation({managerAccountId: res.locals.account.id, schoolId: req.params.schoolId,
+            requestId: req.params.requestId, termId: req.query.termId, input: req.body});
+        return res.json(errors.createSuccessResponse(result));
+    });
+}
+router.get(currentCourseGroupsPath, currentCourseGroupOperation(getCurrentCourseGroups));
+router.post(currentCourseGroupsPath + "/preview", currentCourseGroupOperation(previewCurrentCourseGroup));
+router.get(currentCourseGroupsPath + "/receipts/:requestId", currentCourseGroupOperation(getCurrentCourseGroupReceipt));
+router.post(currentCourseGroupsPath, currentCourseGroupOperation(commitCurrentCourseGroup));
+
 const currentTeachingPath = "/schools/:schoolId/current-term/administrative-classes/:classId/teaching-assignments";
-function currentClassOperation(operation) {
+function currentClassOperation(operation, courseGroup = false) {
     return errors.catchAsync(async (req, res) => {
         res.set("Cache-Control", "private, no-store");
         res.vary("Authorization");
         const result = await operation({managerAccountId: res.locals.account.id,
-            schoolId: req.params.schoolId, classId: req.params.classId, termId: req.query.termId, input: req.body});
+            schoolId: req.params.schoolId, classId: req.params.classId, termId: req.query.termId, input: req.body, courseGroup});
         return res.json(errors.createSuccessResponse(result));
     });
 }
 router.get(currentTeachingPath, currentClassOperation(getCurrentTeachingAssignments));
 router.post(currentTeachingPath + "/preview", currentClassOperation(previewCurrentTeachingAssignments));
 router.post(currentTeachingPath, currentClassOperation(commitCurrentTeachingAssignments));
+const currentGroupTeachingPath = currentCourseGroupsPath + "/:classId/teaching-assignments";
+router.get(currentGroupTeachingPath, currentClassOperation(getCurrentTeachingAssignments, true));
+router.post(currentGroupTeachingPath + "/preview", currentClassOperation(previewCurrentTeachingAssignments, true));
+router.post(currentGroupTeachingPath, currentClassOperation(commitCurrentTeachingAssignments, true));
 const subjectSetupPath = "/schools/:schoolId/current-term/administrative-classes/:classId/subject-setup";
 router.get(subjectSetupPath, currentClassOperation(getCurrentSubjectSetup));
 router.post(subjectSetupPath + "/preview", currentClassOperation(previewCurrentSubjectSetup));
@@ -553,6 +574,7 @@ router.get("/schools/:schoolId/management-overview/current", errors.catchAsync(a
         managerAccountId: res.locals.account.id, schoolId: req.params.schoolId,
         staffActions: req.query.staffActions === "1",
         teacherAccountActions: req.query.teacherAccountActions === "1",
+        courseGroupActions: req.query.courseGroupActions === "1",
     });
     return res.json(errors.createSuccessResponse(overview));
 }));

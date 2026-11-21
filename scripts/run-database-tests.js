@@ -48,6 +48,7 @@ try {
         "tests/schoolMigrationDatabase.integration.test.js",
         "tests/schoolManagementOverview.integration.test.js",
         "tests/currentTeachingAssignments.integration.test.js",
+        "tests/currentCourseGroups.integration.test.js",
         "tests/currentStaffResponsibilities.integration.test.js",
         "tests/currentSubjectSetup.integration.test.js",
         "tests/schoolSubjectCatalog.integration.test.js",
