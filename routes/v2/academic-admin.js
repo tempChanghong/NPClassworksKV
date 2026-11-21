@@ -100,18 +100,24 @@ router.use(createAuditMiddleware({
     actorResolver: (_req, res) => ({accountId: res.locals.account?.id}),
 }));
 
-router.get("/schools/:schoolId/administrative-classes/:classId/students", errors.catchAsync(async (req, res) => {
+const rosterPath = "/schools/:schoolId/administrative-classes/:classId/students";
+router.all(rosterPath, (_req, res, next) => {
+    res.set("Cache-Control", "private, no-store");
+    res.vary("Authorization");
+    next();
+});
+router.get(rosterPath, errors.catchAsync(async (req, res) => {
     return res.json(errors.createSuccessResponse(await getManagedClassRoster({
         managerAccountId: res.locals.account.id, schoolId: req.params.schoolId,
         administrativeClassId: req.params.classId,
     })));
 }));
 
-router.put("/schools/:schoolId/administrative-classes/:classId/students", errors.catchAsync(async (req, res) => {
+router.put(rosterPath, errors.catchAsync(async (req, res) => {
     const students = await replaceClassRoster({
         managerAccountId: res.locals.account.id, schoolId: req.params.schoolId,
         administrativeClassId: req.params.classId, students: req.body?.students,
-        expectedRevision: req.body?.expectedRevision,
+        expectedRevision: req.body?.expectedRevision, requireActiveTerm: req.body?.requireActiveTerm === true,
     });
     return res.json(errors.createSuccessResponse({students, revision: rosterRevision(students)}, "班级名单已保存"));
 }));

@@ -107,7 +107,7 @@ const readRoster = (tx, administrativeClassId) => tx.administrativeClassStudent.
     where: {administrativeClassId, isActive: true}, orderBy: [{sortOrder: "asc"}, {name: "asc"}, {id: "asc"}],
 });
 
-export async function replaceClassRoster({screenBinding, managerAccountId, schoolId, administrativeClassId, students, expectedRevision}) {
+export async function replaceClassRoster({screenBinding, managerAccountId, schoolId, administrativeClassId, students, expectedRevision, requireActiveTerm = false}) {
     const normalized = normalizeRoster(students);
     administrativeClassId = screenBinding?.administrativeClassId || administrativeClassId;
     if (typeof expectedRevision !== "string" || !expectedRevision) {
@@ -121,9 +121,16 @@ export async function replaceClassRoster({screenBinding, managerAccountId, schoo
             await tx.$queryRaw`SELECT "id" FROM "School" WHERE "id" = ${screenBinding.schoolId} FOR SHARE`;
             await lockClassroomScreenWrite(tx, screenBinding);
         } else await lockSchoolManagement(tx, managerAccountId, schoolId);
+        // A term transition locks the term before rebinding screens to a workspace.
+        const [selectedTerm] = requireActiveTerm ? await tx.$queryRaw`
+            SELECT t.id, t.status::text AS status FROM "AcademicTerm" t
+            JOIN "Workspace" w ON w."termId" = t.id
+            WHERE w.id = ${administrativeClassId} AND t."schoolId" = ${schoolId} FOR SHARE OF t` : [];
         await tx.$queryRaw`SELECT "id" FROM "Workspace" WHERE "id" = ${administrativeClassId} FOR UPDATE`;
         const classroom = await assertRosterClass(tx, administrativeClassId, screenBinding?.schoolId || schoolId);
         if (!classroom.isActive) throw toolError("该班级已停用，不能修改名单", "CLASS_ROSTER_CLASS_INACTIVE", 409);
+        if (requireActiveTerm && (selectedTerm?.status !== "ACTIVE" || selectedTerm.id !== classroom.termId))
+            throw toolError("该班学期已切换，请重新选择班级。", "CLASS_ROSTER_TERM_CHANGED", 409);
         const before = await readRoster(tx, administrativeClassId);
         if (rosterRevision(before) !== expectedRevision) {
             throw toolError("名单已被其他管理员或大屏修改。输入已保留，请重新载入并核对后保存。", "CLASS_ROSTER_CONFLICT", 409);
