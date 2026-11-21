@@ -8,7 +8,7 @@ function actionFor(method, routePath) {
         [/administrative-classes.*\/students$/, "ADMIN_ROSTER_CHANGED"],
         [/schools.*\/profile$/, "SCHOOL_PROFILE_UPDATED"],
         [/schools.*\/subjects(?:\/[^/]+)?$/, method === "POST" ? "SUBJECT_CREATED" : "SUBJECT_UPDATED"],
-        [/schools.*\/grades(?:\/[^/]+)?$/, method === "POST" ? "GRADE_CREATED" : "GRADE_UPDATED"],
+        [/schools.*\/grades(?:\/[^/]+(?:\/name)?)?$/, method === "POST" ? "GRADE_CREATED" : "GRADE_UPDATED"],
         [/administrative-classes\/batch$/, "ADMIN_CLASSES_BATCH_CREATED"],
         [/administrative-classes.*\/subject-rules$/, "SUBJECT_RULES_CHANGED"],
         [/administrative-classes(?:\/[^/]+)?$/, method === "POST" ? "ADMIN_CLASS_CREATED" : "ADMIN_CLASS_UPDATED"],

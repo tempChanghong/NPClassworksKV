@@ -12,8 +12,9 @@ import {
     validateCourseGroupFields,
     validateGradeFields,
     validateSubjectFields,
+    validGradeName,
 } from "../domain/academicStructureManagement.js";
-import {updateVersionedRecord} from "./optimisticConcurrencyService.js";
+import {assertRecordVersion, parseExpectedUpdatedAt, updateVersionedRecord} from "./optimisticConcurrencyService.js";
 
 const managedWorkspaceInclude = {
     grade: {select: {id: true, code: true, name: true}},
@@ -190,23 +191,69 @@ export async function createCurrentGrade(args) {
     });
 }
 
+async function lockManagedGrade(tx, schoolId, gradeId) {
+    const [match] = await tx.$queryRaw`SELECT g.id FROM "Grade" g
+        JOIN "AcademicTerm" t ON t.id = g."termId" WHERE g.id = ${gradeId} AND t."schoolId" = ${schoolId}
+        FOR UPDATE OF g`;
+    if (!match) throw structureError("年级不存在或不属于该学校", "GRADE_NOT_FOUND", 404);
+    return tx.grade.findUniqueOrThrow({where: {id: match.id}});
+}
+
+async function saveLockedGrade(tx, current, expected, data) {
+    // Prisma exposes millisecond timestamps, including for older rows whose
+    // database default stored microseconds. The row lock makes this comparison atomic.
+    assertRecordVersion(current, expected);
+    const updatedAt = new Date(Math.max(Date.now(), current.updatedAt.getTime() + 1));
+    try {
+        return await tx.grade.update({where: {id: current.id}, data: {...data, updatedAt}});
+    } catch (error) {
+        if (error.code === "P2002") throw structureError("该年级代码已存在", "GRADE_CODE_EXISTS", 409);
+        throw error;
+    }
+}
+
 export async function updateManagedGrade({managerAccountId, schoolId, gradeId, code, name, sortOrder, expectedUpdatedAt}) {
-    await assertSchoolManager(managerAccountId, schoolId);
-    const existing = await prisma.grade.findFirst({where: {id: gradeId, term: {schoolId}}});
-    if (!existing) throw structureError("年级不存在或不属于该学校", "GRADE_NOT_FOUND", 404);
-    const input = {
-        code: code === undefined ? existing.code : normalizeWorkspaceCode(code),
-        name: name === undefined ? existing.name : String(name).trim(),
-        sortOrder: sortOrder === undefined ? existing.sortOrder : Number(sortOrder),
-    };
-    const validationErrors = validateGradeFields(input);
-    if (validationErrors.length) throw structureError("年级配置无效", "GRADE_INVALID", 422, {errors: validationErrors});
-    const duplicate = await prisma.grade.findFirst({
-        where: {termId: existing.termId, code: input.code, NOT: {id: existing.id}},
+    return prisma.$transaction(async tx => {
+        await lockSchoolManagement(tx, managerAccountId, schoolId);
+        const existing = await lockManagedGrade(tx, schoolId, gradeId);
+        const input = {
+            code: code === undefined ? existing.code : normalizeWorkspaceCode(code),
+            name: name === undefined ? existing.name : String(name).trim(),
+            sortOrder: sortOrder === undefined ? existing.sortOrder : Number(sortOrder),
+        };
+        const validationErrors = validateGradeFields(input);
+        if (validationErrors.length) throw structureError("年级配置无效", "GRADE_INVALID", 422, {errors: validationErrors});
+        return saveLockedGrade(tx, existing, parseExpectedUpdatedAt(expectedUpdatedAt), input);
     });
-    if (duplicate) throw structureError("该年级代码已存在", "GRADE_CODE_EXISTS", 409);
-    return updateVersionedRecord({
-        client: prisma, model: "grade", id: existing.id, expectedUpdatedAt, data: input,
+}
+
+export async function renameCurrentGrade({managerAccountId, schoolId, termId, gradeId, name, expectedUpdatedAt, clientIp, userAgent}) {
+    return prisma.$transaction(async tx => {
+        await lockSchoolManagement(tx, managerAccountId, schoolId);
+        if (typeof termId !== "string" || !termId.trim() || termId.length > 191 || !validGradeName(name)) {
+            throw structureError("请核对学期与年级名称，名称不能为空且不能超过191个字符", "GRADE_INVALID");
+        }
+        const expected = typeof expectedUpdatedAt === "string" ? parseExpectedUpdatedAt(expectedUpdatedAt) : null;
+        if (!expected || expected.toISOString() !== expectedUpdatedAt) {
+            throw structureError("年级版本无效，请重新载入后再保存", "EXPECTED_UPDATED_AT_INVALID");
+        }
+
+        // Activation must update the formerly active row before it can commit.
+        const terms = await tx.$queryRaw`SELECT id FROM "AcademicTerm"
+            WHERE "schoolId" = ${schoolId} AND status = 'ACTIVE' FOR SHARE`;
+        if (terms.length !== 1 || terms[0].id !== termId) {
+            throw structureError("启用学期已改变，请刷新后重新确认", "GRADE_RENAME_TERM_CHANGED", 409);
+        }
+        const existing = await lockManagedGrade(tx, schoolId, gradeId);
+        if (existing.termId !== termId) throw structureError("年级不属于当前学期", "GRADE_NOT_FOUND", 404);
+        const updated = await saveLockedGrade(tx, existing, expected, {name: name.trim()});
+        await writeAuditLog({schoolId, actorType: "ACCOUNT", actorAccountId: managerAccountId,
+            action: "GRADE_UPDATED", entityType: "GRADE", entityId: gradeId, summary: `修改年级名称（${updated.name}）`,
+            metadata: {termId, previousName: existing.name, name: updated.name}, clientIp, userAgent,
+            requestMethod: "PATCH", statusCode: 200,
+            requestPath: `/api/v2/admin/schools/${schoolId}/current-term/grades/${gradeId}/name`}, tx);
+        const {id, code, name: savedName, updatedAt} = updated;
+        return {id, code, name: savedName, updatedAt};
     });
 }
 
@@ -287,7 +334,7 @@ export async function getCurrentClassCreationContext({managerAccountId, schoolId
         where: {schoolId, status: "ACTIVE"}, take: 2,
         select: {id: true, schoolId: true, name: true, status: true, grades: {
             orderBy: [{sortOrder: "asc"}, {code: "asc"}],
-            select: {id: true, termId: true, code: true, name: true},
+            select: {id: true, termId: true, code: true, name: true, updatedAt: true},
         }},
     });
     if (terms.length > 1) throw structureError("学校有多个启用学期，请先核对学期设置", "CLASS_CREATION_TERM_CHANGED", 409);

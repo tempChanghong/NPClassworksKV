@@ -46,6 +46,7 @@ import {
     createManagedGrade,
     createCurrentGrade,
     getCurrentGradeCreationResult,
+    renameCurrentGrade,
     createManagedSubject,
     getWorkspaceChangeImpact,
     getManagedAcademicStructure,
@@ -314,6 +315,15 @@ router.patch("/schools/:schoolId/grades/:gradeId", errors.catchAsync(async (req,
 }));
 
 const currentGrades = "/schools/:schoolId/current-term/grades";
+router.patch(`${currentGrades}/:gradeId/name`, errors.catchAsync(async (req, res) => {
+    const {schoolId, gradeId} = req.params;
+    const {termId, name, expectedUpdatedAt} = req.body ?? {};
+    const grade = await renameCurrentGrade({managerAccountId: res.locals.account.id, schoolId, gradeId, termId,
+        name, expectedUpdatedAt, clientIp: req.ip, userAgent: req.get("user-agent")});
+    res.locals.auditRecorded = true;
+    return res.json(errors.createSuccessResponse({schoolId, termId, grade}, "年级名称已更新"));
+}));
+
 router.get(`${currentGrades}/:requestId`, errors.catchAsync(async (req, res) => {
     res.set("Cache-Control", "private, no-store");
     res.vary("Authorization");

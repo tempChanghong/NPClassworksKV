@@ -188,3 +188,77 @@ test("grade creation receipts bind the actor, payload and current term in Postgr
         await prisma.$disconnect();
     }
 });
+
+test("grade rename compares locked versions and refuses a concurrent term switch in PostgreSQL", {skip: process.env.RUN_DATABASE_TESTS !== "true"}, async () => {
+    const [{prisma}, {renameCurrentGrade, updateManagedGrade}] = await Promise.all([
+        import("../utils/prisma.js"), import("../services/academicStructureManagementService.js"),
+    ]);
+    const suffix = randomUUID();
+    const school = await prisma.school.create({data: {code: "RENAME-" + suffix, name: "改年级测试"}});
+    const accounts = [];
+    try {
+        for (const role of ["ADMIN", "OWNER"]) {
+            const account = await prisma.account.create({data: {provider: "integration-test", providerId: suffix + role}});
+            accounts.push(account.id);
+            await prisma.schoolMember.create({data: {schoolId: school.id, accountId: account.id, role}});
+        }
+        const term = await prisma.academicTerm.create({data: {
+            schoolId: school.id, name: "原学期", academicYear: 2099, semester: 1, status: "ACTIVE",
+        }});
+        const next = await prisma.academicTerm.create({data: {
+            schoolId: school.id, name: "新学期", academicYear: 2099, semester: 2, status: "DRAFT",
+        }});
+        const {id: gradeId} = await prisma.grade.create({data: {termId: term.id, name: "原年级", code: "G2", sortOrder: 17}});
+        // Old database defaults may retain microseconds that Prisma's JSON omits.
+        await prisma.$executeRaw`UPDATE "Grade" SET "updatedAt" = '2026-09-01 12:00:00.123456Z' WHERE id = ${gradeId}`;
+        const old = await prisma.grade.findUniqueOrThrow({where: {id: gradeId}});
+        const input = {managerAccountId: accounts[0], schoolId: school.id, termId: term.id, gradeId,
+            expectedUpdatedAt: old.updatedAt.toISOString()};
+        await assert.rejects(renameCurrentGrade({...input, name: "测试", expectedUpdatedAt: null}),
+            {code: "EXPECTED_UPDATED_AT_INVALID"});
+        await assert.rejects(renameCurrentGrade({...input, name: "   "}), {code: "GRADE_INVALID"});
+        const outcomes = await Promise.allSettled([
+            renameCurrentGrade({...input, name: "并发甲"}),
+            renameCurrentGrade({...input, name: "并发乙", managerAccountId: accounts[1]}),
+        ]);
+        assert.equal(outcomes.filter(item => item.status === "fulfilled").length, 1);
+        assert.equal(outcomes.find(item => item.status === "rejected").reason.code, "ORGANIZATION_VERSION_CONFLICT");
+        const winner = outcomes.find(item => item.status === "fulfilled").value;
+        assert.equal(winner.id, gradeId);
+        assert.equal(winner.code, old.code);
+        await assert.rejects(updateManagedGrade({...input, name: "旧网页过期版本"}), {code: "ORGANIZATION_VERSION_CONFLICT"});
+        const updated = await prisma.grade.findUniqueOrThrow({where: {id: gradeId}});
+        assert.deepEqual({...updated, name: old.name, updatedAt: old.updatedAt}, old);
+        assert.equal(updated.name, winner.name);
+
+        let renaming;
+        await prisma.$transaction(async switching => {
+            await switching.academicTerm.update({where: {id: term.id}, data: {status: "ARCHIVED"}});
+            await switching.academicTerm.update({where: {id: next.id}, data: {status: "ACTIVE"}});
+            renaming = assert.rejects(renameCurrentGrade({...input, name: "旧学期误改", expectedUpdatedAt: winner.updatedAt.toISOString()}),
+                {code: "GRADE_RENAME_TERM_CHANGED"});
+            for (let i = 0; ; i++) {
+                const [waiting] = await prisma.$queryRaw`SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                    WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%"AcademicTerm"%FOR SHARE%') AS blocked`;
+                if (waiting.blocked) break;
+                assert.ok(i < 100, "rename should wait on the active term row");
+                await delay(20);
+            }
+        }, {timeout: 10000});
+        await renaming;
+        assert.deepEqual(await prisma.grade.findUniqueOrThrow({where: {id: gradeId}}), updated);
+        assert.equal(await prisma.auditLog.count({where: {entityId: gradeId, action: "GRADE_UPDATED", success: true}}), 1);
+
+        const legacy = await updateManagedGrade({...input, expectedUpdatedAt: winner.updatedAt.toISOString(),
+            name: "归档学期网页更改", code: "WEB", sortOrder: 23});
+        assert.deepEqual([legacy.id, legacy.termId, legacy.name, legacy.code, legacy.sortOrder],
+            [gradeId, term.id, "归档学期网页更改", "WEB", 23]);
+        const unversioned = await updateManagedGrade({...input, expectedUpdatedAt: undefined, name: "旧版网页"});
+        assert.equal(unversioned.name, "旧版网页");
+        assert.ok(unversioned.updatedAt > legacy.updatedAt);
+    } finally {
+        await prisma.school.delete({where: {id: school.id}});
+        await prisma.account.deleteMany({where: {id: {in: accounts}}});
+        await prisma.$disconnect();
+    }
+});
