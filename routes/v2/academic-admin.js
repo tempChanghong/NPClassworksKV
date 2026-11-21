@@ -36,6 +36,8 @@ import {commitTermActivation, commitTermDraft, getTermActivationReceipt, getTerm
     getTermPreparationCheck, previewTermDraft}
     from "../../services/termPreparationService.js";
 import {getGradeTeachingPlan} from "../../services/gradeTeachingPlanReadService.js";
+import {commitSchoolOrganizationImport, getSchoolOrganizationImport, getSchoolOrganizationImportReceipt,
+    previewSchoolOrganizationImport} from "../../services/schoolOrganizationImportService.js";
 import {commitGradeTeachingPlan, getGradeTeachingPlanReceipt, previewGradeTeachingPlan} from "../../services/gradeTeachingPlanService.js";
 import {commitCurrentCourseGroup, getCurrentCourseGroupReceipt, getCurrentCourseGroups, previewCurrentCourseGroup}
     from "../../services/currentCourseGroupsService.js";
@@ -566,6 +568,30 @@ router.get(gradeTeachingPlanPath, gradeTeachingPlanOperation(getGradeTeachingPla
 router.post(gradeTeachingPlanPath + "/preview", gradeTeachingPlanOperation(previewGradeTeachingPlan));
 router.get(gradeTeachingPlanPath + "/receipts/:requestId", gradeTeachingPlanOperation(getGradeTeachingPlanReceipt));
 router.post(gradeTeachingPlanPath, gradeTeachingPlanOperation(commitGradeTeachingPlan));
+
+const schoolOrganizationImportPath = "/schools/:schoolId/organization-import";
+function schoolOrganizationImportOperation(operation) {
+    return errors.catchAsync(async (req, res) => {
+        res.set("Cache-Control", "private, no-store");
+        res.vary("Authorization");
+        // A legacy import document may contain authentication fields. Audit only the confirmed scope and totals.
+        res.locals.auditMetadata = {};
+        const result = await operation({schoolId: req.params.schoolId, managerAccountId: res.locals.account.id,
+            termId: req.query.termId, requestId: req.params.requestId, actorToken: termActorToken(res), input: req.body});
+        if (result.receipt) {
+            const {requestId, termId, gradeId, administrativeClasses, courseGroups, subjects} = result.receipt;
+            res.locals.auditMetadata = {requestId, termId, gradeId, classes: administrativeClasses.length,
+                courseGroups: courseGroups.length, subjects: subjects.length};
+        }
+        if (result.state && result.state !== "APPLIED") res.locals.auditSuccess = false;
+        return res.json(errors.createSuccessResponse(result));
+    });
+}
+
+router.get(schoolOrganizationImportPath, schoolOrganizationImportOperation(getSchoolOrganizationImport));
+router.post(schoolOrganizationImportPath + "/preview", schoolOrganizationImportOperation(previewSchoolOrganizationImport));
+router.get(schoolOrganizationImportPath + "/receipts/:requestId", schoolOrganizationImportOperation(getSchoolOrganizationImportReceipt));
+router.post(schoolOrganizationImportPath, schoolOrganizationImportOperation(commitSchoolOrganizationImport));
 
 const currentTeachingPath = "/schools/:schoolId/current-term/administrative-classes/:classId/teaching-assignments";
 function currentClassOperation(operation, courseGroup = false) {
