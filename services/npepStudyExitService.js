@@ -3,16 +3,18 @@ import Ajv from 'ajv';
 import schema from '../domain/npep/study-photos.schema.json' with {type:'json'};
 import {digest,fail,UUID,OPAQUE_ID} from '../domain/npep/wire.js';
 import {identityOf,requireSame} from '../domain/npep/runtimeControl.js';
+import {validStudyDate} from '../domain/npep/studySettings.js';
 const validate=new Ajv({strict:true}).compile({definitions:schema.definitions,$ref:'#/definitions/exitRequest'});
 export const exitRepository={
   async event(tx,id){return(await tx.$queryRaw`SELECT * FROM "NpepStudyExitEvent" WHERE "eventId"=${id}::uuid FOR UPDATE`)[0];},
   async save(tx,r){await tx.$executeRaw`INSERT INTO "NpepStudyExitEvent" ("eventId","deviceId","schoolId","termId","classId",digest,metadata,"createdAt","expiresAt")
     VALUES (${r.eventId}::uuid,${r.deviceId}::uuid,${r.schoolId},${r.termId},${r.classId},${r.digest},${JSON.stringify(r.metadata)}::jsonb,${r.createdAt},${r.expiresAt})`;},
-  async list(tx,school,term,classroom,before){return tx.$queryRaw`SELECT e.*,
+  async list(tx,school,term,classroom,before,date=null){return tx.$queryRaw`SELECT e.*,
     CASE WHEN p.state='Stored' AND p."expiresAt">clock_timestamp() THEN 'Stored' ELSE 'Unavailable' END AS "photoState"
     FROM "NpepStudyExitEvent" e LEFT JOIN "NpepStudyPhoto" p ON p."eventId"=e."eventId" AND p."deviceId"=e."deviceId"
-    AND p."classId"=e."classId" AND p."schoolId"=e."schoolId"
+    AND p."classId"=e."classId" AND p."schoolId"=e."schoolId" AND p."termId"=e."termId"
     WHERE e."schoolId"=${school} AND e."termId"=${term} AND e."classId"=${classroom} AND e."expiresAt">clock_timestamp()
+    AND (${date}::text IS NULL OR left(e.metadata->>'schoolNow',10)=${date})
     AND (e."createdAt",e."eventId")<(${before.at},${before.id}::uuid) ORDER BY e."createdAt" DESC,e."eventId" DESC LIMIT 31`;},
 };
 export function createNpepStudyExitService(base,study,{exitRepo=exitRepository,clock=()=>Date.now()}={}) {
@@ -36,18 +38,19 @@ export function createNpepStudyExitService(base,study,{exitRepo=exitRepository,c
       await tx.npepAudit.create({data:{id:randomUUID(),schoolId:device.schoolId,action:m.reason==='ProcessRecovery'?'STUDY_PROCESS_RECOVERED':'STUDY_EXIT_VERIFICATION_FAILED',objectId:m.eventId}});
       return{eventId:m.eventId,state:'Stored'};
     }),
-    list:(claims,school,term,classroom,cursor=null)=>base.withScheduleAdmin(claims,school,async tx=>{
-      if(!OPAQUE_ID.test(term||'') || !OPAQUE_ID.test(classroom||''))fail(400,'INVALID_REQUEST');
+    list:(claims,school,term,classroom,cursor=null,date=null)=>base.withScheduleAdmin(claims,school,async tx=>{
+      if(typeof term!=='string'||typeof classroom!=='string'||!OPAQUE_ID.test(term)||!OPAQUE_ID.test(classroom)||
+        date!==null&&!validStudyDate(date))fail(400,'INVALID_REQUEST');
       const c=await tx.workspace.findUnique({where:{id:classroom}}),t=await tx.academicTerm.findUnique({where:{id:term}});
       if(c?.termId!==term || t?.schoolId!==school)fail(404,'NOT_FOUND');
       let before={at:new Date('9999-01-01T00:00:00.000Z'),id:'ffffffff-ffff-ffff-ffff-ffffffffffff'};
       if(cursor){if(typeof cursor!=='string'||cursor.length>256||!/^[A-Za-z0-9_-]+$/.test(cursor))fail(400,'INVALID_REQUEST');
         try{before=JSON.parse(Buffer.from(cursor,'base64url').toString());}catch{fail(400,'INVALID_REQUEST');}
         if(!UUID.test(before?.id||'') || !Number.isFinite(Date.parse(before?.at)))fail(400,'INVALID_REQUEST');before.at=new Date(before.at);}
-      const rows=await exitRepo.list(tx,school,term,classroom,before),next=rows.length>30?rows[29]:null;
+      const rows=await exitRepo.list(tx,school,term,classroom,before,date),next=rows.length>30?rows[29]:null;
       await tx.npepAudit.create({data:{id:randomUUID(),schoolId:school,actorId:claims.accountId,action:'STUDY_EXIT_EVENT_LIST',objectId:classroom}});
-      return{items:rows.slice(0,30).map(r=>({eventId:r.eventId,classId:r.classId,reason:r.metadata.reason,schoolNow:r.metadata.schoolNow,
-        createdAt:new Date(r.createdAt).toISOString(),photoEventId:r.metadata.photoEventId,photoState:r.photoState})),
+      return{items:rows.slice(0,30).map(r=>({eventId:r.eventId,classId:r.classId,deviceId:r.deviceId,reason:r.metadata.reason,schoolNow:r.metadata.schoolNow,
+        createdAt:new Date(r.createdAt).toISOString(),expiresAt:new Date(r.expiresAt).toISOString(),photoEventId:r.metadata.photoEventId,photoState:r.photoState})),
         cursor:next?Buffer.from(JSON.stringify({at:new Date(next.createdAt).toISOString(),id:next.eventId})).toString('base64url'):null};
     }),
   };

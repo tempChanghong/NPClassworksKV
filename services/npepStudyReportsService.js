@@ -21,21 +21,22 @@ export const studyReportsRepository = {
         AND (start,key)<(${before.start},${before.key})
       GROUP BY key,start,"deviceId" ORDER BY start DESC,key DESC LIMIT 21`;
   },
-  async evidence(tx, school, term, classroom, sessions) {
+  async evidence(tx, school, term, classroom, device, sessions) {
     const ids = JSON.stringify(sessions);
     const photos = await tx.$queryRaw`SELECT "eventId","capturedAt","expiresAt",state,metadata FROM "NpepStudyPhoto"
-      WHERE "schoolId"=${school} AND "termId"=${term} AND "classId"=${classroom} AND "expiresAt">clock_timestamp()
+      WHERE "schoolId"=${school} AND "termId"=${term} AND "classId"=${classroom} AND "deviceId"=${device}::uuid AND "expiresAt">clock_timestamp()
       AND metadata->>'sessionId' IN (SELECT jsonb_array_elements_text(${ids}::jsonb))
       ORDER BY "capturedAt","eventId" LIMIT 301`;
-    const events = await tx.$queryRaw`SELECT e."eventId",e.metadata,e."createdAt",
+    const events = await tx.$queryRaw`SELECT e."eventId",e.metadata,e."createdAt",e."expiresAt",
       CASE WHEN p.state='Stored' AND p."expiresAt">clock_timestamp() THEN 'Stored' ELSE 'Unavailable' END AS "photoState"
-      FROM "NpepStudyExitEvent" e LEFT JOIN "NpepStudyPhoto" p ON p."eventId"=e."eventId" AND p."schoolId"=e."schoolId" AND p."classId"=e."classId"
-      WHERE e."schoolId"=${school} AND e."termId"=${term} AND e."classId"=${classroom} AND e."expiresAt">clock_timestamp()
+      FROM "NpepStudyExitEvent" e LEFT JOIN "NpepStudyPhoto" p ON p."eventId"=e."eventId" AND p."schoolId"=e."schoolId"
+        AND p."termId"=e."termId" AND p."classId"=e."classId" AND p."deviceId"=e."deviceId"
+      WHERE e."schoolId"=${school} AND e."termId"=${term} AND e."classId"=${classroom} AND e."deviceId"=${device}::uuid AND e."expiresAt">clock_timestamp()
       AND e.metadata->>'sessionId' IN (SELECT jsonb_array_elements_text(${ids}::jsonb))
       ORDER BY e."createdAt",e."eventId" LIMIT 301`;
     return {photos:photos.slice(0,300).map(p=>({eventId:p.eventId,capturedAt:new Date(p.capturedAt).toISOString(),
       expiresAt:new Date(p.expiresAt).toISOString(),state:p.state,reason:p.metadata.reason})),
-    events:events.slice(0,300).map(e=>({eventId:e.eventId,createdAt:new Date(e.createdAt).toISOString(),reason:e.metadata.reason,
+    events:events.slice(0,300).map(e=>({eventId:e.eventId,createdAt:new Date(e.createdAt).toISOString(),expiresAt:new Date(e.expiresAt).toISOString(),reason:e.metadata.reason,
       photoEventId:e.metadata.photoEventId,photoState:e.photoState})),truncated:photos.length>300 || events.length>300};
   },
 };
@@ -51,7 +52,7 @@ export function createNpepStudyReportsService(base, repo = studyReportsRepositor
         q.mode !== undefined && !['Daily','Exam'].includes(q.mode) || q.date !== undefined && !validStudyDate(q.date) ||
         q.cursor && q.groupId) fail(400,'INVALID_REQUEST');
     const c=await tx.workspace.findUnique({where:{id:q.classId}}),t=await tx.academicTerm.findUnique({where:{id:q.termId}});
-    if (c?.termId!==q.termId || t?.schoolId!==school) fail(404,'NOT_FOUND');
+    if (c?.termId!==q.termId || c.type!=='ADMIN_CLASS' || t?.schoolId!==school) fail(404,'NOT_FOUND');
     const before=q.cursor?decode(q.cursor):{start:'9999',key:'~'};
     if (typeof before?.start!=='string' || !validStudyDate(before.start.slice(0,10)) && before.start!=='9999' ||
         typeof before?.key!=='string' || before.key.length>512) fail(400,'INVALID_REQUEST');
@@ -62,7 +63,7 @@ export function createNpepStudyReportsService(base, repo = studyReportsRepositor
       clockSource:r.fragments[0].study.clockSource,window:r.fragments[0].study.window,fragmentCount:r.fragments.length,
       ...(selected?{fragments:r.fragments}:{} )}));
     if (selected && !items.length) fail(404,'NOT_FOUND');
-    if (selected) Object.assign(items[0],await repo.evidence(tx,school,q.termId,q.classId,items[0].fragments.map(r=>r.sessionId)));
+    if (selected) Object.assign(items[0],await repo.evidence(tx,school,q.termId,q.classId,items[0].deviceId,items[0].fragments.map(r=>r.sessionId)));
     await tx.npepAudit.create({data:{id:randomUUID(),schoolId:school,actorId:claims.accountId,
       action:selected?'STUDY_SESSION_VIEW':'STUDY_SESSION_LIST',objectId:q.classId}});
     return {items,cursor:rows.length>20?encode({start:rows[19].start,key:rows[19].key}):null,

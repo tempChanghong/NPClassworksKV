@@ -2,6 +2,12 @@ import express from 'express';
 import {NpepError, fail, UUID, OPAQUE_ID, parseStrictJson, bearer, envelope} from '../../domain/npep/wire.js';
 import {createNpepPhotoService} from '../../services/npepPhotoService.js';
 import {createNpepStudyExitService} from '../../services/npepStudyExitService.js';
+
+function recordScope({termId, classId}) {
+  if (termId === undefined && classId === undefined) return null;
+  if (typeof termId !== 'string' || typeof classId !== 'string' || !OPAQUE_ID.test(termId) || !OPAQUE_ID.test(classId)) fail(400, 'INVALID_REQUEST');
+  return {termId, classId};
+}
 export function createNpepPhotoRouter({base, study, authenticate, rateLimits = true, options = {}}) {
   const router = express.Router(), service = createNpepPhotoService(base, study, options);
   const exits=createNpepStudyExitService(base,study,options);
@@ -20,8 +26,8 @@ export function createNpepPhotoRouter({base, study, authenticate, rateLimits = t
       } else req.photoAuth = bearer(req.get('Authorization'), 'npep1');
       const upload = req.path === '/device/study-settings/photos/upload';
       if (req.method === 'POST' && !req.is(upload ? 'image/jpeg' : 'application/json')) fail(400, 'INVALID_REQUEST');
-      const queries = /^\/schools\/[^/]+\/study-(?:photos|exit-events)$/.test(req.path) ? ['termId','classId','cursor']
-        : req.path.endsWith('/image') ? ['download'] : [];
+      const queries = /^\/schools\/[^/]+\/study-(?:photos|exit-events)$/.test(req.path) ? ['termId','classId','cursor','date']
+        : req.path.endsWith('/image') ? ['download','termId','classId'] : req.path.endsWith('/delete') ? ['termId','classId'] : [];
       if (Object.keys(req.query).some(k => !queries.includes(k))) fail(400, 'INVALID_REQUEST');
       next();
     } catch (e) { next(e); }
@@ -57,12 +63,12 @@ export function createNpepPhotoRouter({base, study, authenticate, rateLimits = t
   router.post('/device/study-settings/photos/lease', send(r => service.lease(r.photoAuth, r.body)));
   router.post('/device/study-settings/photos/upload', send(r => service.upload(r.photoAuth, r.photoMetadata, r.body)));
   router.post('/device/study-settings/photos/exit-events',send(r=>exits.store(r.photoAuth,r.body)));
-  router.get('/schools/:schoolId/study-exit-events',send(r=>exits.list(r.photoClaims,r.params.schoolId,r.query.termId,r.query.classId,r.query.cursor)));
-  router.get('/schools/:schoolId/study-photos', send(r => service.list(r.photoClaims, r.params.schoolId, r.query.termId, r.query.classId, r.query.cursor)));
+  router.get('/schools/:schoolId/study-exit-events',send(r=>exits.list(r.photoClaims,r.params.schoolId,r.query.termId,r.query.classId,r.query.cursor,r.query.date)));
+  router.get('/schools/:schoolId/study-photos', send(r => service.list(r.photoClaims, r.params.schoolId, r.query.termId, r.query.classId, r.query.cursor,r.query.date)));
   router.get('/schools/:schoolId/study-photos/:photoId/image', async (req, res, next) => {
     try {
       if (req.query.download !== undefined && req.query.download !== '1') fail(400, 'INVALID_REQUEST');
-      const bytes = await service.image(req.photoClaims, req.params.schoolId, req.params.photoId, req.query.download === '1');
+      const bytes = await service.image(req.photoClaims, req.params.schoolId, req.params.photoId, req.query.download === '1', recordScope(req.query));
       res.set('Content-Type', 'image/jpeg');
       if (req.query.download === '1') res.set('Content-Disposition', `attachment; filename="study-${req.params.photoId}.jpg"`);
       res.send(bytes);
@@ -70,7 +76,7 @@ export function createNpepPhotoRouter({base, study, authenticate, rateLimits = t
   });
   router.post('/schools/:schoolId/study-photos/:photoId/delete', send(r => {
     if (Object.keys(r.body).length !== 1) fail(400, 'INVALID_REQUEST');
-    return service.remove(r.photoClaims, r.params.schoolId, r.params.photoId);
+    return service.remove(r.photoClaims, r.params.schoolId, r.params.photoId, recordScope(r.query));
   }));
   router.use((_r, _s, next) => next(new NpepError(404, 'NOT_FOUND')));
   router.use((e, req, res, _next) => {
