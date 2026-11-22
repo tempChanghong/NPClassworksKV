@@ -56,6 +56,7 @@ try {
         "tests/gradeTeachingPlans.integration.test.js",
         "tests/wholeClassRules.integration.test.js",
         "tests/npepSchoolStudyManagement.test.js",
+        "tests/studyDisplayHomework.integration.test.js",
         "tests/schoolOrganizationImport.test.js",
         "tests/schoolTeacherAllocation.test.js",
         "tests/classroomScreenManagement.integration.test.js",

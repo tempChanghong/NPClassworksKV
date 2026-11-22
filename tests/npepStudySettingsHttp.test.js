@@ -29,6 +29,7 @@ test('study settings HTTP contract enforces school/session authority, preview fr
     npepAudit:{create:async row=>audit.push(row)},
     $queryRaw:async(strings,...values)=>{
       const sql=strings.join('?');
+      if(sql.includes('FROM "SchoolManagementAuthority"')) return [];
       if(sql.includes('FROM "NpepStudySettingRequest"')) return requests.has(values[1])?[structuredClone(requests.get(values[1]))]:[];
       if(sql.includes('FROM "NpepStudySetting"')) return structuredClone(rows.filter(row=>row.schoolId===values[0] && row.termId===values[1]));
       return [{id:values[0]}];

@@ -15,7 +15,7 @@ export const noiseScheduleRepository = {
     // Lock only this school's active administrative classes; policy reads must not race a grade move.
     await tx.$queryRaw`SELECT id FROM "Workspace" WHERE "termId"=${termId} AND type='ADMIN_CLASS' AND "isActive"=true FOR SHARE`;
     const classes = await tx.workspace.findMany({where: {termId, type: 'ADMIN_CLASS', isActive: true},
-      select: {id: true, name: true, gradeId: true}, orderBy: {name: 'asc'}, take: 1001});
+      select: {id: true, name: true, code: true, gradeId: true}, orderBy: [{name: 'asc'}, {code: 'asc'}], take: 1001});
     if (classes.length > 1000 || grades.length > 1000) fail(409, 'SCOPE_TOO_LARGE');
     const ids = classes.map(c => c.id);
     const bindings = await tx.classroomScreenBinding.findMany({where: {schoolId, isActive: true, administrativeClassId: {in: ids}},

@@ -25,12 +25,12 @@ function displayContent(row) {
   if (submission) parts.push(`提交说明：\n${submission}`);
   return parts.filter(Boolean).join('\n\n');
 }
-export async function readStudyHomework(tx, current, date, repository = studySettingsRepository) {
-  const homework = current.effective.settings?.homework;
+export async function projectStudyHomework(tx, scope, homework, date, repository = studySettingsRepository, knownSources) {
   let items = [];
+  let sources = [];
   if (homework?.enabled) {
-    const ids = homework.sourceMode === 'SelectedClasses' ? homework.sourceClassIds : [current.scope.classId];
-    const sources = await repository.homeworkSources(tx, current.scope.schoolId, current.scope.termId, ids);
+    const ids = homework.sourceMode === 'SelectedClasses' ? homework.sourceClassIds : [scope.classId];
+    sources = knownSources ?? await repository.homeworkSources(tx, scope.schoolId, scope.termId, ids);
     const sourceById = new Map(sources.map(source => [source.id, source]));
     const where = {type: 'ASSIGNMENT', status: 'PUBLISHED', publishAt: {lte: new Date()},
       boardDate: new Date(`${date}T00:00:00Z`), targets: {some: {workspaceId: {in: [...sourceById.keys()]}}}};
@@ -52,10 +52,20 @@ export async function readStudyHomework(tx, current, date, repository = studySet
         .sort().map(id => ({id, name: sourceById.get(id).name})),
     })).filter(row => row.title.trim() || row.content.trim());
   }
-  const payload = {version: current.version, date, items};
+  return {sources, items};
+}
+
+export function studyHomeworkPayload(version, date, items) {
+  const payload = {version, date, items};
   if (!validateStudyDevice('homeworkSnapshot', payload)) fail(503, 'INVALID_HOMEWORK_CONTENT');
   const bytes = Buffer.from(JSON.stringify(payload));
   if (bytes.length > HOMEWORK_MAX_BYTES) fail(503, 'HOMEWORK_LIMIT_EXCEEDED');
+  return bytes;
+}
+
+export async function readStudyHomework(tx, current, date, repository = studySettingsRepository) {
+  const {items} = await projectStudyHomework(tx, current.scope, current.effective.settings?.homework, date, repository);
+  const bytes = studyHomeworkPayload(current.version, date, items);
   return {snapshotId: hash(bytes), bytes};
 }
 
