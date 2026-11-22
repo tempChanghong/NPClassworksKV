@@ -36,6 +36,7 @@ try {
         "--test",
         "--test-concurrency=1",
         "tests/npepDatabase.integration.test.js",
+        "tests/npepExamWorkbench.integration.test.js",
         ...(process.argv.includes('--npep') ? [] : ["tests/managementDatabase.integration.test.js",
         "tests/classRosterDatabase.integration.test.js",
         "tests/reviewBoundariesDatabase.integration.test.js",

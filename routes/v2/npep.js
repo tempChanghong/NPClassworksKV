@@ -61,9 +61,9 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
     const headerId = req.get('X-Request-Id');
     if (UUID.test(headerId || '')) req.npepRequestId = headerId;
     try {
-      req.npepVersion = /^\/(?:device\/runtime-(?:control-policy|status|operations(?:\/[^/]+\/(?:start|resolve))?|operation-events)|schools\/[^/]+\/devices\/[^/]+\/runtime-(?:status|operations(?:\/[^/]+\/cancel)?))\/?$/i.test(req.path) ? '0.4'
+      req.npepVersion = /^\/(?:device\/runtime-(?:control-policy|status|operations(?:\/[^/]+\/(?:start|resolve))?|operation-events)|schools\/[^/]+\/devices\/[^/]+\/runtime-(?:status|operations(?:\/[^/]+\/cancel|\/receipts\/[^/]+)?))\/?$/i.test(req.path) ? '0.4'
         : /^\/device\/(notifications|notification-receipts)\/?$/i.test(req.path) ? '0.2' : '0.1';
-      if (/^\/(?:device\/exam-plan(?:-status|s(?:\/[^/]+\/(?:grant|result))?)|schools\/[^/]+\/devices\/[^/]+\/exam-plans(?:\/[^/]+\/(?:start|cancel))?)\/?$/i.test(req.path)) req.npepVersion='0.5';
+      if (/^\/(?:device\/exam-plan(?:-status|s(?:\/[^/]+\/(?:grant|result))?)|schools\/[^/]+\/devices\/[^/]+\/exam-plans(?:\/receipts\/[^/]+|\/[^/]+(?:\/(?:cancel|start(?:\/receipts\/[^/]+)?))?)?)\/?$/i.test(req.path)) req.npepVersion='0.5';
       if (/^\/(?:device\/noise-exchange|screen\/noise(?:\/commands)?|schools\/[^/]+\/devices\/[^/]+\/noise)\/?$/i.test(req.path)) req.npepVersion = '0.6';
       if (/^\/schools\/[^/]+\/noise-schedules(?:\/preview)?\/?$/i.test(req.path)) req.npepVersion = '0.7';
       if (/^\/(?:device\/noise-schedule|screen\/noise-schedule(?:\/resume)?|schools\/[^/]+\/devices\/[^/]+\/noise-schedule)\/?$/i.test(req.path)) req.npepVersion = '0.7';
@@ -112,6 +112,7 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   };
   router.param('id', (req, _res, next, id) => next(UUID.test(id) ? undefined : new NpepError(400, 'INVALID_REQUEST')));
   router.param('operationId', (req, _res, next, id) => next(UUID.test(id) ? undefined : new NpepError(400, 'INVALID_REQUEST')));
+  router.param('receiptId', (req, _res, next, id) => next(UUID.test(id) ? undefined : new NpepError(400, 'INVALID_REQUEST')));
   router.param('bindingId', (req, _res, next, id) => next(OPAQUE_ID.test(id) ? undefined : new NpepError(400, 'INVALID_REQUEST')));
   router.param('classId', (req, _res, next, id) => next(OPAQUE_ID.test(id) ? undefined : new NpepError(400, 'INVALID_REQUEST')));
   router.param('deviceId', (req, _res, next, id) => next(UUID.test(id) ? undefined : new NpepError(400, 'INVALID_REQUEST')));
@@ -340,6 +341,12 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   router.post('/device/exam-plans/:operationId/grant', planBody('deviceRequest'), runtimeSend((req,auth)=>plans.grant(auth,req.params.operationId,req.body)));
   router.post('/device/exam-plans/:operationId/result', planBody('resultRequest'), runtimeSend((req,auth)=>plans.result(auth,req.params.operationId,req.body)));
   router.get('/schools/:schoolId/devices/:id/exam-plans', admin, noQuery, send(req=>plans.management(req.npepClaims,req.params.schoolId,req.params.id)));
+  router.get('/schools/:schoolId/devices/:id/exam-plans/receipts/:receiptId', admin, noQuery,
+    send(req=>plans.receipt(req.npepClaims,req.params.schoolId,req.params.id,req.params.receiptId)));
+  router.get('/schools/:schoolId/devices/:id/exam-plans/:operationId/start/receipts/:receiptId', admin, noQuery,
+    send(req=>plans.startReceipt(req.npepClaims,req.params.schoolId,req.params.id,req.params.operationId,req.params.receiptId)));
+  router.get('/schools/:schoolId/devices/:id/exam-plans/:operationId', admin, noQuery,
+    send(req=>plans.detail(req.npepClaims,req.params.schoolId,req.params.id,req.params.operationId)));
   router.post('/schools/:schoolId/devices/:id/exam-plans', admin, planBody('createRequest'), send(req=>plans.create(req.npepClaims,req.params.schoolId,req.params.id,req.body)));
   router.post('/schools/:schoolId/devices/:id/exam-plans/:operationId/start', admin, planBody('startRequest'), send(req=>plans.start(req.npepClaims,req.params.schoolId,req.params.id,req.params.operationId,req.body)));
   router.post('/schools/:schoolId/devices/:id/exam-plans/:operationId/cancel', admin, planBody('cancelRequest'), send(req=>plans.cancel(req.npepClaims,req.params.schoolId,req.params.id,req.params.operationId)));
@@ -350,6 +357,8 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   router.post('/device/runtime-operations/:operationId/resolve', runtimeBody('resolveRequest'), runtimeSend((req, auth) => runtime.resolve(auth, req.params.operationId, req.body)));
   router.get('/schools/:schoolId/devices/:id/runtime-status', admin, noQuery, send(req => runtime.managementStatus(req.npepClaims, req.params.schoolId, req.params.id)));
   router.get('/schools/:schoolId/devices/:id/runtime-operations', admin, noQuery, send(req => runtime.list(req.npepClaims, req.params.schoolId, req.params.id)));
+  router.get('/schools/:schoolId/devices/:id/runtime-operations/receipts/:receiptId', admin, noQuery,
+    send(req => runtime.receipt(req.npepClaims, req.params.schoolId, req.params.id, req.params.receiptId)));
   router.post('/schools/:schoolId/devices/:id/runtime-operations', admin, runtimeBody('createRequest'), send(req => runtime.create(req.npepClaims, req.params.schoolId, req.params.id, req.body)));
   router.post('/schools/:schoolId/devices/:id/runtime-operations/:operationId/cancel', admin, runtimeBody('cancelRequest'), send(req => runtime.cancel(req.npepClaims, req.params.schoolId, req.params.id, req.params.operationId)));
   router.post('/pairings', body('createPairing'), send(async req => {
