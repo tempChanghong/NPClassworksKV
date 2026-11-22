@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import bcrypt from 'bcrypt';
 import {hash} from '../../domain/npep/wire.js';
+import {updateClassroomScreenAccount} from '../../services/classroomScreenService.js';
 
 export async function verifyNoiseManagementDatabase(t, {fixture, request, prisma, req, activate, open, identity}) {
   const window = {start: '2026-10-04T19:00:00.000', end: '2026-10-04T20:00:00.000'};
@@ -100,6 +101,13 @@ export async function verifyNoiseManagementDatabase(t, {fixture, request, prisma
     await prisma.npepNoiseDevice.update({where: {deviceId: d.deviceId}, data: {data: expired}});
     assert.equal((await call('0.8', '/device/noise-management/authorize', {auth: d.auth,
       body: {...authorize, requestId: randomUUID()}})).error.code, 'MANAGEMENT_REQUIRED');
+    await prisma.npepNoiseDevice.update({where: {deviceId: d.deviceId}, data: {data: aggregate.data}});
+    assert.equal((await call('0.8', '/device/noise-management/authorize', {auth: d.auth,
+      body: {...authorize, requestId: randomUUID()}})).data.authorized, true);
+    await updateClassroomScreenAccount({managerAccountId: f.account.id, schoolId: f.school.id, bindingId: f.binding.id, pin: '916435'});
+    assert.equal((await call('0.8', '/device/noise-management/authorize', {auth: d.auth,
+      body: {...authorize, requestId: randomUUID()}})).error.code, 'MANAGEMENT_REQUIRED');
+    assert.equal((await request('/device/me', {auth: d.auth})).status, 200);
     assert.equal((await call('0.7', '/device/noise-schedule', {auth: d.auth,
       body: req({context, sequence: 2, status: {...scheduleStatus,
         reason: 'EXAM_PAUSED', window: null, sessionId: null}})})).status, 200);

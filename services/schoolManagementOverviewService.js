@@ -5,7 +5,7 @@ import {getStaffResponsibilityOverview} from "./staffResponsibilityService.js";
 import {retainedTermScreens} from "./termActivationReceipts.js";
 import {teacherScope} from "./schoolTeacherAccountsService.js";
 import {localProviderId} from "../domain/localAccount.js";
-import {classroomScreenDutyState} from "../domain/classroomScreenDuty.js";
+import {classroomScreenDutyState, currentBrowserHeartbeat} from "../domain/classroomScreenDuty.js";
 import {assertDeployment, readDeployment} from "../domain/npep/deployment.js";
 import {NpepError} from "../domain/npep/wire.js";
 
@@ -36,18 +36,22 @@ function seenAt(value, now) {
     return value instanceof Date && Number.isFinite(value.getTime()) && value.getTime() <= now.getTime() ? value : null;
 }
 
-function browserObservation(screen, now) {
+export function browserObservation(screen, now) {
     const legacyBinding = !screen.loginCode && Boolean(screen.deviceFingerprint);
     if (!legacyBinding && !screen.loginCode && !screen.activatedAt && !screen.lastHeartbeatAt)
         return noObservation("NOT_APPLICABLE");
-    const lastReportedAt = seenAt(screen.lastHeartbeatAt, now);
+    const current = currentBrowserHeartbeat(screen);
+    const lastReportedAt = seenAt(current, now);
     const activatedAt = seenAt(screen.activatedAt, now);
     if (!legacyBinding && !activatedAt) {
         return {state: screen.loginCode && !screen.activatedAt ? "AWAITING_LOGIN" : "UNKNOWN", lastReportedAt};
     }
-    if (!screen.lastHeartbeatAt || lastReportedAt && activatedAt && lastReportedAt < activatedAt)
+    if (screen.loginCode && !lastReportedAt && (screen.webLoginCredentialVersion != null
+        ? screen.webLoginCredentialVersion !== screen.credentialVersion : screen.credentialVersion > 1))
+        return noObservation("AWAITING_LOGIN");
+    if (current && !lastReportedAt) return noObservation("UNKNOWN");
+    if (!lastReportedAt || activatedAt && lastReportedAt < activatedAt)
         return {state: "AWAITING_HEARTBEAT", lastReportedAt};
-    if (!lastReportedAt) return noObservation("UNKNOWN");
     // Fingerprint-bound browser tokens predate the account activation timestamp.
     const dutyState = classroomScreenDutyState({...screen, activatedAt: activatedAt ?? lastReportedAt}, now.getTime());
     const runtime = screen.runtimeStatus;
@@ -102,7 +106,8 @@ async function readTerm(client, scope, term, deployment, now, includeCourseGroup
         client.classroomScreenBinding.findMany({
             where: {schoolId: scope.schoolId, administrativeClass: {termId: term.id, type: "ADMIN_CLASS", isActive: true}},
             select: {id: true, administrativeClassId: true, name: true, isActive: true, loginCode: true, deviceFingerprint: true, activatedAt: true,
-                lastHeartbeatAt: true, runtimeStatus: true, npepPrepared: true, npepPairingEnabled: true, npepBindingRevision: true},
+                lastHeartbeatAt: true, runtimeStatus: true, npepPrepared: true, npepPairingEnabled: true, npepBindingRevision: true,
+                credentialVersion: true, webLoginCredentialVersion: true, heartbeatBindingRevision: true, heartbeatCredentialVersion: true},
             orderBy: [{name: "asc"}, {id: "asc"}],
         }),
     ]);
@@ -223,7 +228,7 @@ export async function getSchoolManagementOverview({managerAccountId, schoolId, t
 }
 
 export async function getCurrentSchoolManagementOverview({managerAccountId, schoolId, staffActions = false,
-    teacherAccountActions = false, courseGroupActions = false, termPreparation = false, screenPlacement = false, deployment = readDeployment}) {
+    teacherAccountActions = false, courseGroupActions = false, termPreparation = false, screenPlacement = false, screenDuty = false, deployment = readDeployment}) {
     return prisma.$transaction(async client => {
         await assertSchoolManager(managerAccountId, schoolId, client);
         const [school, term] = await Promise.all([
@@ -247,6 +252,7 @@ export async function getCurrentSchoolManagementOverview({managerAccountId, scho
         const tasks = result.diagnostics.map(item => ({
             code: item.code, source: item.source, severity: item.severity, message: item.message,
             action: item.code === "ADMIN_CLASS_SUBJECT_WITHOUT_TEACHER" ? "OPEN_TEACHING"
+                : screenDuty && item.source === "SCREEN" && item.screenId && item.action === "OPEN_WEB" ? "OPEN_SCREEN_DUTY"
                 : courseGroupActions && item.code === "WALKING_SUBJECT_WITHOUT_GROUP" ? "OPEN_COURSE_GROUP_SOURCE"
                 : courseGroupActions && courseGroupIds.has(item.workspaceId) && ["COURSE_GROUP_WITHOUT_TEACHER", "MULTIPLE_PRIMARY_TEACHERS"].includes(item.code)
                     ? "OPEN_COURSE_GROUP_TEACHING"
@@ -261,6 +267,12 @@ export async function getCurrentSchoolManagementOverview({managerAccountId, scho
             subjectId: item.subjectId, screenId: item.screenId,
             targetTab: item.targetTab, lastReportedAt: item.lastReportedAt,
         }));
+        if (screenDuty) for (const screen of result.screens.filter(row => row.browser.state === "NOT_APPLICABLE")) {
+            const {classId, className, screenId, screenName} = screen;
+            tasks.push(diagnostic("SCREEN", "WARNING", "SCREEN_WEB_ACCOUNT_REQUIRED",
+                `${className} · ${screenName}：网页账号待配置`,
+                {classId, screenId, action: "OPEN_SCREEN_DUTY", targetTab: "screens"}));
+        }
         if (termPreparation) {
             for (const row of await retainedTermScreens(client, schoolId, term.id)) {
                 tasks.push(diagnostic("SCREEN", "WARNING", "TERM_SCREEN_RETAINED_ORIGINAL",

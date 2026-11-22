@@ -20,3 +20,10 @@ export function classroomScreenDutyState(binding, now = Date.now()) {
     if (!status.online || !status.realtimeConnected || status.pendingUploads > 0 || status.lastError) return "DEGRADED";
     return "ONLINE";
 }
+
+export function currentBrowserHeartbeat(row) {
+    return row.lastHeartbeatAt && (row.heartbeatBindingRevision === row.npepBindingRevision &&
+        row.heartbeatCredentialVersion === row.credentialVersion ||
+        row.heartbeatBindingRevision == null && row.npepBindingRevision === 1 && row.credentialVersion === 1)
+        ? row.lastHeartbeatAt : null;
+}

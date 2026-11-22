@@ -723,6 +723,10 @@ model ClassroomScreenBinding {
   activatedAt           DateTime? @db.Timestamptz(6)
   lastUsedAt            DateTime? @db.Timestamptz(6)
   lastHeartbeatAt       DateTime? @db.Timestamptz(6)
+  webLoginCredentialVersion Int?
+  firstWebLoginAt           DateTime?
+  heartbeatBindingRevision Float?
+  heartbeatCredentialVersion Int?
   runtimeStatus         Json?     @db.Json
   createdByAccountId    String    @db.VarChar(191)
   createdAt             DateTime  @default(now()) @db.Timestamptz(6)
@@ -1079,6 +1083,8 @@ model ClassroomScreenCommand {
   result             Json?     @db.Json
   deliveredAt        DateTime? @db.Timestamptz(6)
   acknowledgedAt     DateTime? @db.Timestamptz(6)
+  bindingRevision    Float?
+  credentialVersion  Int?
   expiresAt          DateTime  @db.Timestamptz(6)
   createdAt          DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt          DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
@@ -1088,6 +1094,16 @@ model ClassroomScreenCommand {
 
   @@index([screenBindingId, status, expiresAt])
   @@index([issuedByAccountId, createdAt])
+}
+
+model ClassroomScreenManagementReceipt {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  digest    String @db.Char(64)
+  result    Json   @db.JsonB
+
+  @@id([schoolId, requestId])
 }
 
 /// 班级大屏对通知当前版本的接收与展示回执，不跟踪个人学生阅读状态。

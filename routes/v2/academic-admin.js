@@ -40,6 +40,7 @@ import {commitSchoolOrganizationImport, getSchoolOrganizationImport, getSchoolOr
     previewSchoolOrganizationImport} from "../../services/schoolOrganizationImportService.js";
 import {commitTeacherAllocation, getTeacherAllocation, getTeacherAllocationReceipt,
     previewTeacherAllocation} from "../../services/schoolTeacherAllocationService.js";
+import {commitScreenDuty, getScreenDuty, getScreenDutyReceipt, previewScreenDuty} from "../../services/classroomScreenManagementService.js";
 import {commitGradeTeachingPlan, getGradeTeachingPlanReceipt, previewGradeTeachingPlan} from "../../services/gradeTeachingPlanService.js";
 import {commitCurrentCourseGroup, getCurrentCourseGroupReceipt, getCurrentCourseGroups, previewCurrentCourseGroup}
     from "../../services/currentCourseGroupsService.js";
@@ -619,6 +620,24 @@ router.post(allocationPath + "/preview", teacherAllocationOperation(previewTeach
 router.get(allocationPath + "/receipts/:requestId", teacherAllocationOperation(getTeacherAllocationReceipt));
 router.post(allocationPath, teacherAllocationOperation(commitTeacherAllocation));
 
+const screenDutyPath = "/schools/:schoolId/screen-duty";
+function screenDutyOperation(operation) {
+    return errors.catchAsync(async (req, res) => {
+        res.set("Cache-Control", "private, no-store");
+        res.vary("Authorization");
+        res.locals.auditMetadata = {};
+        const result = await operation({schoolId: req.params.schoolId, managerAccountId: res.locals.account.id,
+            bindingId: typeof req.query.bindingId === "string" ? req.query.bindingId : undefined,
+            requestId: req.params.requestId, actorToken: termActorToken(res), input: req.body});
+        if (operation === commitScreenDuty) res.locals.auditMetadata = result;
+        return res.json(errors.createSuccessResponse(result));
+    });
+}
+router.get(screenDutyPath, screenDutyOperation(getScreenDuty));
+router.post(screenDutyPath + "/preview", screenDutyOperation(previewScreenDuty));
+router.get(screenDutyPath + "/receipts/:requestId", screenDutyOperation(getScreenDutyReceipt));
+router.post(screenDutyPath, screenDutyOperation(commitScreenDuty));
+
 const currentTeachingPath = "/schools/:schoolId/current-term/administrative-classes/:classId/teaching-assignments";
 function currentClassOperation(operation, courseGroup = false) {
     return errors.catchAsync(async (req, res) => {
@@ -651,6 +670,7 @@ router.get("/schools/:schoolId/management-overview/current", errors.catchAsync(a
         courseGroupActions: req.query.courseGroupActions === "1",
         termPreparation: req.query.termPreparation === "1",
         screenPlacement: req.query.screenPlacement === "1",
+        screenDuty: req.query.screenDuty === "1",
     });
     return res.json(errors.createSuccessResponse(overview));
 }));

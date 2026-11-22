@@ -50,8 +50,8 @@ function publicScreenBinding(binding) {
     return safeBinding;
 }
 
-function withScreenDestination(managerAccountId, schoolId, administrativeClassId, write) {
-    return prisma.$transaction(async tx => {
+function withScreenDestination(managerAccountId, schoolId, administrativeClassId, write, transaction = null) {
+    const execute = async tx => {
         // School-level term activation reads the complete binding set under this same lock.
         await lockSchoolManagement(tx, managerAccountId, schoolId);
         if (administrativeClassId === undefined) return write(tx);
@@ -65,7 +65,8 @@ function withScreenDestination(managerAccountId, schoolId, administrativeClassId
             AND "termId" = ${term.id} AND type = 'ADMIN_CLASS' AND "isActive" FOR SHARE`;
         if (!room) throw screenError("行政班不存在或不属于该学校", "SCREEN_ADMIN_CLASS_INVALID", 422);
         return write(tx);
-    });
+    };
+    return transaction ? execute(transaction) : prisma.$transaction(execute);
 }
 
 async function registerLoginFailure(binding) {
@@ -92,6 +93,7 @@ async function withVerifiedScreen(binding, action) {
         await tx.$queryRaw`SELECT "id" FROM "ClassroomScreenBinding" WHERE "id" = ${binding.id} FOR UPDATE`;
         const current = await tx.classroomScreenBinding.findUnique({where: {id: binding.id}, include: screenInclude});
         if (!current || !current.isActive || current.credentialVersion !== binding.credentialVersion
+            || current.npepBindingRevision !== binding.npepBindingRevision
             || current.pinHash !== binding.pinHash || current.tokenHash !== binding.tokenHash
             || current.loginCode !== binding.loginCode || current.administrativeClassId !== binding.administrativeClassId) {
             throw screenError("大屏凭据已变更，请重新登录", "SCREEN_LOGIN_FAILED", 401);
@@ -103,6 +105,14 @@ async function withVerifiedScreen(binding, action) {
     });
 }
 
+export function withCurrentClassroomScreen(binding, action) {
+    return withVerifiedScreen(binding, (tx, current) => {
+        if (!current.administrativeClass.isActive || current.administrativeClass.term.status !== "ACTIVE")
+            throw screenError("大屏绑定的班级或学期已停用", "SCREEN_BINDING_INACTIVE", 409);
+        return action(tx, current);
+    });
+}
+
 export async function createClassroomScreenAccount({
     managerAccountId,
     schoolId,
@@ -110,8 +120,9 @@ export async function createClassroomScreenAccount({
     loginCode,
     pin,
     name,
-}) {
-    await assertSchoolManager(managerAccountId, schoolId);
+}, transaction = null) {
+    const client = transaction ?? prisma;
+    await assertSchoolManager(managerAccountId, schoolId, client);
     const cleanLoginCode = normalizeScreenLoginCode(loginCode);
     const cleanName = cleanText(name);
     if (!validateScreenLoginCode(cleanLoginCode)) {
@@ -123,7 +134,7 @@ export async function createClassroomScreenAccount({
     if (!cleanName || cleanName.length > 191) {
         throw screenError("大屏名称不能为空且不能超过191个字符", "SCREEN_NAME_INVALID", 422);
     }
-    const existing = await prisma.classroomScreenBinding.findUnique({
+    const existing = await client.classroomScreenBinding.findUnique({
         where: {schoolId_loginCode: {schoolId, loginCode: cleanLoginCode}},
     });
     if (existing) throw screenError("该大屏账号已存在", "SCREEN_LOGIN_CODE_EXISTS", 409);
@@ -140,7 +151,7 @@ export async function createClassroomScreenAccount({
             createdByAccountId: managerAccountId,
         },
         include: screenInclude,
-    }));
+    }), transaction);
     return publicScreenBinding(binding);
 }
 
@@ -150,8 +161,9 @@ export async function configureClassroomScreenAccount({
     bindingId,
     loginCode,
     pin,
-}) {
-    await assertSchoolManager(managerAccountId, schoolId);
+}, transaction = null) {
+    const client = transaction ?? prisma;
+    await assertSchoolManager(managerAccountId, schoolId, client);
     const cleanLoginCode = normalizeScreenLoginCode(loginCode);
     if (!validateScreenLoginCode(cleanLoginCode)) {
         throw screenError("大屏账号需为3至32位字母、数字、点、横线或下划线", "SCREEN_LOGIN_CODE_INVALID", 422);
@@ -159,25 +171,7 @@ export async function configureClassroomScreenAccount({
     if (!validateScreenPin(pin)) {
         throw screenError("大屏 PIN 需为4至8位数字", "SCREEN_PIN_INVALID", 422);
     }
-    const binding = await prisma.classroomScreenBinding.findFirst({where: {id: bindingId, schoolId}});
-    if (!binding) throw screenError("大屏绑定不存在", "SCREEN_BINDING_NOT_FOUND", 404);
-    const duplicate = await prisma.classroomScreenBinding.findFirst({
-        where: {schoolId, loginCode: cleanLoginCode, NOT: {id: bindingId}},
-    });
-    if (duplicate) throw screenError("该大屏账号已存在", "SCREEN_LOGIN_CODE_EXISTS", 409);
-    const updated = await prisma.classroomScreenBinding.update({
-        where: {id: bindingId},
-        data: {
-            loginCode: cleanLoginCode,
-            pinHash: await bcrypt.hash(pin, BCRYPT_ROUNDS),
-            credentialVersion: {increment: 1},
-            tokenHash: tokenHash(randomBytes(32).toString("base64url")),
-            loginFailures: 0,
-            lockedUntil: null,
-        },
-        include: screenInclude,
-    });
-    return publicScreenBinding(updated);
+    return updateClassroomScreenAccount({managerAccountId, schoolId, bindingId, loginCode: cleanLoginCode, pin}, transaction);
 }
 
 export async function updateClassroomScreenAccount({
@@ -189,9 +183,10 @@ export async function updateClassroomScreenAccount({
     pin,
     name,
     isActive,
-}) {
-    await assertSchoolManager(managerAccountId, schoolId);
-    const binding = await prisma.classroomScreenBinding.findFirst({where: {id: bindingId, schoolId}});
+}, transaction = null) {
+    const client = transaction ?? prisma;
+    await assertSchoolManager(managerAccountId, schoolId, client);
+    const binding = await client.classroomScreenBinding.findFirst({where: {id: bindingId, schoolId}});
     if (!binding) throw screenError("大屏绑定不存在", "SCREEN_BINDING_NOT_FOUND", 404);
 
     const data = {};
@@ -203,7 +198,7 @@ export async function updateClassroomScreenAccount({
         if (!validateScreenLoginCode(cleanLoginCode)) {
             throw screenError("大屏账号需为3至32位字母、数字、点、横线或下划线", "SCREEN_LOGIN_CODE_INVALID", 422);
         }
-        const duplicate = await prisma.classroomScreenBinding.findFirst({
+        const duplicate = await client.classroomScreenBinding.findFirst({
             where: {schoolId, loginCode: cleanLoginCode, NOT: {id: bindingId}},
         });
         if (duplicate) throw screenError("该大屏账号已存在", "SCREEN_LOGIN_CODE_EXISTS", 409);
@@ -233,27 +228,27 @@ export async function updateClassroomScreenAccount({
             || (data.administrativeClassId !== undefined && data.administrativeClassId !== current.administrativeClassId))
             Object.assign(data, rotateClassroomScreenCredential());
         return tx.classroomScreenBinding.update({where: {id: bindingId, schoolId}, data, include: screenInclude});
-    });
+    }, transaction);
     return publicScreenBinding(updated);
 }
 
-export async function resetClassroomScreenDevice({managerAccountId, schoolId, bindingId}) {
-    await assertSchoolManager(managerAccountId, schoolId);
-    const binding = await prisma.classroomScreenBinding.findFirst({where: {id: bindingId, schoolId}});
-    if (!binding) throw screenError("大屏绑定不存在", "SCREEN_BINDING_NOT_FOUND", 404);
-    const updated = await prisma.classroomScreenBinding.update({
-        where: {id: bindingId},
-        data: {
-            deviceFingerprint: null,
-            tokenHash: tokenHash(randomBytes(32).toString("base64url")),
-            activatedAt: null,
-            lastUsedAt: null,
-            loginFailures: 0,
-            lockedUntil: null,
-            credentialVersion: {increment: 1},
-        },
-        include: screenInclude,
-    });
+export async function resetClassroomScreenDevice({managerAccountId, schoolId, bindingId}, transaction = null) {
+    const updated = await withScreenDestination(managerAccountId, schoolId, undefined, async tx => {
+        const binding = await tx.classroomScreenBinding.findFirst({where: {id: bindingId, schoolId}});
+        if (!binding) throw screenError("大屏绑定不存在", "SCREEN_BINDING_NOT_FOUND", 404);
+        return tx.classroomScreenBinding.update({
+            where: {id: bindingId, schoolId},
+            data: {
+                deviceFingerprint: null,
+                ...rotateClassroomScreenCredential(),
+                activatedAt: null,
+                lastUsedAt: null,
+                loginFailures: 0,
+                lockedUntil: null,
+            },
+            include: screenInclude,
+        });
+    }, transaction);
     return publicScreenBinding(updated);
 }
 
@@ -296,6 +291,7 @@ export async function loginClassroomScreen({schoolCode, loginCode, pin, deviceFi
         if (current.deviceFingerprint && current.deviceFingerprint !== cleanFingerprint) {
             throw screenError("该大屏账号已绑定其他设备", "SCREEN_DEVICE_MISMATCH", 409);
         }
+        const now = new Date();
         return tx.classroomScreenBinding.update({
             where: {id: binding.id},
             data: {
@@ -303,8 +299,10 @@ export async function loginClassroomScreen({schoolCode, loginCode, pin, deviceFi
                 tokenHash: tokenHash(rawToken),
                 loginFailures: 0,
                 lockedUntil: null,
-                activatedAt: current.activatedAt || new Date(),
-                lastUsedAt: new Date(),
+                activatedAt: current.activatedAt ?? now,
+                firstWebLoginAt: current.firstWebLoginAt ?? now,
+                webLoginCredentialVersion: current.credentialVersion,
+                lastUsedAt: now,
             },
             include: screenInclude,
         });

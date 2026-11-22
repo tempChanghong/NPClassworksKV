@@ -6,8 +6,9 @@ const errorHandler = (err, req, res, next) => {
         return next(err);
     }
     // An invalid JSON body can be attached to a parser error before it reaches the router.
-    const sensitive = /\/teacher-allocation(?:[/?]|$)/.test(req.originalUrl ?? "");
-    if (sensitive) console.error("Teacher allocation failed", {name: err.name, status: err.statusCode ?? err.status});
+    const screenDuty = /\/screen-duty(?:[/?]|$)/.test(req.originalUrl ?? "");
+    const sensitive = screenDuty || /\/teacher-allocation(?:[/?]|$)/.test(req.originalUrl ?? "");
+    if (sensitive) console.error("Protected school operation failed", {name: err.name, status: err.statusCode ?? err.status});
     else console.error(err);
 
     try {
@@ -18,8 +19,9 @@ const errorHandler = (err, req, res, next) => {
         }
         // 提取错误信息
         const statusCode = err.statusCode || err.status || 500;
-        const controlled = typeof err.code === "string" && /^(TEACHER_|SCHOOL_|AUTH_)/.test(err.code);
-        const message = sensitive && !controlled ? (statusCode < 500 ? "请求格式无效" : "教师分配服务暂不可用") : err.message || "服务器错误";
+        const controlled = typeof err.code === "string" && /^(TEACHER_|SCREEN_|SCHOOL_|AUTH_)/.test(err.code);
+        const message = sensitive && !controlled ? (statusCode < 500 ? "请求格式无效" :
+            screenDuty ? "大屏管理服务暂不可用" : "教师分配服务暂不可用") : err.message || "服务器错误";
         const details = !sensitive && err.details || null;
         const code = err.code || undefined;
 
