@@ -7,8 +7,8 @@ import {writeAuditLog} from "./auditLogService.js";
 import {prisma} from "../utils/prisma.js";
 import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
 import {
+    courseGroupSourceScope,
     normalizeSourceClassIds,
-    normalizeSubjectRules,
     normalizeWorkspaceCode,
     validateAdministrativeClassFields,
     validateCourseGroupFields,
@@ -54,22 +54,12 @@ async function requireAdministrativeClass(client, schoolId, classId) {
     return administrativeClass;
 }
 
-async function validateSubjects(client, schoolId, subjectIds) {
-    const subjects = await client.subject.findMany({where: {schoolId, id: {in: subjectIds}}});
-    if (subjects.length !== new Set(subjectIds).size) {
-        throw structureError("授课规则包含不属于该学校的科目", "SUBJECT_INVALID");
-    }
-    return subjects;
-}
-
 async function validateCourseGroupSources(client, {schoolId, termId, gradeId, subjectId, sourceClassIds}) {
     const ids = normalizeSourceClassIds(sourceClassIds);
     const sourceClasses = await client.workspace.findMany({
         where: {
             id: {in: ids},
-            termId,
-            gradeId,
-            type: "ADMIN_CLASS",
+            ...courseGroupSourceScope({termId, gradeId}),
             term: {schoolId},
         },
         include: {subjectRules: true},
@@ -734,65 +724,6 @@ export async function maintainCurrentClass({managerAccountId, schoolId, termId, 
             requestPath: termScope ? `/api/v2/admin/schools/${schoolId}/academic-terms/${termId}/structure/classes/${classId}/maintenance`
                 : `/api/v2/admin/schools/${schoolId}/current-term/administrative-classes/maintenance/${classId}`}, tx);
         return {schoolId, administrativeClass: maintenanceClass(updated), ...(termScope ? {scopeVersion: scope.scopeVersion} : {})};
-    });
-}
-
-export async function replaceAdministrativeClassSubjectRules({
-    managerAccountId,
-    schoolId,
-    administrativeClassId,
-    subjectRules,
-    removeConflictingSources = false,
-    expectedUpdatedAt,
-}) {
-    await assertSchoolManager(managerAccountId, schoolId);
-    const normalized = normalizeSubjectRules(subjectRules);
-    if (!normalized.valid) {
-        throw structureError("行政班授课规则无效", "SUBJECT_RULES_INVALID", 422, {errors: normalized.errors});
-    }
-    const walkingSubjectIds = new Set(normalized.rules
-        .filter((item) => item.deliveryMode === "COURSE_GROUP")
-        .map((item) => item.subjectId));
-    return prisma.$transaction(async (tx) => {
-        await lockSchoolManagement(tx, managerAccountId, schoolId);
-        const administrativeClass = await requireAdministrativeClass(tx, schoolId, administrativeClassId);
-        await validateSubjects(tx, schoolId, normalized.rules.map((item) => item.subjectId));
-        const conflictingSources = await tx.workspaceSourceClass.findMany({
-            where: {
-                administrativeClassId,
-                workspace: {
-                    type: "COURSE_GROUP",
-                    ...(walkingSubjectIds.size > 0 ? {subjectId: {notIn: [...walkingSubjectIds]}} : {}),
-                },
-            },
-            include: {workspace: {select: {id: true, code: true, name: true, subjectId: true}}},
-        });
-        if (conflictingSources.length && !removeConflictingSources) {
-            throw structureError("新的授课规则与现有走班来源关系冲突", "SUBJECT_RULE_SOURCE_CONFLICT", 409,
-                {courseGroups: conflictingSources.map((item) => item.workspace)});
-        }
-        await updateVersionedRecord({
-            client: tx,
-            model: "workspace",
-            id: administrativeClass.id,
-            expectedUpdatedAt,
-            data: {updatedAt: new Date()},
-        });
-        if (conflictingSources.length) {
-            await tx.workspaceSourceClass.deleteMany({
-                where: {
-                    administrativeClassId,
-                    workspaceId: {in: conflictingSources.map((item) => item.workspaceId)},
-                },
-            });
-        }
-        await tx.administrativeClassSubject.deleteMany({where: {administrativeClassId}});
-        if (normalized.rules.length) {
-            await tx.administrativeClassSubject.createMany({
-                data: normalized.rules.map((rule) => ({administrativeClassId, ...rule})),
-            });
-        }
-        return requireAdministrativeClass(tx, schoolId, administrativeClass.id);
     });
 }
 

@@ -56,6 +56,7 @@ import errorHandler from "../middleware/errorHandler.js";
 import {prisma} from "../utils/prisma.js";
 import {generateTokenPair} from "../utils/jwt.js";
 import {localProviderId} from "../domain/localAccount.js";
+import {saveFullClassRules} from "./fixtures/classSubjectRuleRequests.js";
 
 const enabled = process.env.RUN_DATABASE_TESTS === "true";
 const skip = enabled ? false : "需要 RUN_DATABASE_TESTS=true 与隔离数据库";
@@ -1164,10 +1165,11 @@ test("a legacy full rules save after preview makes the plan stale instead of ove
     const before = await wholeSnapshot(f);
 
     // 旧网页做一次全量规则保存（会把 A1 的来源关系一起清掉），它自己也要过学校锁。
-    data(await call(f.adminToken, "PUT", legacyRulesPath(f.school.id, f.class71.id), {
-        subjectRules: [{subjectId: f.math.id, deliveryMode: "ADMIN_CLASS", isCompulsory: true}],
-        removeConflictingSources: true,
-    }));
+    await saveFullClassRules({
+        request: async (method, path, body) => data(await call(f.adminToken, method, path, body)),
+        path: legacyRulesPath(f.school.id, f.class71.id), termId: f.term.id,
+        changes: [{subjectId: f.math.id, mode: "ADMIN_CLASS", compulsory: true}],
+    });
 
     // commit() 返回的是 HTTP 信封，状态在 data 里；这里用 expectNotApplied 解包后再看 state。
     const stale = expectNotApplied(await commit(f, body, {

@@ -88,3 +88,7 @@ export function validateSubjectFields({code, name, category, sortOrder}) {
     }
     return errors;
 }
+
+export function courseGroupSourceScope({termId, gradeId}) {
+    return {type: "ADMIN_CLASS", termId, gradeId};
+}

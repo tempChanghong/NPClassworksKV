@@ -11,9 +11,10 @@ import {
 } from "../services/currentSubjectSetupService.js";
 import {
     createManagedCourseGroup,
-    replaceAdministrativeClassSubjectRules,
     updateManagedCourseGroup,
 } from "../services/academicStructureManagementService.js";
+import {getClassSubjectRules, previewClassSubjectRules, saveClassSubjectRules} from "../services/classSubjectRulesService.js";
+import {classRuleDraft, confirmedClassRules} from "./fixtures/classSubjectRuleRequests.js";
 import {getCurrentSchoolManagementOverview} from "../services/schoolManagementOverviewService.js";
 import {assertCanReadWorkspace} from "../services/publicationAuthorizationService.js";
 import {localProviderId} from "../domain/localAccount.js";
@@ -496,15 +497,16 @@ test("current subject setup", {skip: !enabled}, async (t) => {
         assert.equal(cellOf(view, seven.id, chemistry.id).state, "ADD");
 
         // The old page replaces the whole rule set of the same class.
-        await replaceAdministrativeClassSubjectRules({
-            managerAccountId: f.account.id,
-            schoolId: f.school.id,
-            administrativeClassId: eight.id,
-            subjectRules: [
-                {subjectId: math.id, deliveryMode: "ADMIN_CLASS"},
-                {subjectId: physics.id, deliveryMode: "ADMIN_CLASS"},
-            ],
+        const args = {managerAccountId: f.account.id, schoolId: f.school.id, classId: eight.id, termId: term.id};
+        const inputRules = classRuleDraft(await getClassSubjectRules(args), [
+            {subjectId: math.id, mode: "ADMIN_CLASS", compulsory: true},
+            {subjectId: physics.id, mode: "ADMIN_CLASS", compulsory: true},
+        ]);
+        const previewed = await previewClassSubjectRules({...args, input: inputRules});
+        const saved = await saveClassSubjectRules({
+            ...args, input: confirmedClassRules(inputRules, previewed),
         });
+        assert.equal(saved.state, "APPLIED");
         assert.ok(await ruleFor(eight.id, physics.id), "旧网页写入应已生效");
 
         const stale = assertRows(
@@ -685,10 +687,11 @@ test("current subject setup", {skip: !enabled}, async (t) => {
         const grade = await makeGrade(term);
         const seven = await makeAdminClass(term, grade, {code: "C7", name: "高一7班"});
         const math = await makeSubject(f, {code: "MATH", name: "数学"});
-        // What the old editor loaded into its form, before anything else ran.
-        const staleToken = (await prisma.workspace.findUnique({
-            where: {id: seven.id}, select: {updatedAt: true},
-        })).updatedAt;
+        const chemistry = await makeSubject(f, {code: "CHEM", name: "化学"});
+        const args = {managerAccountId: f.account.id, schoolId: f.school.id, classId: seven.id, termId: term.id};
+        const draft = classRuleDraft(await getClassSubjectRules(args), [{subjectId: chemistry.id, mode: "ADMIN_CLASS", compulsory: false}]);
+        const previewed = await previewClassSubjectRules({...args, input: draft});
+        assert.equal(previewed.canApply, true);
 
         const view = assertRows(await preview(f, seven.id, {
             termId: term.id, targets: [{classId: seven.id, subjectId: math.id}],
@@ -700,15 +703,9 @@ test("current subject setup", {skip: !enabled}, async (t) => {
         });
         assert.equal(applied.state, "APPLIED");
 
-        const staleSave = await rejectionOf(() => replaceAdministrativeClassSubjectRules({
-            managerAccountId: f.account.id,
-            schoolId: f.school.id,
-            administrativeClassId: seven.id,
-            subjectRules: [{subjectId: math.id, deliveryMode: "ADMIN_CLASS"}],
-            expectedUpdatedAt: staleToken,
-        }));
-        assert.equal(statusOf(staleSave), 409, "旧快照的全量保存必须被判为版本冲突");
-        assert.equal(staleSave.code, "ORGANIZATION_VERSION_CONFLICT");
+        const staleSave = await saveClassSubjectRules({...args, input: confirmedClassRules(draft, previewed)});
+        assert.equal(staleSave.state, "STALE", "旧快照的全量保存必须被判为版本冲突");
+        assert.equal(await ruleFor(seven.id, chemistry.id), null);
         assert.ok(await ruleFor(seven.id, math.id), "增量新增的规则不得被旧快照覆盖");
     });
 
@@ -723,12 +720,7 @@ test("current subject setup", {skip: !enabled}, async (t) => {
         const grade = await makeGrade(term);
         const source = await makeAdminClass(term, grade, {code: "C7", name: "高一7班"});
         const math = await makeSubject(f, {code: "MATH", name: "数学"});
-        await replaceAdministrativeClassSubjectRules({
-            managerAccountId: f.account.id,
-            schoolId: f.school.id,
-            administrativeClassId: source.id,
-            subjectRules: [{subjectId: math.id, deliveryMode: "COURSE_GROUP"}],
-        });
+        await makeRule(source, math, {deliveryMode: "COURSE_GROUP", isCompulsory: false});
 
         // Creating a course group with a code that appears during the wait. The
         // code keeps a literal lower-case prefix, so the normalized spelling can

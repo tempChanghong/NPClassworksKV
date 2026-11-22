@@ -74,7 +74,6 @@ import {
     listManagedSubjects,
     getWorkspaceChangeImpact,
     getManagedAcademicStructure,
-    replaceAdministrativeClassSubjectRules,
     updateManagedAdministrativeClass,
     updateManagedCourseGroup,
     updateManagedGrade,
@@ -112,6 +111,8 @@ import {
 } from "../../services/staffResponsibilityService.js";
 import {getStaffResponsibilityPolicy, getStaffResponsibilityPolicyReceipt, previewStaffResponsibilityPolicy,
     saveStaffResponsibilityPolicy} from "../../services/staffResponsibilityPolicyService.js";
+import {getClassSubjectRules, getClassSubjectRuleReceipt, previewClassSubjectRules, saveClassSubjectRules}
+    from "../../services/classSubjectRulesService.js";
 import {getCurrentStaffResponsibilities, previewCurrentStaffResponsibilities, commitCurrentStaffResponsibilities}
     from "../../services/currentStaffResponsibilitiesService.js";
 import {getCurrentSchoolManagementOverview, getSchoolManagementOverview, schoolManagementAdminUrl} from "../../services/schoolManagementOverviewService.js";
@@ -808,17 +809,26 @@ router.delete("/schools/:schoolId/teaching-assignments/:assignmentId", errors.ca
     return res.json(errors.createSuccessResponse(result, "任课关系已移除"));
 }));
 
-router.put("/schools/:schoolId/administrative-classes/:classId/subject-rules", errors.catchAsync(async (req, res) => {
-    const administrativeClass = await replaceAdministrativeClassSubjectRules({
-        managerAccountId: res.locals.account.id,
-        schoolId: req.params.schoolId,
-        administrativeClassId: req.params.classId,
-        subjectRules: req.body?.subjectRules,
-        removeConflictingSources: req.body?.removeConflictingSources === true,
-        expectedUpdatedAt: req.body?.expectedUpdatedAt,
+const classSubjectRulesPath = "/schools/:schoolId/administrative-classes/:classId/subject-rules";
+function classSubjectRulesOperation(operation) {
+    return errors.catchAsync(async (req, res) => {
+        res.set("Cache-Control", "private, no-store");
+        res.vary("Authorization");
+        const result = await operation({managerAccountId: res.locals.account.id, actorToken: termActorToken(res),
+            ...req.params, termId: req.query.termId, input: req.body});
+        if (operation === previewClassSubjectRules || operation === saveClassSubjectRules) {
+            res.locals.auditSuccess = result.state === "READY" || result.state === "APPLIED";
+            res.locals.auditEntity = {entityType: "WORKSPACE", entityId: result.current.classroom.id};
+            res.locals.auditMetadata = {termId: result.current.term.id, classId: result.current.classroom.id, state: result.state,
+                ...(operation === saveClassSubjectRules && {requestId: req.body.requestId})};
+        }
+        return res.json(errors.createSuccessResponse(result));
     });
-    return res.json(errors.createSuccessResponse(administrativeClass, "行政班授课规则已更新"));
-}));
+}
+router.get(classSubjectRulesPath, classSubjectRulesOperation(getClassSubjectRules));
+router.post(classSubjectRulesPath + "/preview", classSubjectRulesOperation(previewClassSubjectRules));
+router.put(classSubjectRulesPath, classSubjectRulesOperation(saveClassSubjectRules));
+router.get(classSubjectRulesPath + "/receipts/:requestId", classSubjectRulesOperation(getClassSubjectRuleReceipt));
 
 router.post("/schools/:schoolId/course-groups", errors.catchAsync(async (req, res) => {
     const courseGroup = await createManagedCourseGroup({

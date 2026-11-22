@@ -54,6 +54,7 @@ try {
         "tests/termActivation.integration.test.js",
         "tests/termScreenPlacement.integration.test.js",
         "tests/gradeTeachingPlans.integration.test.js",
+        "tests/wholeClassRules.integration.test.js",
         "tests/npepSchoolStudyManagement.test.js",
         "tests/schoolOrganizationImport.test.js",
         "tests/schoolTeacherAllocation.test.js",

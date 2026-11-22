@@ -40,6 +40,7 @@ import errorHandler from "../middleware/errorHandler.js";
 import {prisma} from "../utils/prisma.js";
 import {generateTokenPair} from "../utils/jwt.js";
 import {localProviderId} from "../domain/localAccount.js";
+import {saveFullClassRules} from "./fixtures/classSubjectRuleRequests.js";
 
 const enabled = process.env.RUN_DATABASE_TESTS === "true";
 const skip = enabled ? false : "需要 RUN_DATABASE_TESTS=true 与隔离数据库";
@@ -771,10 +772,11 @@ test("a legacy web edit inside the previewed scope makes the commit stale", asyn
     const {preview, commit} = await prepare(f, body);
     assert.equal(preview.canApply, true);
 
-    data(await call(f.adminToken, "PUT", legacyRulesPath(f.school.id, f.class8.id), {
-        subjectRules: [{subjectId: f.math.id, deliveryMode: "ADMIN_CLASS", isCompulsory: false}],
-        removeConflictingSources: false,
-    }));
+    await saveFullClassRules({
+        request: async (method, path, body) => data(await call(f.adminToken, method, path, body)),
+        path: legacyRulesPath(f.school.id, f.class8.id), termId: f.term.id,
+        changes: [{subjectId: f.math.id, mode: "ADMIN_CLASS", compulsory: false}],
+    });
     const afterLegacy = await termSnapshot(f.school, f.term.id);
 
     const value = data(await commitOf(f, {...body, ...commit}));
