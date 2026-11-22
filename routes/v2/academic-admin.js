@@ -1,4 +1,5 @@
 import {Router} from "express";
+import scopedTermStructure from "./scoped-term-structure.js";
 import {getManagedClassRoster, replaceClassRoster, rosterRevision} from "../../services/classroomToolsService.js";
 import {readFileSync} from "node:fs";
 import {jwtAuth} from "../../middleware/jwt-auth.js";
@@ -139,6 +140,7 @@ router.use(createAuditMiddleware({
     actorType: "ACCOUNT",
     actorResolver: (_req, res) => ({accountId: res.locals.account?.id}),
 }));
+router.use("/schools/:schoolId/academic-terms/:termId/structure", scopedTermStructure);
 
 const rosterPath = "/schools/:schoolId/administrative-classes/:classId/students";
 router.all(rosterPath, (_req, res, next) => {

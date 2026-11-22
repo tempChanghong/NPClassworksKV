@@ -2,6 +2,7 @@ import {historicalPublicationTargets} from "./courseGroupPublicationHistory.js";
 import {workspaceIdentityConflict} from "../domain/workspaceIdentity.js";
 import {createHash} from "node:crypto";
 import {lockSchoolManagement} from "./schoolOwnerPolicy.js";
+import {assertScopedTerm, readScopedTerm} from "./scopedTermStructure.js";
 import {writeAuditLog} from "./auditLogService.js";
 import {prisma} from "../utils/prisma.js";
 import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
@@ -138,8 +139,10 @@ export async function createManagedGrade({managerAccountId, schoolId, termId, ..
 }
 
 const gradeCreationDigest = (termId, code, name) => createHash("sha256").update(JSON.stringify([termId, code, name])).digest("hex");
+const scopedGradeDigest = (termId, {code, name, sortOrder}) =>
+    createHash("sha256").update(JSON.stringify(["scoped", termId, code, name, sortOrder])).digest("hex");
 
-async function currentGradeCreation(tx, {managerAccountId, schoolId, termId, requestId}) {
+async function currentGradeCreation(tx, {managerAccountId, schoolId, termId, requestId, termScope}, reading = false) {
     await lockSchoolManagement(tx, managerAccountId, schoolId);
     if (typeof requestId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId) ||
         typeof termId !== "string" || !termId.trim() || termId.length > 191) {
@@ -148,7 +151,13 @@ async function currentGradeCreation(tx, {managerAccountId, schoolId, termId, req
     const [receipt] = await tx.$queryRaw`SELECT "actorId", "termId", digest, "gradeId" FROM "CurrentGradeCreation"
         WHERE "schoolId" = ${schoolId} AND "requestId" = ${requestId}::uuid`;
     if (receipt && (receipt.actorId !== managerAccountId || receipt.termId !== termId)) {
+        if (reading && termScope) return null;
         throw structureError("此请求已用于其他年级创建操作", "GRADE_CREATION_REQUEST_CONFLICT", 409);
+    }
+    if (termScope) {
+        if (reading || receipt) await readScopedTerm(tx, schoolId, termId);
+        else await assertScopedTerm(tx, schoolId, termId, termScope);
+        return receipt;
     }
     const terms = await tx.$queryRaw`SELECT id FROM "AcademicTerm" WHERE "schoolId" = ${schoolId} AND status = 'ACTIVE' FOR SHARE`;
     if (terms.length !== 1 || terms[0].id !== termId) {
@@ -167,29 +176,38 @@ async function confirmedGrade(tx, receipt) {
 
 export async function getCurrentGradeCreationResult(args) {
     return prisma.$transaction(async tx => {
-        const receipt = await currentGradeCreation(tx, args);
-        return receipt ? confirmedGrade(tx, receipt) : null;
+        const receipt = await currentGradeCreation(tx, args, true);
+        if (!receipt) return null;
+        return args.termScope
+            ? tx.grade.findFirst({where: {id: receipt.gradeId, termId: args.termId}})
+            : confirmedGrade(tx, receipt);
     });
 }
 
 export async function createCurrentGrade(args) {
-    const {managerAccountId, schoolId, termId, requestId, code, name, clientIp, userAgent} = args;
+    const {managerAccountId, schoolId, termId, requestId, code, name, termScope, clientIp, userAgent} = args;
     return prisma.$transaction(async tx => {
         const receipt = await currentGradeCreation(tx, args);
-        const input = gradeInput({code, name});
-        const digest = gradeCreationDigest(termId, input.code, input.name);
+        const input = gradeInput({code, name, sortOrder: termScope ? args.sortOrder : undefined});
+        const digest = termScope ? scopedGradeDigest(termId, input) : gradeCreationDigest(termId, input.code, input.name);
         if (receipt) {
             if (receipt.digest !== digest) throw structureError("此请求已用于其他年级创建操作", "GRADE_CREATION_REQUEST_CONFLICT", 409);
-            return {grade: await confirmedGrade(tx, receipt), replay: true};
+            const grade = termScope
+                ? await tx.grade.findFirst({where: {id: receipt.gradeId, termId}})
+                : await confirmedGrade(tx, receipt);
+            if (!grade) throw structureError("原年级已不可用，请刷新年级列表", "GRADE_CREATION_TARGET_CHANGED", 409);
+            return {grade, replay: true};
         }
-        const {id, code: savedCode, name: savedName} = await insertGrade(tx, termId, input);
+        const grade = await insertGrade(tx, termId, input);
+        const {id, code: savedCode, name: savedName} = grade;
         await tx.$executeRaw`INSERT INTO "CurrentGradeCreation" ("schoolId", "requestId", "actorId", "termId", digest, "gradeId")
             VALUES (${schoolId}, ${requestId}::uuid, ${managerAccountId}, ${termId}, ${digest}, ${id})`;
         await writeAuditLog({schoolId, actorType: "ACCOUNT", actorAccountId: managerAccountId,
             action: "GRADE_CREATED", entityType: "GRADE", entityId: id, summary: `创建年级（${savedName}）`,
             metadata: {termId, ...input}, clientIp, userAgent, requestMethod: "POST", statusCode: 201,
-            requestPath: `/api/v2/admin/schools/${schoolId}/current-term/grades`}, tx);
-        return {grade: {id, code: savedCode, name: savedName}, replay: false};
+            requestPath: termScope ? `/api/v2/admin/schools/${schoolId}/academic-terms/${termId}/structure/grades`
+                : `/api/v2/admin/schools/${schoolId}/current-term/grades`}, tx);
+        return {grade: termScope ? grade : {id, code: savedCode, name: savedName}, replay: false};
     });
 }
 
@@ -214,10 +232,15 @@ async function saveLockedGrade(tx, current, expected, data) {
     }
 }
 
-export async function updateManagedGrade({managerAccountId, schoolId, gradeId, code, name, sortOrder, expectedUpdatedAt}) {
+export async function updateManagedGrade({managerAccountId, schoolId, termId, termScope, gradeId, code, name, sortOrder, expectedUpdatedAt}) {
     return prisma.$transaction(async tx => {
         await lockSchoolManagement(tx, managerAccountId, schoolId);
+        if (termScope) await assertScopedTerm(tx, schoolId, termId, termScope);
         const existing = await lockManagedGrade(tx, schoolId, gradeId);
+        if (termScope && existing.termId !== termId)
+            throw structureError("该年级不属于所选学期", "GRADE_NOT_FOUND", 404);
+        if (termScope && (typeof expectedUpdatedAt !== "string" || !expectedUpdatedAt))
+            throw structureError("请重新载入年级后再保存", "EXPECTED_UPDATED_AT_INVALID");
         const input = {
             code: code === undefined ? existing.code : normalizeWorkspaceCode(code),
             name: name === undefined ? existing.name : String(name).trim(),
@@ -412,7 +435,7 @@ export async function getCurrentClassCreationContext({managerAccountId, schoolId
     return {term, grades};
 }
 
-export async function createCurrentAdministrativeClass({managerAccountId, schoolId, termId, requestId, clientIp, userAgent, ...fields}) {
+export async function createCurrentAdministrativeClass({managerAccountId, schoolId, termId, termScope, requestId, clientIp, userAgent, ...fields}) {
     return prisma.$transaction(async tx => {
         await lockSchoolManagement(tx, managerAccountId, schoolId);
         if (typeof requestId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId) ||
@@ -425,11 +448,16 @@ export async function createCurrentAdministrativeClass({managerAccountId, school
             WHERE "schoolId" = ${schoolId} AND "requestId" = ${requestId}::uuid`;
         if (prior && (prior.actorId !== managerAccountId || prior.digest !== digest))
             throw structureError("此建班请求已用于其他操作", "CLASS_CREATION_REQUEST_CONFLICT", 409);
-        const terms = await tx.$queryRaw`SELECT id FROM "AcademicTerm"
-            WHERE "schoolId" = ${schoolId} AND status = 'ACTIVE' FOR SHARE`;
-        if (terms.length !== 1 || terms[0].id !== termId) {
-            if (prior) throw structureError("该请求已在原学期建班，请核对班级列表", "CLASS_CREATION_TARGET_CHANGED", 409);
-            throw structureError("启用学期已改变，请重新选择年级", "CLASS_CREATION_TERM_CHANGED", 409);
+        if (termScope) {
+            if (prior) await readScopedTerm(tx, schoolId, termId);
+            else await assertScopedTerm(tx, schoolId, termId, termScope);
+        } else {
+            const terms = await tx.$queryRaw`SELECT id FROM "AcademicTerm"
+                WHERE "schoolId" = ${schoolId} AND status = 'ACTIVE' FOR SHARE`;
+            if (terms.length !== 1 || terms[0].id !== termId) {
+                if (prior) throw structureError("该请求已在原学期建班，请核对班级列表", "CLASS_CREATION_TARGET_CHANGED", 409);
+                throw structureError("启用学期已改变，请重新选择年级", "CLASS_CREATION_TERM_CHANGED", 409);
+            }
         }
         if (prior) {
             const target = await tx.workspace.findFirst({
@@ -448,9 +476,24 @@ export async function createCurrentAdministrativeClass({managerAccountId, school
             schoolId, actorType: "ACCOUNT", actorAccountId: managerAccountId, action: "ADMIN_CLASS_CREATED",
             entityType: "WORKSPACE", entityId: room.id, summary: `创建行政班（${room.name}）`,
             metadata: {termId, ...input}, clientIp, userAgent, requestMethod: "POST", statusCode: 201,
-            requestPath: `/api/v2/admin/schools/${schoolId}/current-term/administrative-classes`,
+            requestPath: termScope ? `/api/v2/admin/schools/${schoolId}/academic-terms/${termId}/structure/classes`
+                : `/api/v2/admin/schools/${schoolId}/current-term/administrative-classes`,
         }, tx);
         return {id: room.id, replay: false};
+    });
+}
+
+export async function readScopedClassCreationResult({managerAccountId, schoolId, termId, gradeId, requestId}) {
+    if (typeof requestId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId) ||
+        typeof gradeId !== "string" || !gradeId.trim() || gradeId.length > 191)
+        throw structureError("建班请求参数无效", "ADMIN_CLASS_INVALID");
+    return prisma.$transaction(async tx => {
+        await assertSchoolManager(managerAccountId, schoolId, tx);
+        await readScopedTerm(tx, schoolId, termId);
+        const [prior] = await tx.$queryRaw`SELECT "classId" FROM "AdministrativeClassCreation"
+            WHERE "schoolId" = ${schoolId} AND "requestId" = ${requestId}::uuid AND "actorId" = ${managerAccountId}`;
+        if (!prior) return null;
+        return tx.workspace.findFirst({where: {id: prior.classId, termId, gradeId, type: "ADMIN_CLASS"}, select: {id: true}});
     });
 }
 
@@ -627,27 +670,28 @@ export async function listInactiveCurrentClasses({managerAccountId, schoolId}) {
     });
 }
 
-export async function readCurrentClassMaintenance({managerAccountId, schoolId, termId, classId, preview = false}) {
+export async function readCurrentClassMaintenance({managerAccountId, schoolId, termId, termScope, classId, preview = false}) {
     requireMaintenanceTermId(termId);
     return prisma.$transaction(async tx => {
         await assertSchoolManager(managerAccountId, schoolId, tx);
-        await lockMaintenanceTerm(tx, schoolId, termId);
+        const scope = termScope ? await readScopedTerm(tx, schoolId, termId) : await lockMaintenanceTerm(tx, schoolId, termId);
         const workspace = await tx.workspace.findFirst({where: {id: classId, termId, type: "ADMIN_CLASS"},
             include: maintenanceClassInclude});
         if (!workspace) throw structureError("该行政班不属于当前学期", "ADMIN_CLASS_NOT_FOUND", 404);
-        const result = {schoolId, administrativeClass: maintenanceClass(workspace)};
+        const result = {schoolId, administrativeClass: maintenanceClass(workspace),
+            ...(termScope ? {scopeVersion: scope.scopeVersion} : {})};
         if (!preview) return result;
         if (!workspace.isActive) throw structureError("该行政班已停用", "CLASS_MAINTENANCE_STATE_CHANGED", 409);
         return {...result, ...await readClassDeactivationImpact(tx, {managerAccountId, schoolId, workspace})};
     });
 }
 
-export async function maintainCurrentClass({managerAccountId, schoolId, termId, classId, action,
+export async function maintainCurrentClass({managerAccountId, schoolId, termId, termScope, classId, action,
     expectedUpdatedAt, name, code, isStudentSelectable, impactToken, clientIp, userAgent}) {
     return prisma.$transaction(async tx => {
         await lockSchoolManagement(tx, managerAccountId, schoolId);
         requireMaintenanceTermId(termId);
-        await lockMaintenanceTerm(tx, schoolId, termId);
+        const scope = termScope ? await assertScopedTerm(tx, schoolId, termId, termScope) : await lockMaintenanceTerm(tx, schoolId, termId);
         const existing = await lockAdministrativeClass(tx, schoolId, classId);
         if (existing.termId !== termId) throw structureError("该行政班不属于当前学期", "ADMIN_CLASS_NOT_FOUND", 404);
         const expected = typeof expectedUpdatedAt === "string" ? parseExpectedUpdatedAt(expectedUpdatedAt) : null;
@@ -687,8 +731,9 @@ export async function maintainCurrentClass({managerAccountId, schoolId, termId, 
             metadata: {termId, operation: action, before: {name: existing.name, code: existing.code,
                 isStudentSelectable: existing.isStudentSelectable, isActive: existing.isActive}, ...data,
                 ...(counts ? {impact: counts} : {})}, clientIp, userAgent, requestMethod: "PATCH", statusCode: 200,
-            requestPath: `/api/v2/admin/schools/${schoolId}/current-term/administrative-classes/maintenance/${classId}`}, tx);
-        return {schoolId, administrativeClass: maintenanceClass(updated)};
+            requestPath: termScope ? `/api/v2/admin/schools/${schoolId}/academic-terms/${termId}/structure/classes/${classId}/maintenance`
+                : `/api/v2/admin/schools/${schoolId}/current-term/administrative-classes/maintenance/${classId}`}, tx);
+        return {schoolId, administrativeClass: maintenanceClass(updated), ...(termScope ? {scopeVersion: scope.scopeVersion} : {})};
     });
 }
 

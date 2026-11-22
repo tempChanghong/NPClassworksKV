@@ -3,6 +3,7 @@ import {normalizeWorkspaceCode, validateWorkspaceCode} from "../domain/academicS
 import {prisma} from "../utils/prisma.js";
 import {authorizationError} from "./academicAuthorizationService.js";
 import {lockSchoolManagement} from "./schoolOwnerPolicy.js";
+import {assertScopedTerm, readScopedTerm} from "./scopedTermStructure.js";
 import {writeAuditLog} from "./auditLogService.js";
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -52,11 +53,14 @@ function readRows(classes) {
     return rows;
 }
 
-async function lockActiveGrade(tx, {schoolId, termId, gradeId}) {
-    const terms = await tx.$queryRaw`SELECT id FROM "AcademicTerm"
-        WHERE "schoolId" = ${schoolId} AND status = 'ACTIVE' FOR SHARE`;
-    if (terms.length !== 1 || terms[0].id !== termId) {
-        throw authorizationError("启用学期已改变，请刷新后重新选择年级", "CLASS_BATCH_TERM_CHANGED", 409);
+async function lockBatchGrade(tx, {schoolId, termId, gradeId, termScope}) {
+    if (termScope) await assertScopedTerm(tx, schoolId, termId, termScope);
+    else {
+        const terms = await tx.$queryRaw`SELECT id FROM "AcademicTerm"
+            WHERE "schoolId" = ${schoolId} AND status = 'ACTIVE' FOR SHARE`;
+        if (terms.length !== 1 || terms[0].id !== termId) {
+            throw authorizationError("启用学期已改变，请刷新后重新选择年级", "CLASS_BATCH_TERM_CHANGED", 409);
+        }
     }
     const [grade] = await tx.$queryRaw`SELECT id FROM "Grade" WHERE id = ${gradeId} AND "termId" = ${termId} FOR SHARE`;
     if (!grade) throw authorizationError("年级不存在或不属于该学期", "GRADE_INVALID", 404);
@@ -79,10 +83,11 @@ async function checkExistingCodes(tx, termId, rows) {
     rejectOccupied(rows, code => occupied.has(code));
 }
 
-async function readReceipt(tx, {schoolId, requestId, managerAccountId, termId, gradeId}) {
+async function readReceipt(tx, {schoolId, requestId, managerAccountId, termId, gradeId}, privateLookup = false) {
     const [prior] = await tx.$queryRaw`SELECT "actorId", "termId", "gradeId", digest, classes
         FROM "AdministrativeClassBatchCreation" WHERE "schoolId" = ${schoolId} AND "requestId" = ${requestId}::uuid`;
     if (prior && (prior.actorId !== managerAccountId || prior.termId !== termId || prior.gradeId !== gradeId)) {
+        if (privateLookup) return null;
         throw authorizationError("此批次编号已用于其他操作", "CLASS_BATCH_REQUEST_CONFLICT", 409);
     }
     return prior;
@@ -92,7 +97,7 @@ export async function validateCurrentClassBatch(args) {
     return prisma.$transaction(async tx => {
         await lockSchoolManagement(tx, args.managerAccountId, args.schoolId);
         checkScope(args, false);
-        await lockActiveGrade(tx, args);
+        await lockBatchGrade(tx, args);
         await checkExistingCodes(tx, args.termId, readRows(args.classes));
     });
 }
@@ -101,7 +106,8 @@ export async function getCurrentClassBatchReceipt(args) {
     return prisma.$transaction(async tx => {
         await lockSchoolManagement(tx, args.managerAccountId, args.schoolId);
         checkScope(args, true);
-        return (await readReceipt(tx, args))?.classes ?? null;
+        if (args.termScope) await readScopedTerm(tx, args.schoolId, args.termId);
+        return (await readReceipt(tx, args, Boolean(args.termScope)))?.classes ?? null;
     });
 }
 
@@ -119,7 +125,7 @@ export async function createCurrentClassBatch(args) {
             }
             return {classes: prior.classes, replay: true};
         }
-        await lockActiveGrade(tx, args);
+        await lockBatchGrade(tx, args);
         await checkExistingCodes(tx, termId, rows);
         const inserted = await tx.workspace.createManyAndReturn({
             data: rows.map(row => ({...row, termId, gradeId, type: "ADMIN_CLASS"})), select: classSelect,
@@ -137,7 +143,8 @@ export async function createCurrentClassBatch(args) {
             schoolId, actorType: "ACCOUNT", actorAccountId: managerAccountId, action: "ADMIN_CLASSES_BATCH_CREATED",
             entityType: "GRADE", entityId: gradeId, summary: `批量创建 ${classes.length} 个行政班`,
             metadata: {requestId, termId, gradeId, count: classes.length}, clientIp, userAgent, requestMethod: "POST",
-            requestPath: `/api/v2/admin/schools/${schoolId}/current-term/administrative-classes/batch`, statusCode: 201,
+            requestPath: args.termScope ? `/api/v2/admin/schools/${schoolId}/academic-terms/${termId}/structure/classes/batch`
+                : `/api/v2/admin/schools/${schoolId}/current-term/administrative-classes/batch`, statusCode: 201,
         }, tx);
         return {classes, replay: false};
     }, {timeout: 30000});
