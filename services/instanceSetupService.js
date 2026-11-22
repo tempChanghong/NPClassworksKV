@@ -1,5 +1,6 @@
 import bcrypt from "bcrypt";
 import {prisma} from "../utils/prisma.js";
+import {lockInitialSchoolCreation} from "./academicAuthorizationService.js";
 import {generateTokenPair} from "../utils/jwt.js";
 import {
     localProviderId,
@@ -357,6 +358,7 @@ export async function initializeInstanceCore(input) {
         value.teacherAuthMode === "SHARED_PASSWORD" ? bcrypt.hash(value.sharedPassword, 12) : null,
     ]);
     const result = await prisma.$transaction(async (tx) => {
+        await lockInitialSchoolCreation(tx);
         if (await tx.school.count()) throw setupError("实例已经存在学校", "SETUP_SCHOOL_EXISTS", 409);
         const account = existingBootstrapAccount || await tx.account.create({data: {
             provider: "school-local",
@@ -394,9 +396,10 @@ export async function initializeInstanceCore(input) {
         return {account, school, term};
     });
     const tokens = await generateTokenPair(result.account);
+    const {teacherSharedPasswordHash: _credential, ...school} = result.school;
     return {
         account: publicLocalAccount(result.account),
-        school: result.school,
+        school,
         term: result.term,
         access_token: tokens.accessToken,
         refresh_token: tokens.refreshToken,

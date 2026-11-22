@@ -79,6 +79,8 @@ import {
 } from "../../services/academicStructureManagementService.js";
 import {
     getManagedSchoolProfile,
+    getManagedSchoolProfileReceipt,
+    previewManagedSchoolProfile,
     updateManagedSchoolProfile,
 } from "../../services/schoolProfileManagementService.js";
 import {
@@ -275,6 +277,7 @@ router.get("/schools/:schoolId/academic-structure", errors.catchAsync(async (req
 }));
 
 router.get("/schools/:schoolId/profile", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
     const profile = await getManagedSchoolProfile({
         managerAccountId: res.locals.account.id,
         schoolId: req.params.schoolId,
@@ -282,16 +285,29 @@ router.get("/schools/:schoolId/profile", errors.catchAsync(async (req, res) => {
     return res.json(errors.createSuccessResponse(profile));
 }));
 
+router.post("/schools/:schoolId/profile/preview", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    res.locals.auditRecorded = true;
+    const data = await previewManagedSchoolProfile({managerAccountId: res.locals.account.id,
+        schoolId: req.params.schoolId, input: req.body ?? {}});
+    return res.json(errors.createSuccessResponse(data));
+}));
+
+router.get("/schools/:schoolId/profile/requests/:requestId", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    const data = await getManagedSchoolProfileReceipt({managerAccountId: res.locals.account.id, ...req.params});
+    return res.json(errors.createSuccessResponse(data));
+}));
+
 router.patch("/schools/:schoolId/profile", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    res.locals.auditMetadata = {};
     const profile = await updateManagedSchoolProfile({
         managerAccountId: res.locals.account.id,
         schoolId: req.params.schoolId,
-        name: req.body?.name,
-        teacherAuthMode: req.body?.teacherAuthMode,
-        allowOAuthTeacherLogin: req.body?.allowOAuthTeacherLogin,
-        sharedPassword: req.body?.sharedPassword,
-        expectedUpdatedAt: req.body?.expectedUpdatedAt,
+        input: req.body ?? {},
     });
+    res.locals.auditRecorded = true;
     return res.json(errors.createSuccessResponse(profile, "学校基础设置已更新"));
 }));
 

@@ -58,4 +58,8 @@ export async function assertCanBootstrapSchool(accountId, client = prisma) {
     }
 }
 
+export function lockInitialSchoolCreation(client) {
+    return client.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended('instance-school-initialization', 0))`;
+}
+
 export {authorizationError};

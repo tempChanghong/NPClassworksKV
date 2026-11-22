@@ -8,6 +8,7 @@ import {
     assertCanBootstrapSchool,
     assertSchoolManager,
     authorizationError,
+    lockInitialSchoolCreation,
 } from "./academicAuthorizationService.js";
 
 function toDateOrNull(value) {
@@ -31,9 +32,19 @@ export async function importOrganization({accountId, document, dryRun = false}) 
     const existingSchool = await prisma.school.findUnique({
         where: {code: normalized.school.code},
     });
+    const declaredModes = [document.school.teacherAuth?.mode, document.school.teacherAuthMode].filter(value => value !== undefined);
+    const declaredFallbacks = [document.school.teacherAuth?.allowOAuthFallback, document.school.allowOAuthTeacherLogin].filter(value => value !== undefined);
+    function protectExistingLoginPolicy(school) {
+        if (school && (teacherSharedPassword || declaredModes.some(value => typeof value !== "string" ||
+            value.trim().toUpperCase() !== school.teacherAuthMode) || declaredFallbacks.some(value => value !== school.allowOAuthTeacherLogin))) {
+            throw authorizationError("学校已建立。请在学校基础设置中预览并保存教师登录方式，再导入组织数据。",
+                "SCHOOL_PROFILE_PREVIEW_REQUIRED", 428);
+        }
+    }
 
     if (existingSchool) {
         await assertSchoolManager(accountId, existingSchool.id);
+        protectExistingLoginPolicy(existingSchool);
     } else {
         await assertCanBootstrapSchool(accountId);
         const bootstrapAccount = await prisma.account.findUnique({where: {id: accountId}});
@@ -81,16 +92,19 @@ export async function importOrganization({accountId, document, dryRun = false}) 
         ? await bcrypt.hash(teacherSharedPassword, 12)
         : null;
     const result = await prisma.$transaction(async (tx) => {
-        if (existingSchool) await lockSchoolManagement(tx, accountId, existingSchool.id);
+        if (existingSchool) {
+            await lockSchoolManagement(tx, accountId, existingSchool.id);
+            protectExistingLoginPolicy(await tx.school.findUniqueOrThrow({where: {id: existingSchool.id}}));
+        } else {
+            await lockInitialSchoolCreation(tx);
+            await assertCanBootstrapSchool(accountId, tx);
+        }
         const errors = await organizationWorkspaceConflicts(tx, existingSchool?.id, normalized, true);
         if (errors.length) return {identityErrors: errors};
         const school = await tx.school.upsert({
             where: {code: normalized.school.code},
             update: {
                 name: normalized.school.name,
-                teacherAuthMode: normalized.school.teacherAuthMode,
-                allowOAuthTeacherLogin: normalized.school.allowOAuthTeacherLogin,
-                ...(sharedPasswordHash ? {teacherSharedPasswordHash: sharedPasswordHash} : {}),
             },
             create: {
                 code: normalized.school.code,
