@@ -13,8 +13,8 @@ export const fieldActionRepository = {
     await tx.$executeRaw`UPDATE "NpepFieldActionReceipt" SET data=data || ${JSON.stringify({outcome, deviceProcessedAt})}::jsonb
       WHERE "commandId"=${commandId}::uuid AND "deviceId"=${deviceId}::uuid AND data->>'outcome'='QUEUED'`;
   },
-  async firstSample(tx, deviceId, commandId, sampleAt) {
-    await tx.$executeRaw`UPDATE "NpepFieldActionReceipt" SET data=data || ${JSON.stringify({sampleAt})}::jsonb
+  async firstSample(tx, deviceId, commandId, sampleAt, sampleSessionId) {
+    await tx.$executeRaw`UPDATE "NpepFieldActionReceipt" SET data=data || ${JSON.stringify({sampleAt, sampleSessionId})}::jsonb
       WHERE "commandId"=${commandId}::uuid AND "deviceId"=${deviceId}::uuid AND data->>'outcome'='ACCEPTED' AND data->>'sampleAt' IS NULL`;
   },
 };

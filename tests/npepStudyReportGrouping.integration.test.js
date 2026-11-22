@@ -110,8 +110,8 @@ test('study report grouping uses actual PostgreSQL without merging unrelated ses
     await client.query('INSERT INTO "NpepNoiseDevice" ("deviceId",data) VALUES ($1,$2::jsonb),($3,$4::jsonb)',
       [deviceA, JSON.stringify({reports: [updated, exam, otherClass, anotherWindow, shorterWindow, original, otherSchool, otherTerm, expired]}),
         deviceB, JSON.stringify({reports: [secondDevice]})]);
-    const all = (scope = ownership, mode = null, date = null, selected = null, before = {start: '9999', key: '~'}) =>
-      studyReportsRepository.groups(tx, scope.schoolId, scope.termId, scope.classId, mode, date, before, selected);
+    const all = (scope = ownership, mode = null, date = null, selected = null, before = {start: '9999', key: '~'}, exact = null) =>
+      studyReportsRepository.groups(tx, scope.schoolId, scope.termId, scope.classId, mode, date, before, selected, exact);
     await t.test('versions join one window while preserving every fragment and its independent units/statistics', async () => {
       const rows = await all(ownership, 'Daily', '2026-10-22');
       assert.equal(rows.length, 3);
@@ -160,6 +160,15 @@ test('study report grouping uses actual PostgreSQL without merging unrelated ses
       const afterFirst = await all(ownership, null, null, null, {start: rows[0].start, key: rows[0].key});
       assert.deepEqual(afterFirst, rows.slice(1));
       evidence.cases.push('30-day retention and stable keyset pagination');
+    });
+    await t.test('an exact device and sampling session never include sibling fragments or reassigned scope', async () => {
+      const exact = (deviceId, sessionId, scope = ownership) => all(scope, null, null, null, undefined, {deviceId,sessionId});
+      const [matched] = await exact(deviceA, updated.sessionId);
+      assert.deepEqual(matched.fragments, [updated]);
+      assert.deepEqual(await exact(deviceB, updated.sessionId), []);
+      assert.deepEqual(await exact(deviceA, updated.sessionId, otherClass.ownership), []);
+      assert.deepEqual(await exact(deviceA, expired.sessionId), []);
+      evidence.cases.push('exact device/session preserves original class and retention');
     });
     evidence.query = statements[0];
     evidence.queryCount = statements.length;

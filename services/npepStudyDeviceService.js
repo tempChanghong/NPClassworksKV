@@ -200,7 +200,7 @@ export function createNpepStudyDeviceService(base, repo = studyDeviceRepository)
     latest.captureSessionId = status.sessionId;
     if (!latest.sampleAt && status.state === 'Active' && status.reason === 'WINDOW_ACTIVE' && status.signalFresh && captureWindowMatches(current, status, true)) {
       latest.sampleAt = execution.receivedAt;
-      await fieldActionRepository.firstSample(tx, device.id, latest.command.commandId, latest.sampleAt);
+      await fieldActionRepository.firstSample(tx, device.id, latest.command.commandId, latest.sampleAt, status.sessionId);
     }
   }
   function presentationView(receipt, current, fresh) {
@@ -239,7 +239,8 @@ export function createNpepStudyDeviceService(base, repo = studyDeviceRepository)
       const sampleFresh = !!saved.sampleAt && !!sampling && latest?.command.commandId === saved.commandId && !latest.captureClosed &&
         latest.captureSessionId === sampling.status.sessionId && currentCommand(latest, current, sampling.context, modeOf(sampling.status));
       return {outcome: outcomeOf(saved, sameSession ? current : null, receipt), acceptedAt: saved.acceptedAt, commandId: saved.commandId,
-        expiresAt: saved.expiresAt, deviceProcessedAt: saved.deviceProcessedAt, sampleAt: saved.sampleAt ?? null, sampleFresh};
+        expiresAt: saved.expiresAt, deviceProcessedAt: saved.deviceProcessedAt, sampleAt: saved.sampleAt ?? null,
+        sampleSessionId: saved.sampleSessionId ?? null, sampleFresh};
     },
     presentation: (auth, body, startedAt = performance.now()) => base.withRuntimeDevice(auth, async (tx, device) => {
       await currentContext(tx, device, body.context);
