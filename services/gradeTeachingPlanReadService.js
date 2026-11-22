@@ -2,6 +2,7 @@ import {prisma} from "../utils/prisma.js";
 import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
 import {historicalPublicationTargets} from "./courseGroupPublicationHistory.js";
 import {teacherAccountScope} from "./currentTeachingAssignmentsService.js";
+import {assertScopedTerm, readScopedTerm} from "./scopedTermStructure.js";
 
 export const gradePlanError = (message, code, status = 409) => authorizationError(message, code, status);
 export const readGradePlanOptions = {isolationLevel: "RepeatableRead", timeout: 20000};
@@ -17,24 +18,28 @@ export function viewRule(row) {
     return {subjectId: row.subjectId, mode: row.deliveryMode, compulsory: row.isCompulsory};
 }
 
-export async function readGradePlan(tx, {schoolId, termId, gradeId, subjectId}, {lock = false, teacherIds = []} = {}) {
+export async function readGradePlan(tx, {schoolId, termId, gradeId, subjectId, termScope}, {lock = false, teacherIds = []} = {}) {
+    const scope = termScope ? await (termScope.check
+        ? assertScopedTerm(tx, schoolId, termId, termScope)
+        : readScopedTerm(tx, schoolId, termId)) : null;
     if (lock) {
-        await tx.$queryRaw`SELECT id FROM "AcademicTerm" WHERE "schoolId" = ${schoolId} AND status = 'ACTIVE' ORDER BY id FOR SHARE`;
+        if (!scope)
+            await tx.$queryRaw`SELECT id FROM "AcademicTerm" WHERE "schoolId" = ${schoolId} AND status = 'ACTIVE' ORDER BY id FOR SHARE`;
         if (teacherIds.length) await tx.$queryRaw`SELECT id FROM "Account" WHERE id = ANY(${teacherIds}::varchar[]) ORDER BY id FOR SHARE`;
     }
-    const active = await tx.academicTerm.findMany({where: {schoolId, status: "ACTIVE"}, take: 2,
+    const active = scope ? [scope.term] : await tx.academicTerm.findMany({where: {schoolId, status: "ACTIVE"}, take: 2,
         select: {id: true, name: true, updatedAt: true}});
     const term = active.length === 1 ? active[0] : null;
     if (termId && term?.id !== termId)
         throw gradePlanError("当前启用学期已切换，请重新选择年级。", "GRADE_PLAN_TERM_CHANGED");
-    const context = {schoolId, termId: term?.id ?? null, termName: term?.name ?? null};
+    const context = {schoolId, termId: term?.id ?? null, termName: term?.name ?? null, ...(scope || {})};
     const [grades, subjects] = term ? await Promise.all([
         tx.grade.findMany({where: {termId: term.id}, select: label, orderBy: [{sortOrder: "asc"}, {id: "asc"}]}),
         tx.subject.findMany({where: {schoolId}, select: label, orderBy: [{sortOrder: "asc"}, {id: "asc"}]}),
     ]) : [[], []];
     const result = {...context, grades, subjects, classes: [], groups: [], teachers: []};
-    if (!term || !gradeId || !subjectId) return {result};
-    if (!grades.some(row => row.id === gradeId) || !subjects.some(row => row.id === subjectId))
+    if (!term || !gradeId || !scope && !subjectId) return {result};
+    if (!grades.some(row => row.id === gradeId) || subjectId && !subjects.some(row => row.id === subjectId))
         throw gradePlanError("所选年级或科目已变化，请重新选择。", "GRADE_PLAN_SCOPE_CHANGED");
 
     if (lock) {

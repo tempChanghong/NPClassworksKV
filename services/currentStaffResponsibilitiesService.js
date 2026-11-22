@@ -5,6 +5,8 @@ import {prisma} from "../utils/prisma.js";
 import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
 import {getStaffResponsibilityOverview} from "./staffResponsibilityService.js";
 import {lockSchoolManagement} from "./schoolOwnerPolicy.js";
+import {lockTermActivation} from "./academicTermTransitionService.js";
+import {assertScopedTerm, readScopedTerm} from "./scopedTermStructure.js";
 
 const specs = {
     classes: {primary: "HEAD_TEACHER", secondary: "CO_HEAD_TEACHER", column: "administrativeClassId", model: "administrativeClassLeadership"},
@@ -15,22 +17,27 @@ const problem = (message, code = "STAFF_DRAFT_INVALID", status = 422) => authori
 const versionOf = input => createHash("sha256").update(JSON.stringify(input)).digest("hex");
 
 function context(args, writing) {
-    const {managerAccountId, schoolId, kind, targetId, input} = args;
-    const termId = input?.termId ?? args.termId;
+    const {managerAccountId, schoolId, kind, targetId, input, termScope, actorToken} = args;
+    const termId = termScope ? args.termId : input?.termId ?? args.termId;
     if (!Object.hasOwn(specs, kind) || !id(targetId) || !id(termId)) throw problem("请核对当前学期和职责对象");
+    if (termScope && writing && input?.termId !== termId) throw problem("提交的学期与所选学期不一致");
     const spec = specs[kind];
     const {expectedVersion, assignments} = input ?? {};
     if (writing && (typeof expectedVersion !== "string" || !/^[0-9a-f]{64}$/.test(expectedVersion) || !Array.isArray(assignments) ||
         assignments.length > 200 || assignments.some(row => !id(row?.accountId) || ![spec.primary, spec.secondary].includes(row.position)) ||
         new Set(assignments.map(row => row.accountId)).size !== assignments.length)) throw problem("请核对每位教师的职责与预览版本");
-    return {managerAccountId, schoolId, kind, targetId, termId, expectedVersion, assignments, spec};
+    return {managerAccountId, schoolId, kind, targetId, termId, expectedVersion, assignments, spec, termScope, actorToken};
 }
 
 async function readState(tx, scope, lock) {
-    const {schoolId, termId, kind, targetId, spec} = scope;
-    if (lock) await lockSchoolManagement(tx, scope.managerAccountId, schoolId);
+    const {schoolId, termId, kind, targetId, spec, termScope} = scope;
+    if (lock && termScope) await lockTermActivation(tx, scope.managerAccountId, schoolId, scope.actorToken);
+    else if (lock) await lockSchoolManagement(tx, scope.managerAccountId, schoolId);
     else await assertSchoolManager(scope.managerAccountId, schoolId, tx);
-    const terms = lock
+    const selected = termScope ? await (termScope.check
+        ? assertScopedTerm(tx, schoolId, termId, termScope)
+        : readScopedTerm(tx, schoolId, termId)) : null;
+    const terms = selected ? [selected.term] : lock
         ? await tx.$queryRaw`SELECT id FROM "AcademicTerm" WHERE "schoolId" = ${schoolId} AND status = 'ACTIVE' FOR SHARE`
         : await tx.academicTerm.findMany({where: {schoolId, status: "ACTIVE"}, select: {id: true}});
     if (terms.length !== 1 || terms[0].id !== termId) throw problem("当前启用学期已切换，请重新选择职责对象", "STAFF_TERM_CHANGED", 409);
@@ -53,14 +60,52 @@ async function readState(tx, scope, lock) {
         {provider: "school-local", providerId: {startsWith: `${normalizeSchoolCode(overview.school.code)}:`}}]},
     select: {id: true, name: true, email: true, localUsername: true, localDisabled: true},
     orderBy: [{localDisabled: "asc"}, {name: "asc"}, {localUsername: "asc"}, {id: "asc"}]});
+    const policies = {gradeLeaderMustBeHomeroom: overview.school.gradeLeaderMustBeHomeroom,
+        gradeLeaderMustTeach: overview.school.gradeLeaderMustTeach, homeroomMustTeach: overview.school.homeroomMustTeach};
+    const access = selected ? await existingAccess(tx, scope, gradeId, leaders, overview) : [];
     const version = versionOf([schoolId, termId, kind, targetId, target.name, gradeId,
         overview.school.gradeLeaderMustBeHomeroom, overview.school.gradeLeaderMustTeach, overview.school.homeroomMustTeach,
         leaders.map(row => [row.id, row.accountId, row.position, row.updatedAt, row.account.localDisabled]), classRoles,
-        (grade?.teachingAssignments ?? []).map(row => row.accountId).sort()]);
+        (grade?.teachingAssignments ?? []).map(row => row.accountId).sort(),
+        ...(selected ? [selected.scopeVersion, teachers, access] : [])]);
     const display = row => ({accountId: row.accountId, position: row.position, teacher: row.account});
     const assignments = leaders.map(display).sort((a, b) => Number(b.position === spec.primary) - Number(a.position === spec.primary));
-    return {overview, target, current: {schoolId, termId, kind, targetId, targetName: target.name, gradeId, version, teachers, assignments,
+    return {overview, target, access, current: {schoolId, termId, kind, targetId, targetName: target.name, gradeId, version, teachers, assignments,
+        ...(selected ? {scopeVersion: selected.scopeVersion, policies} : {}),
         diagnostics: targetDiagnostics(scope, overview.diagnostics)}};
+}
+
+async function existingAccess(tx, {schoolId, termId, kind, targetId}, gradeId, holders, overview) {
+    const holderIds = holders.map(row => row.accountId);
+    if (!holderIds.length) return [];
+    const workspace = {termId, isActive: true, ...(gradeId ? {gradeId} : {id: targetId})};
+    const label = {id: true, name: true, code: true};
+    const [members, teachers, schoolRoles] = await Promise.all([
+        tx.workspaceMember.findMany({where: {accountId: {in: holderIds}, workspace},
+            select: {accountId: true, role: true, workspace: {select: label}}, orderBy: {workspaceId: "asc"}}),
+        tx.teachingAssignment.findMany({where: {accountId: {in: holderIds}, isActive: true, workspace},
+            select: {accountId: true, position: true, workspace: {select: label}, subject: {select: {name: true}}},
+            orderBy: [{workspaceId: "asc"}, {subjectId: "asc"}, {id: "asc"}]}),
+        tx.schoolMember.findMany({where: {schoolId, accountId: {in: holderIds}, role: {in: ["OWNER", "ADMIN"]}},
+            select: {accountId: true, role: true}}),
+    ]);
+    const name = room => `${room.name}（${room.code}）`;
+    return holders.map(holder => {
+        const accountId = holder.accountId;
+        const duties = [
+            ...overview.grades.filter(row => row.id === gradeId && !(kind === "grades" && row.id === targetId))
+                .flatMap(row => row.leaderships.filter(role => role.accountId === accountId)
+                    .map(role => `${row.name} · ${role.position === "PRIMARY" ? "年级组长" : "副组长"}`)),
+            ...overview.administrativeClasses.filter(row => row.isActive && row.gradeId === gradeId && !(kind === "classes" && row.id === targetId))
+                .flatMap(row => row.leaderships.filter(role => role.accountId === accountId)
+                    .map(role => `${name(row)} · ${role.position === "HEAD_TEACHER" ? "班主任" : "协同班主任"}`)),
+        ];
+        return {accountId, teacherName: holder.account.name || holder.account.localUsername || holder.account.email || "教师",
+            memberships: members.filter(row => row.accountId === accountId).map(row => `${name(row.workspace)} · ${row.role}`),
+            teaching: teachers.filter(row => row.accountId === accountId)
+                .map(row => `${name(row.workspace)} · ${row.subject.name} · ${row.position === "PRIMARY" ? "主讲" : "协同"}`),
+            duties, schoolRole: schoolRoles.find(row => row.accountId === accountId)?.role ?? null};
+    });
 }
 
 function targetDiagnostics(scope, diagnostics) {
@@ -87,7 +132,9 @@ function proposedState(scope, state) {
         grades: scope.kind === "grades" ? grades.map(grade => grade.id === scope.targetId ? replacement : grade) : grades,
         administrativeClasses: scope.kind === "classes" ? administrativeClasses.map(room => room.id === scope.targetId ? replacement : room) : administrativeClasses,
     });
-    return {proposed, diagnostics: targetDiagnostics(scope, diagnostics)};
+    const retained = new Set(proposed.map(row => row.accountId));
+    return {proposed, diagnostics: targetDiagnostics(scope, diagnostics),
+        ...(scope.termScope ? {remainingRelations: state.access.filter(row => !retained.has(row.accountId))} : {})};
 }
 
 const readTransaction = {isolationLevel: "RepeatableRead", timeout: 15000};

@@ -398,6 +398,42 @@ function expectPreview(response) {
     return value;
 }
 
+test("a selected classroom assignment removal rechecks the teacher's separate membership", {skip}, async () => {
+    const f = await seed("MEMBERCHANGE");
+    const path = `/api/v2/admin/schools/${f.school.id}/academic-terms/${f.term.id}/teaching/grade-plans`;
+    const base = data(await call(f.adminToken, "GET", path));
+    const memberPath = `/api/v2/admin/workspaces/${f.class82.id}/members`;
+    await makeMember(f.class82, f.t4, "TEACHER");
+    const body = {...planBody(f, {gradeId: f.grade8.id, assignments: [{
+        workspaceKey: f.class82.id, subjectId: f.math.id, action: "REMOVE", assignmentId: f.assignmentC82.id,
+    }]}), expectedScope: base.scopeVersion};
+    const observe = async () => expectPreview(await call(f.adminToken, "POST", path + "/preview", body));
+    const apply = (review, requestId) => call(f.adminToken, "POST", path, {...body, requestId,
+        expectedVersion: review.version, expectedEvidence: review.evidence});
+    async function rejectOld(review) {
+        const requestId = randomUUID();
+        const reply = data(await apply(review, requestId));
+        assert.equal(reply.state, "STALE");
+        assert.ok(reply.changedKeys.includes(`${f.class82.id}:${f.math.id}`));
+        assert.equal((await prisma.teachingAssignment.findUniqueOrThrow({where: {id: f.assignmentC82.id}})).isActive, true);
+        failure(await call(f.adminToken, "GET", `${path}/receipts/${requestId}`), 404, "GRADE_PLAN_RECEIPT_NOT_FOUND");
+    }
+    const first = await observe();
+    assert.equal(first.teacherChanges[0].membershipRole, "TEACHER");
+    assert.match(first.notices.find(row => row.code === "GRADE_PLAN_TEACHER_PENDING").message, /学校总览/);
+    data(await call(f.admin2Token, "PUT", memberPath, {accountId: f.t4.id, role: "ASSISTANT"}));
+    await rejectOld(first);
+
+    const next = await observe();
+    assert.equal(next.teacherChanges[0].membershipRole, "ASSISTANT");
+    assert.equal((await call(f.admin2Token, "DELETE", memberPath + "/" + f.t4.id)).status, 204);
+    await rejectOld(next);
+    const latest = await observe();
+    assert.equal(latest.teacherChanges[0].membership, "NONE");
+    assert.equal(data(await apply(latest, randomUUID())).state, "APPLIED");
+    assert.equal((await prisma.teachingAssignment.findUniqueOrThrow({where: {id: f.assignmentC82.id}})).isActive, false);
+});
+
 function expectApplied(response, label) {
     const value = data(response);
     assert.equal(value.state, "APPLIED", `${label}：预期 APPLIED，实际 ${value.state}`);

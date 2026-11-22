@@ -5,6 +5,7 @@ import {prisma} from "../utils/prisma.js";
 import {assertSchoolManager} from "./academicAuthorizationService.js";
 import {lockTermActivation} from "./academicTermTransitionService.js";
 import {upsertAssignmentRecords} from "./teachingRelationshipService.js";
+import {readScopedTerm} from "./scopedTermStructure.js";
 import {gradePlanError as error, readGradePlan, readGradePlanOptions, viewAssignment, viewGroup, viewRule}
     from "./gradeTeachingPlanReadService.js";
 
@@ -19,9 +20,10 @@ const unique = values => new Set(values).size === values.length;
 const invalid = (message = "请核对年级、科目和调整项目。") => error(message, "GRADE_PLAN_INVALID", 422);
 const roomKey = (room, subject) => room + ":" + subject;
 
-function draftOf(input) {
+function draftOf(input, routeTermId) {
     const {termId, gradeId, subjectId, rules = [], groups = [], assignments = []} = input ?? {};
-    if (![termId, gradeId, subjectId].every(id) || ![rules, groups, assignments].every(Array.isArray) ||
+    if (![termId, gradeId, subjectId].every(id) || routeTermId !== undefined && termId !== routeTermId ||
+        ![rules, groups, assignments].every(Array.isArray) ||
         rules.length > 500 || groups.length > 100 || assignments.length > 500) throw invalid();
 
     const normalizedRules = rules.map(row => {
@@ -169,7 +171,9 @@ function planChanges(context, draft) {
             const index = active.findIndex(row => row.id === change.assignmentId);
             if (index < 0) issue(key, "GRADE_PLAN_ASSIGNMENT_CHANGED", "指定任课已变化，请核对当前教师。");
             else {
-                teacherChanges.push({key, ...change, teacherName: active[index].teacherName, membership: "KEEP"});
+                const membershipRole = before?.members.find(row => row.accountId === active[index].accountId)?.role ?? null;
+                teacherChanges.push({key, ...change, teacherName: active[index].teacherName,
+                    membership: membershipRole ? "KEEP" : "NONE", membershipRole});
                 active.splice(index, 1);
             }
             continue;
@@ -228,12 +232,17 @@ function planChanges(context, draft) {
                 else notices.push({key, code: "GRADE_PLAN_WALKING_UNCOVERED", message: "该行没有可选走班，学生仅可明确选择不修读。"});
             }
             if (after.mode === "ADMIN_CLASS" && !after.assignments.length)
-                notices.push({key, code: "GRADE_PLAN_TEACHER_PENDING", message: "可保存后从学校总览补任课。"});
+                notices.push({key, code: "GRADE_PLAN_TEACHER_PENDING", message: result.term && result.term.status !== "ACTIVE"
+                    ? "可保存后在本学期的任课页继续分配此班教师。" : "可保存后从学校总览补任课。"});
         }
         addEvidence(key, [room?.isActive, room?.gradeId, room?.name, room?.code, original, current,
             assignmentsFor(room, subjectId).map(item => [item.id, item.isActive, item.updatedAt, item.account.localDisabled]),
-            draft.assignments.filter(item => item.workspaceKey === classId && item.subjectId === subjectId).map(item =>
-                room?.members.find(member => member.accountId === item.accountId))]);
+            draft.assignments.filter(item => item.workspaceKey === classId && item.subjectId === subjectId).map(item => {
+                const accountId = item.action === "REMOVE"
+                    ? assignmentsFor(room, subjectId).find(row => row.id === item.assignmentId)?.accountId : item.accountId;
+                const member = room?.members.find(row => row.accountId === accountId);
+                return [accountId, member?.role, member?.updatedAt];
+            })]);
         return {key, classId, className: room?.name ?? classId, code: room?.code ?? "", subjectId,
             subjectName: subjectNames.get(subjectId) ?? subjectId, current, after};
     });
@@ -247,7 +256,7 @@ function planChanges(context, draft) {
     }
     for (const accountId of new Set(draft.assignments.map(row => row.accountId).filter(Boolean)))
         addEvidence("teacher:" + accountId, teachersById.get(accountId) ?? null);
-    addEvidence("scope", [term, draft.gradeId, [...selectedSubjects].sort().map(key => result.subjects.find(row => row.id === key))]);
+    addEvidence("scope", [result.scopeVersion ?? term, draft.gradeId, [...selectedSubjects].sort().map(key => result.subjects.find(row => row.id === key))]);
     const versions = [...evidence.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([key, version]) => ({key, version}));
     return {version: hash([result.schoolId, draft, versions]), evidence: versions, rows, issues, notices, groupChanges,
         teacherChanges, canApply: issues.length === 0 && (draft.rules.length + draft.groups.length + draft.assignments.length > 0)};
@@ -262,7 +271,7 @@ async function observe(tx, args, draft, lock = false) {
 export function previewGradeTeachingPlan(args) {
     return prisma.$transaction(async tx => {
         await assertSchoolManager(args.managerAccountId, args.schoolId, tx);
-        return observe(tx, args, draftOf(args.input));
+        return observe(tx, args, draftOf(args.input, args.termScope ? args.termId : undefined));
     }, readGradePlanOptions);
 }
 
@@ -272,11 +281,13 @@ async function receiptOf(tx, schoolId, requestId) {
     return row;
 }
 
-export function getGradeTeachingPlanReceipt({managerAccountId, schoolId, requestId}) {
+export function getGradeTeachingPlanReceipt({managerAccountId, schoolId, requestId, termId, termScope}) {
     return prisma.$transaction(async tx => {
         await assertSchoolManager(managerAccountId, schoolId, tx);
         const row = uuid(requestId) ? await receiptOf(tx, schoolId, requestId) : null;
-        if (row?.actorId !== managerAccountId) throw error("暂未找到本次调整回执。", "GRADE_PLAN_RECEIPT_NOT_FOUND", 404);
+        if (row?.actorId !== managerAccountId || termScope && row.result.termId !== termId)
+            throw error("暂未找到本次调整回执。", "GRADE_PLAN_RECEIPT_NOT_FOUND", 404);
+        if (termScope) await readScopedTerm(tx, schoolId, termId);
         return row.result;
     }, readGradePlanOptions);
 }
@@ -324,12 +335,12 @@ async function applyPlan(tx, draft, preview) {
 
 export async function commitGradeTeachingPlan(args) {
     const {input, schoolId, managerAccountId, actorToken} = args;
-    const draft = draftOf(input);
+    const draft = draftOf(input, args.termScope ? args.termId : undefined);
     if (!uuid(input.requestId) || !version(input.expectedVersion) || !Array.isArray(input.expectedEvidence) ||
         !input.expectedEvidence.every(row => typeof row?.key === "string" && row.key.length <= 384 && row.key.length > 0 && version(row.version)))
         throw invalid("请先预览并核对本次调整。");
     const requestId = input.requestId.toLowerCase();
-    const digest = hash([draft, input.expectedVersion]);
+    const digest = hash(args.termScope ? [draft, input.expectedVersion, args.termScope.expectedScope] : [draft, input.expectedVersion]);
     try {
         return await prisma.$transaction(async tx => {
             await lockTermActivation(tx, managerAccountId, schoolId, actorToken);

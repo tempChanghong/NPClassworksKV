@@ -148,10 +148,38 @@ const leaderRows = (scope, kind, targetId) => kind === "classes"
     : prisma.gradeLeadership.findMany({where: {gradeId: targetId}, orderBy: {accountId: "asc"}});
 
 async function myWorkspaceIds(token, termId) {
-    const response = await call(token, "GET", `/api/v2/me/workspaces?termId=${termId}`);
+    const query = termId ? `?termId=${termId}` : "";
+    const response = await call(token, "GET", "/api/v2/me/workspaces" + query);
     const rows = data(response);
     return new Map(rows.map((row) => [row.workspace.id, row]));
 }
+
+test("default teacher directory excludes future and archived duties; explicit terms retain access", {skip: !enabled}, async () => {
+    const {school, t1, term, classA} = await makeScope("DEFAULTWORK");
+    const next = async (semester, status) => {
+        const target = await prisma.academicTerm.create({
+            data: {schoolId: school.id, academicYear: 2027, semester, name: status, status},
+        });
+        const grade = await prisma.grade.create({data: {termId: target.id, name: "高一", code: "G1"}});
+        const room = await prisma.workspace.create({
+            data: {termId: target.id, gradeId: grade.id, type: "ADMIN_CLASS", name: classA.name, code: classA.code},
+        });
+        await prisma.administrativeClassLeadership.create({
+            data: {administrativeClassId: room.id, accountId: t1.account.id, position: "HEAD_TEACHER"},
+        });
+        return {target, room};
+    };
+    const draft = await next(1, "DRAFT"), archive = await next(2, "ARCHIVED");
+    assert.equal((await myWorkspaceIds(t1.token, draft.target.id)).get(draft.room.id)?.role, "TEACHER");
+    assert.deepEqual([...await myWorkspaceIds(t1.token, term.id)], []);
+    assert.deepEqual([...await myWorkspaceIds(t1.token)], [], "a teacher with only future/history duties has no default class");
+
+    await prisma.workspaceMember.create({
+        data: {workspaceId: classA.id, accountId: t1.account.id, role: "TEACHER"},
+    });
+    assert.deepEqual([...await myWorkspaceIds(t1.token)].map(([id]) => id), [classA.id]);
+    assert.equal((await myWorkspaceIds(t1.token, archive.target.id)).get(archive.room.id)?.role, "TEACHER");
+});
 
 before(async () => {
     if (!enabled) return;

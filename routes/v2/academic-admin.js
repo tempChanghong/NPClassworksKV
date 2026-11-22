@@ -1,5 +1,6 @@
 import {Router} from "express";
 import scopedTermStructure from "./scoped-term-structure.js";
+import {scopedTermTeachingRouter} from "./scoped-term-teaching.js";
 import {getManagedClassRoster, replaceClassRoster, rosterRevision} from "../../services/classroomToolsService.js";
 import {readFileSync} from "node:fs";
 import {jwtAuth} from "../../middleware/jwt-auth.js";
@@ -1036,6 +1037,8 @@ router.delete(
 
 const termActorToken = res => res.locals.isLegacyToken
     ? {accountId: res.locals.account.id, tokenVersion: 1} : res.locals.tokenDecoded;
+
+router.use("/schools/:schoolId/academic-terms/:termId/teaching", scopedTermTeachingRouter(termActorToken));
 
 router.post("/terms/:termId/status", errors.catchAsync(async (req, res) => {
     if (req.body?.status === "ACTIVE") {

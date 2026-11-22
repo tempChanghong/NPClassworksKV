@@ -111,6 +111,7 @@ export function removeWorkspaceMember({managerAccountId, workspaceId, accountId}
 }
 
 export async function listMyWorkspaces({accountId, termId}) {
+    const workspaceScope = {isActive: true, ...(termId ? {termId} : {term: {status: "ACTIVE"}})};
     const [account, schoolManagerMemberships, memberships, responsibilityAccess] = await Promise.all([
         prisma.account.findUnique({where: {id: accountId}, select: {provider: true}}),
         prisma.schoolMember.findMany({
@@ -120,10 +121,7 @@ export async function listMyWorkspaces({accountId, termId}) {
         prisma.workspaceMember.findMany({
         where: {
             accountId,
-            workspace: {
-                isActive: true,
-                ...(termId ? {termId} : {term: {status: "ACTIVE"}}),
-            },
+            workspace: workspaceScope,
         },
         orderBy: {workspace: {name: "asc"}},
         include: {workspace: {include: myWorkspaceInclude}},
@@ -179,7 +177,7 @@ export async function listMyWorkspaces({accountId, termId}) {
     for (const item of managedResults) existingIds.add(item.workspace.id);
     const responsibilityIds = responsibilityAccess.readableIds.filter((id) => !existingIds.has(id));
     const responsibilityWorkspaces = responsibilityIds.length ? await prisma.workspace.findMany({
-        where: {id: {in: responsibilityIds}},
+        where: {...workspaceScope, id: {in: responsibilityIds}},
         include: myWorkspaceInclude,
         orderBy: {name: "asc"},
     }) : [];
