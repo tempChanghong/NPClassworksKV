@@ -500,6 +500,7 @@ model TermScreenPlacement {
   requestId     String   @db.Uuid
   actorId       String   @db.VarChar(191)
   termId        String   @db.VarChar(191)
+  activationRequestId String? @db.Uuid
   bindingId     String   @db.VarChar(191)
   fromClassId   String   @db.VarChar(191)
   targetClassId String   @db.VarChar(191)
@@ -508,7 +509,13 @@ model TermScreenPlacement {
   digest        String   @db.Char(64)
 
   @@id([schoolId, requestId])
-  @@unique([schoolId, termId, bindingId])
+  @@unique([schoolId, activationRequestId, bindingId])
+}
+
+model SchoolTermActivation {
+  schoolId  String @id @db.VarChar(191)
+  termId    String @db.VarChar(191)
+  requestId String @db.Uuid
 }
 
 model CurrentCourseGroupReceipt {

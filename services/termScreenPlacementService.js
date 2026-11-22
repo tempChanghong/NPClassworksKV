@@ -4,7 +4,7 @@ import {assertSchoolManager, authorizationError} from "./academicAuthorizationSe
 import {activationHash, lockTermActivation, termActivationTransaction} from "./academicTermTransitionService.js";
 import {rotateClassroomScreenCredential} from "./classroomScreenService.js";
 import {nativeObservation, verifiedDeployment} from "./schoolManagementOverviewService.js";
-import {isUnmatchedActivationScreen, latestTermActivation, listTermScreenPlacements} from "./termActivationReceipts.js";
+import {currentTermActivation, isUnmatchedActivationScreen, listTermScreenPlacements, recordedTermActivation} from "./termActivationReceipts.js";
 
 const readOptions = {isolationLevel: "RepeatableRead", timeout: 15000};
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
@@ -15,7 +15,8 @@ const changed = (reason, message) => fail(message, "TERM_SCREEN_PLACEMENT_CHANGE
 const notFound = () => fail("这台屏没有本次启用保留的安排记录", "TERM_SCREEN_PLACEMENT_NOT_AVAILABLE", 404);
 const receiptNotFound = () => fail("未找到本次安排回执", "TERM_SCREEN_PLACEMENT_RECEIPT_NOT_FOUND", 404);
 const termSelect = {id: true, name: true, academicYear: true, semester: true, status: true, startsAt: true, endsAt: true};
-const classSelect = {id: true, name: true, code: true, termId: true, isActive: true, type: true, grade: {select: {name: true}}};
+const classSelect = {id: true, name: true, code: true, termId: true, isActive: true, type: true, grade: {select: {name: true}},
+    term: {select: {schoolId: true, name: true}}};
 export const placementBindingSelect = {
     id: true, name: true, administrativeClassId: true, isActive: true, npepBindingRevision: true, credentialVersion: true,
     npepPairingEnabled: true, npepPrepared: true, administrativeClass: {select: classSelect},
@@ -68,25 +69,28 @@ async function candidatesFor(tx, schoolId, termId) {
     });
 }
 
-async function placementContext(tx, {schoolId, termId, bindingId}, deployment) {
-    const [term, activeCount, activated, binding, placements] = await Promise.all([
+async function placementContext(tx, {schoolId, termId, bindingId, activationRequestId}, deployment) {
+    const [term, activeCount, current, binding] = await Promise.all([
         tx.academicTerm.findFirst({where: {id: termId, schoolId}, select: termSelect}),
         tx.academicTerm.count({where: {schoolId, status: "ACTIVE"}}),
-        latestTermActivation(tx, schoolId, {termId}),
+        currentTermActivation(tx, schoolId, termId),
         tx.classroomScreenBinding.findFirst({where: {id: bindingId, schoolId}, select: placementBindingSelect}),
-        listTermScreenPlacements(tx, schoolId, termId),
     ]);
+    if (!term) throw notFound();
+    const activated = activationRequestId || term.status !== "ACTIVE" ?
+        await recordedTermActivation(tx, schoolId, termId, bindingId, activationRequestId) : current;
     const source = activated?.result.screens.find(row => row.bindingId === bindingId && isUnmatchedActivationScreen(row));
-    if (!term || !source) throw notFound();
+    if (!source) throw notFound();
+    const placements = await listTermScreenPlacements(tx, schoolId, activated.requestId);
     const record = placements.find(row => row.bindingId === bindingId);
-    const isCurrentTerm = term.status === "ACTIVE" && activeCount === 1;
+    const isCurrentTerm = term.status === "ACTIVE" && activeCount === 1 && current?.requestId === activated.requestId;
     const canArrange = isCurrentTerm && !record && binding?.isActive && binding.administrativeClassId === source.fromClass.id;
     const [candidates, placement] = await Promise.all([
         canArrange ? candidatesFor(tx, schoolId, termId) : [],
         observePlacement(tx, schoolId, isCurrentTerm ? term : null, binding, source.fromClass.id, record, deployment),
     ]);
-    return {schoolId, term, bindingId, name: binding?.name ?? source.name, fromClass: source.fromClass,
-        version: activationHash([schoolId, term, isCurrentTerm, source.fromClass, binding?.name, binding?.administrativeClassId,
+    return {schoolId, term, bindingId, activationRequestId: activated.requestId, name: binding?.name ?? source.name, fromClass: source.fromClass,
+        version: activationHash([schoolId, term, activated.requestId, isCurrentTerm, source.fromClass, binding?.name, binding?.administrativeClassId,
             binding?.isActive, binding?.npepBindingRevision, binding?.credentialVersion, record?.targetClassId]),
         canArrange: Boolean(canArrange), isCurrentTerm, candidates, placement};
 }
@@ -94,27 +98,29 @@ async function placementContext(tx, {schoolId, termId, bindingId}, deployment) {
 export function getTermScreenPlacement(args) {
     return prisma.$transaction(async tx => {
         await assertSchoolManager(args.accountId, args.schoolId, tx);
-        if (!id(args.termId)) throw notFound();
+        if (!id(args.termId) || args.activationRequestId != null && !uuid.test(args.activationRequestId)) throw notFound();
         return placementContext(tx, args, args.deployment ?? readDeployment);
     }, readOptions);
 }
 
 async function findReceipt(tx, schoolId, requestId) {
-    const [row] = await tx.$queryRaw`SELECT "requestId", "actorId", "termId", "bindingId", "fromClassId", "targetClassId", "targetClass",
+    const [row] = await tx.$queryRaw`SELECT "requestId", "actorId", "termId", "activationRequestId", "bindingId", "fromClassId", "targetClassId", "targetClass",
         to_char("createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt", digest
         FROM "TermScreenPlacement" WHERE "schoolId" = ${schoolId} AND "requestId" = ${requestId}::uuid`;
     return row;
 }
 
 async function receiptResult(tx, schoolId, row, deployment) {
-    const {requestId, termId, bindingId, fromClassId, targetClassId, createdAt} = row;
-    const [term, activeCount, binding] = await Promise.all([
+    const {requestId, termId, activationRequestId, bindingId, fromClassId, targetClassId, createdAt} = row;
+    const [term, current, activeCount, binding] = await Promise.all([
         tx.academicTerm.findFirst({where: {id: termId, schoolId}, select: termSelect}),
+        currentTermActivation(tx, schoolId, termId),
         tx.academicTerm.count({where: {schoolId, status: "ACTIVE"}}),
         tx.classroomScreenBinding.findFirst({where: {id: bindingId, schoolId}, select: placementBindingSelect}),
     ]);
-    return {receipt: {requestId, termId, bindingId, fromClassId, targetClassId, arrangedAt: createdAt},
-        placement: await observePlacement(tx, schoolId, activeCount === 1 ? term : null, binding, fromClassId, row, deployment)};
+    const isCurrentRound = Boolean(activationRequestId && current?.requestId === activationRequestId && activeCount === 1);
+    return {receipt: {requestId, termId, activationRequestId, bindingId, fromClassId, targetClassId, arrangedAt: createdAt},
+        placement: await observePlacement(tx, schoolId, isCurrentRound ? term : null, binding, fromClassId, row, deployment), isCurrentRound};
 }
 
 export function getTermScreenPlacementReceipt({accountId, schoolId, requestId, deployment = readDeployment}) {
@@ -128,11 +134,12 @@ export function getTermScreenPlacementReceipt({accountId, schoolId, requestId, d
 }
 
 export async function commitTermScreenPlacement({accountId, schoolId, bindingId, actorToken, input, deployment = readDeployment}) {
-    const {termId, requestId, targetClassId, version: expected, targetVersion} = input ?? {};
-    if (!id(termId) || !id(targetClassId) || typeof requestId !== "string" || !uuid.test(requestId) || !version(expected) || !version(targetVersion))
+    const {termId, requestId, targetClassId, version: expected, targetVersion, activationRequestId} = input ?? {};
+    if (!id(termId) || !id(targetClassId) || typeof requestId !== "string" || !uuid.test(requestId) || !version(expected) || !version(targetVersion) ||
+        activationRequestId != null && !uuid.test(activationRequestId))
         throw fail("请重新选择目标班级并核对安排", "TERM_SCREEN_PLACEMENT_INVALID", 422);
     const key = requestId.toLowerCase();
-    const digest = activationHash([termId, bindingId, targetClassId, expected, targetVersion]);
+    const digest = activationHash([termId, bindingId, targetClassId, expected, targetVersion, ...(activationRequestId ? [activationRequestId] : [])]);
     return prisma.$transaction(async tx => {
         await lockTermActivation(tx, accountId, schoolId, actorToken);
         const previous = await findReceipt(tx, schoolId, key);
@@ -141,7 +148,7 @@ export async function commitTermScreenPlacement({accountId, schoolId, bindingId,
                 throw fail("该安排编号已用于其他操作", "TERM_SCREEN_PLACEMENT_REQUEST_CONFLICT");
             return receiptResult(tx, schoolId, previous, deployment);
         }
-        const check = await placementContext(tx, {schoolId, termId, bindingId}, deployment);
+        const check = await placementContext(tx, {schoolId, termId, bindingId, activationRequestId}, deployment);
         if (!check.isCurrentTerm) throw changed("TERM_CHANGED", "启用学期已变化，请返回总览重新核对。");
         if (!check.canArrange || check.version !== expected)
             throw changed("BINDING_CHANGED", "这台屏的归属或办理状态已变化，请核对最新绑定。");
@@ -153,10 +160,10 @@ export async function commitTermScreenPlacement({accountId, schoolId, bindingId,
             data: {administrativeClassId: target.id, ...rotateClassroomScreenCredential()}});
         const targetClass = {id: target.id, name: target.name, code: target.code, gradeName: target.gradeName};
         const [saved] = await tx.$queryRaw`INSERT INTO "TermScreenPlacement"
-            ("schoolId", "requestId", "actorId", "termId", "bindingId", "fromClassId", "targetClassId", "targetClass", digest)
-            VALUES (${schoolId}, ${key}::uuid, ${accountId}, ${termId}, ${bindingId}, ${check.fromClass.id}, ${target.id},
+            ("schoolId", "requestId", "actorId", "termId", "activationRequestId", "bindingId", "fromClassId", "targetClassId", "targetClass", digest)
+            VALUES (${schoolId}, ${key}::uuid, ${accountId}, ${termId}, ${check.activationRequestId}::uuid, ${bindingId}, ${check.fromClass.id}, ${target.id},
                 ${JSON.stringify(targetClass)}::jsonb, ${digest})
-            RETURNING "requestId", "termId", "bindingId", "fromClassId", "targetClassId", "targetClass",
+            RETURNING "requestId", "termId", "activationRequestId", "bindingId", "fromClassId", "targetClassId", "targetClass",
                 to_char("createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt"`;
         return receiptResult(tx, schoolId, saved, deployment);
     }, termActivationTransaction);

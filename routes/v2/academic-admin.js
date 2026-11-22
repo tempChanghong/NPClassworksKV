@@ -9,7 +9,6 @@ import {createCurrentClassBatch, getCurrentClassBatchReceipt, validateCurrentCla
 import {
     cloneAcademicTerm,
     importOrganization,
-    setAcademicTermStatus,
 } from "../../services/organizationAdminService.js";
 import {
     removeWorkspaceMember,
@@ -36,6 +35,7 @@ import {commitTermScreenPlacement, getTermScreenPlacement, getTermScreenPlacemen
 import {commitTermActivation, commitTermDraft, getTermActivationReceipt, getTermDraftReceipt, getTermPreparation,
     getTermPreparationCheck, previewTermDraft}
     from "../../services/termPreparationService.js";
+import {commitTermStatus, getTermStatusReceipt, legacyTermStatus, previewTermStatus} from "../../services/termStatusService.js";
 import {getGradeTeachingPlan} from "../../services/gradeTeachingPlanReadService.js";
 import {commitSchoolOrganizationImport, getSchoolOrganizationImport, getSchoolOrganizationImportReceipt,
     previewSchoolOrganizationImport} from "../../services/schoolOrganizationImportService.js";
@@ -1048,10 +1048,11 @@ router.post("/terms/:termId/status", errors.catchAsync(async (req, res) => {
         });
         return res.json(errors.createSuccessResponse(result.term, "学期已通过启用检查并完成切换"));
     }
-    const term = await setAcademicTermStatus({
+    const term = await legacyTermStatus({
         accountId: res.locals.account.id,
         termId: req.params.termId,
-        status: req.body?.status,
+        input: req.body,
+        actorToken: termActorToken(res),
     });
     return res.json(errors.createSuccessResponse(term, "学期状态已更新"));
 }));
@@ -1072,6 +1073,7 @@ function termPreparationOperation(operation) {
         res.vary("Authorization");
         const value = await operation({accountId: res.locals.account.id, schoolId: req.params.schoolId,
             termId: req.params.termId ?? req.query.termId, bindingId: req.params.bindingId, requestId: req.params.requestId,
+            activationRequestId: req.query.activationRequestId,
             input: req.body, actorToken: termActorToken(res)});
         return res.json(errors.createSuccessResponse(value));
     });
@@ -1083,6 +1085,9 @@ router.get(termPreparationPath + "/receipts/:requestId", termPreparationOperatio
 router.get(termPreparationPath + "/drafts/:termId/check", termPreparationOperation(getTermPreparationCheck));
 router.post(termPreparationPath + "/drafts/:termId/activate", termPreparationOperation(commitTermActivation));
 router.get(termPreparationPath + "/activation-receipts/:requestId", termPreparationOperation(getTermActivationReceipt));
+router.post(termPreparationPath + "/terms/:termId/status-preview", termPreparationOperation(previewTermStatus));
+router.post(termPreparationPath + "/terms/:termId/status", termPreparationOperation(commitTermStatus));
+router.get(termPreparationPath + "/status-receipts/:requestId", termPreparationOperation(getTermStatusReceipt));
 router.get(termPreparationPath + "/screen-placements/:bindingId", termPreparationOperation(getTermScreenPlacement));
 router.post(termPreparationPath + "/screen-placements/:bindingId", termPreparationOperation(commitTermScreenPlacement));
 router.get(termPreparationPath + "/screen-placement-receipts/:requestId", termPreparationOperation(getTermScreenPlacementReceipt));

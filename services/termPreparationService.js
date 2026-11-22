@@ -4,9 +4,9 @@ import {prisma} from "../utils/prisma.js";
 import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
 import {activationChanged, activationDifferences, applyAcademicTermActivation, getAcademicTermReadiness, lockTermActivation, termActivationTransaction}
     from "./academicTermTransitionService.js";
-import {findTermActivationReceipt, isUnmatchedActivationScreen, latestTermActivation, listTermScreenPlacements} from "./termActivationReceipts.js";
+import {currentTermActivation, findTermActivationReceipt, isUnmatchedActivationScreen, latestTermActivation, listTermScreenPlacements,
+    saveTermOperationReceipt} from "./termActivationReceipts.js";
 import {describeTermScreenPlacement, placementBindingSelect} from "./termScreenPlacementService.js";
-import {lockSchoolManagement} from "./schoolOwnerPolicy.js";
 import {nativeObservation, schoolManagementAdminUrl, verifiedDeployment} from "./schoolManagementOverviewService.js";
 import {applyTermClonePlan, assertTermCloneTargetAvailable, readTermClonePlan} from "./termClonePlan.js";
 
@@ -16,7 +16,7 @@ const readOptions = {isolationLevel: "RepeatableRead", timeout: 15000};
 const fail = (message, code, status = 409, details) => authorizationError(message, code, status, details);
 const changed = () => fail("当前启用学期或来源配置已变化，请重新核对", "TERM_DRAFT_SOURCE_CHANGED");
 
-function presentTerm(term) {
+export function presentTerm(term) {
     if (!term) return null;
     return Object.fromEntries(Object.keys(publicTerm).map(key => [key, term[key]]));
 }
@@ -32,15 +32,21 @@ async function readActiveTerm(client, schoolId, lock = false) {
 export function getTermPreparation({accountId, schoolId}) {
     return prisma.$transaction(async tx => {
         await assertSchoolManager(accountId, schoolId, tx);
-        const [activeTerm, drafts, count, latestActivation] = await Promise.all([
+        const [activeTerm, terms, latestActivation, statusHistory] = await Promise.all([
             readActiveTerm(tx, schoolId),
-            tx.academicTerm.findMany({where: {schoolId, status: "DRAFT"}, select: publicTerm,
+            tx.academicTerm.findMany({where: {schoolId}, select: publicTerm,
                 orderBy: [{academicYear: "desc"}, {semester: "desc"}, {id: "asc"}]}),
-            tx.academicTerm.count({where: {schoolId}}),
             latestTermActivation(tx, schoolId, {accountId}),
+            tx.$queryRaw`SELECT "requestId", "termId", coalesce(result->>'operation', 'ACTIVATE') AS operation,
+                     result->'term'->>'name' AS "termName", "createdAt"
+                FROM "TermActivationReceipt" WHERE "schoolId" = ${schoolId}
+                AND "actorId" = ${accountId} AND result->>'operation' IS NOT NULL
+                ORDER BY "createdAt" DESC, "requestId" DESC`,
         ]);
         const adminUrl = schoolManagementAdminUrl();
-        return {schoolId, activeTerm, drafts, hasAnyTerm: count > 0, latestActivationRequestId: latestActivation?.requestId ?? null,
+        return {schoolId, activeTerm, terms, drafts: terms.filter(term => term.status === "DRAFT"),
+            hasAnyTerm: terms.length > 0, latestActivationRequestId: latestActivation?.requestId ?? null,
+            latestStatusRequestId: statusHistory[0]?.requestId ?? null, statusHistory,
             adminUrl, setupUrl: adminUrl ? new URL("setup", adminUrl).href : null};
     }, readOptions);
 }
@@ -69,7 +75,7 @@ function person(row) {
     return {accountId: row.accountId, name: name || localUsername || email || "教师", position: row.position};
 }
 
-function previewOf(plan, accountId) {
+function previewOf(plan, accountId, activeTerm) {
     const {term, settings, carry, counts, grades, workspaces} = plan;
     const byId = new Map(workspaces.map(row => [row.id, row]));
     const classLabel = ({id, name, code}) => ({id, name, code});
@@ -81,15 +87,17 @@ function previewOf(plan, accountId) {
             workspaceMembers: row.members.length, pendingInvitations: row.pendingInvitations.length,
         })),
         gradeDuties: grades.filter(row => row.leaderships.length).map(row => ({...classLabel(row), duties: row.leaderships.map(person)})),
-        version: hash([accountId, plan]),
+        version: hash([accountId, plan, activeTerm]),
     };
 }
 
 async function observe(tx, {accountId, schoolId}, {sourceTermId, target}, lock = false) {
-    if ((await readActiveTerm(tx, schoolId, lock))?.id !== sourceTermId) throw changed();
+    const source = await tx.academicTerm.findFirst({where: {id: sourceTermId, schoolId}, select: {id: true}});
+    if (!source) throw changed();
+    const activeTerm = await readActiveTerm(tx, schoolId, lock);
     const plan = await readTermClonePlan(tx, sourceTermId, target, {transitionMode: true, validateRange: true});
     await assertTermCloneTargetAvailable(tx, plan);
-    return {plan, preview: previewOf(plan, accountId)};
+    return {plan, preview: previewOf(plan, accountId, activeTerm)};
 }
 
 export function previewTermDraft(args) {
@@ -120,7 +128,7 @@ export async function commitTermDraft(args) {
     const {accountId, schoolId, input} = args;
     try {
         return await prisma.$transaction(async tx => {
-            await lockSchoolManagement(tx, accountId, schoolId);
+            await lockTermActivation(tx, accountId, schoolId, args.actorToken);
             const draft = validateDraft(input);
             const requestId = requestIdOf(input?.requestId);
             const {expectedVersion} = input;
@@ -169,6 +177,7 @@ async function readPreparationCheck(tx, {accountId, schoolId, termId}, deploymen
         };
     });
     return {ready, check: {schoolId, term: presentTerm(term), activeTerm, activationProof: ready.activationProof, archiveInvalidatesNative: activeTerm !== null,
+        evidenceComplete: !ready.missingScreenEvidence,
         blockingDiagnostics: ready.blockingDiagnostics,
         reminders: ready.overview.diagnostics.filter(row => row.severity !== "ERROR" && row.source !== "SCREEN"), screens}};
 }
@@ -192,8 +201,10 @@ function validateActivation(input) {
     return {requestId: requestId.toLowerCase(), proof};
 }
 
-async function readActivationOutcome(tx, schoolId, receipt, deployment) {
+export async function readActivationOutcome(tx, schoolId, receipt, deployment) {
     const activeTerm = await readActiveTerm(tx, schoolId);
+    const current = await currentTermActivation(tx, schoolId, activeTerm?.id);
+    const isCurrentRound = current?.requestId === receipt.requestId;
     const ids = receipt.screens.map(row => row.bindingId);
     const [bindings, config, devices] = ids.length ? await Promise.all([
         tx.classroomScreenBinding.findMany({where: {schoolId, id: {in: ids}}, select: placementBindingSelect}),
@@ -208,26 +219,34 @@ async function readActivationOutcome(tx, schoolId, receipt, deployment) {
     const byBinding = new Map(bindings.map(row => [row.id, row]));
     const deviceGroups = Map.groupBy(devices, row => row.screenBindingId);
     const placements = receipt.screens.some(isUnmatchedActivationScreen)
-        ? new Map((await listTermScreenPlacements(tx, schoolId, receipt.term.id)).map(row => [row.bindingId, row])) : new Map();
+        ? new Map((await listTermScreenPlacements(tx, schoolId, receipt.requestId)).map(row => [row.bindingId, row])) : new Map();
     const now = new Date();
     const screens = receipt.screens.map(row => {
         const binding = byBinding.get(row.bindingId);
+        const room = binding?.administrativeClass;
+        const live = room?.term?.schoolId === schoolId ? {
+            classId: room.id, className: room.name, termId: room.termId, termName: room.term?.name ?? null,
+            ...(binding.isActive && room.termId === activeTerm?.id ? nativeObservation(binding, deviceGroups.get(row.bindingId) ?? [], config, now) :
+                {state: "TERM_INACTIVE", lastReportedAt: null}),
+        } : null;
+        const rowState = {...row, live};
         if (isUnmatchedActivationScreen(row)) {
             const placement = describeTermScreenPlacement(binding, row.fromClass.id,
-                activeTerm?.id === receipt.term.id ? activeTerm.id : null, placements.get(row.bindingId),
+                isCurrentRound ? activeTerm?.id : null, placements.get(row.bindingId),
                 config, deviceGroups.get(row.bindingId) ?? [], now);
-            if (placement) return {...row, status: "VERIFY", lastReportedAt: null, placement};
+            if (placement) return {...rowState, status: "VERIFY", lastReportedAt: null, placement};
         }
         const destination = row.rebound ? row.targetClass : row.fromClass;
-        if (!binding?.isActive || !destination || binding.administrativeClassId !== destination.id || activeTerm?.id !== receipt.term.id)
-            return {...row, status: "VERIFY", lastReportedAt: null};
-        if (!row.rebound) return {...row, status: "RETAINED_ORIGINAL", lastReportedAt: null};
+        if (!binding?.isActive || !destination || binding.administrativeClassId !== destination.id || !isCurrentRound)
+            return {...rowState, status: "VERIFY", lastReportedAt: null};
+        if (!row.rebound && (!receipt.operation || row.fromClass?.termId !== receipt.term.id))
+            return {...rowState, status: "RETAINED_ORIGINAL", lastReportedAt: null};
         const native = nativeObservation(binding, deviceGroups.get(row.bindingId) ?? [], config, now);
         const status = native.state === "REPAIR_REQUIRED" || native.state === "AWAITING_REPORT" || native.state === "REPORTED" ||
             native.state === "AWAITING_PAIRING" ? native.state : "VERIFY";
-        return {...row, status, lastReportedAt: native.lastReportedAt};
+        return {...rowState, status, lastReportedAt: native.lastReportedAt};
     });
-    return {receipt, activeTerm, screens, placementSupported: true};
+    return {receipt, activeTerm, screens, placementSupported: true, isCurrentRound};
 }
 
 export function getTermActivationReceipt({accountId, schoolId, requestId, deployment = readDeployment}) {
@@ -236,7 +255,8 @@ export function getTermActivationReceipt({accountId, schoolId, requestId, deploy
         if (typeof requestId !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestId))
             throw fail("未找到本次启用回执", "TERM_ACTIVATION_RECEIPT_NOT_FOUND", 404);
         const known = await findTermActivationReceipt(tx, schoolId, requestId);
-        if (known?.actorId !== accountId) throw fail("未找到本次启用回执", "TERM_ACTIVATION_RECEIPT_NOT_FOUND", 404);
+        if (known?.actorId !== accountId || (known.result.operation && known.result.operation !== "ACTIVATE"))
+            throw fail("未找到本次启用回执", "TERM_ACTIVATION_RECEIPT_NOT_FOUND", 404);
         return readActivationOutcome(tx, schoolId, known.result, deployment);
     }, readOptions);
 }
@@ -262,8 +282,7 @@ export async function commitTermActivation({accountId, schoolId, termId, input, 
                 archiveInvalidatesNative: applied.archivedTerm !== null,
                 reboundScreens: applied.reboundScreens, screens: check.screens.map(row => ({...row,
                     rebound: Boolean(row.targetClass && row.targetClass.id !== row.fromClass?.id)}))};
-            await tx.$executeRaw`INSERT INTO "TermActivationReceipt" ("schoolId", "requestId", "actorId", "termId", result, digest)
-                VALUES (${schoolId}, ${requestId}::uuid, ${accountId}, ${termId}, ${JSON.stringify(receipt)}::jsonb, ${digest})`;
+            await saveTermOperationReceipt(tx, {schoolId, requestId, accountId, termId, receipt, digest, activated: true});
             return {state: "APPLIED", ...await readActivationOutcome(tx, schoolId, receipt, deployment)};
         }, termActivationTransaction);
     } catch (error) {

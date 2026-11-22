@@ -1,4 +1,4 @@
-import {createHash} from "node:crypto";
+import {createHash, randomUUID} from "node:crypto";
 import {readDeployment} from "../domain/npep/deployment.js";
 import {prisma} from "../utils/prisma.js";
 import {validateAccountToken} from "../utils/tokenManager.js";
@@ -7,16 +7,28 @@ import {cloneAcademicTerm} from "./organizationAdminService.js";
 import {lockSchoolManagement} from "./schoolOwnerPolicy.js";
 import {getSchoolManagementOverview, verifiedDeployment} from "./schoolManagementOverviewService.js";
 import {assertTermCloneTargetAvailable, readTermClonePlan} from "./termClonePlan.js";
+import {saveTermOperationReceipt} from "./termActivationReceipts.js";
 
 // Read after acquiring the school write lock, including if a prior editor
 // committed while this transaction was waiting for that lock.
 export const termActivationTransaction = {isolationLevel: "ReadCommitted", timeout: 30000};
 export const activationHash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const forceableDiagnostics = new Set([
+    "TERM_WITHOUT_GRADE", "TERM_WITHOUT_ADMIN_CLASS", "WALKING_SUBJECT_WITHOUT_GROUP",
+    "COURSE_GROUP_WITHOUT_SOURCE", "DISABLED_ACCOUNT_HAS_ASSIGNMENT", "DISABLED_GRADE_LEADER", "DISABLED_HOMEROOM",
+]);
 
 export async function lockTermActivation(tx, accountId, schoolId, actorToken) {
     await lockSchoolManagement(tx, accountId, schoolId);
     if (actorToken) {
-        try { await validateAccountToken(actorToken, tx); }
+        await tx.$queryRaw`SELECT id FROM "Account" WHERE id = ${accountId} FOR SHARE`;
+        if (actorToken.sessionId)
+            await tx.$queryRaw`SELECT id FROM "AccountSession" WHERE id = ${actorToken.sessionId} FOR SHARE`;
+        try {
+            if (typeof actorToken.exp === "number" && actorToken.exp * 1000 <= Date.now())
+                throw new Error("Access token expired while awaiting the school lock");
+            await validateAccountToken(actorToken, tx);
+        }
         catch (error) {
             if (error.code) throw error;
             throw authorizationError("登录已失效，请重新登录后核对启用计划", "AUTH_JWT_EXPIRED", 401);
@@ -53,7 +65,7 @@ export async function getAcademicTermReadiness({accountId, termId, deployment = 
     const read = async client => {
         const term = await requireManagedTerm(accountId, termId, client);
         const [overview, activeTerms, targetClasses, screens] = await Promise.all([
-            getSchoolManagementOverview({managerAccountId: accountId, schoolId: term.schoolId, termId: term.id}, client),
+            getSchoolManagementOverview({managerAccountId: accountId, schoolId: term.schoolId, termId: term.id, deployment}, client),
             client.academicTerm.findMany({where: {schoolId: term.schoolId, status: "ACTIVE"}, take: 2}),
             client.workspace.findMany({where: {termId: term.id, type: "ADMIN_CLASS", isActive: true}, select: {id: true, code: true, name: true}, orderBy: {id: "asc"}}),
             client.classroomScreenBinding.findMany({where: {schoolId: term.schoolId, isActive: true},
@@ -73,23 +85,30 @@ export async function getAcademicTermReadiness({accountId, termId, deployment = 
             return original && (targetByCode.has(original.code) || original.termId === scopeActiveTerm?.id);
         });
         const config = affected.length ? await verifiedDeployment(client, deployment) : null;
-        const devices = config ? await client.npepDevice.findMany({
-            where: {schoolId: term.schoolId, screenBindingId: {in: affected.map(row => row.id)}, state: "ACTIVE",
-                serverInstanceId: config.serverInstanceId, deploymentEpoch: config.deploymentEpoch, credentialExpiresAt: {gt: new Date()}},
-            select: {id: true, screenBindingId: true, bindingRevision: true, administrativeClassId: true},
+        const now = new Date();
+        const devices = affected.length ? await client.npepDevice.findMany({
+            where: {schoolId: term.schoolId, screenBindingId: {in: affected.map(row => row.id)}},
+            select: {id: true, screenBindingId: true, bindingRevision: true, administrativeClassId: true,
+                serverInstanceId: true, deploymentEpoch: true, state: true, credentialExpiresAt: true},
         }) : [];
-        const byBinding = new Map(devices.map(device => [device.screenBindingId, device]));
+        const withHistory = new Set(devices.map(row => row.screenBindingId));
+        const byBinding = new Map(devices.filter(device => device.state === "ACTIVE" && device.credentialExpiresAt > now &&
+            (!config || device.serverInstanceId === config.serverInstanceId && device.deploymentEpoch === config.deploymentEpoch))
+            .map(device => [device.screenBindingId, device]));
         const versions = [];
         const screenMappings = screens.map(screen => {
             const originalClass = originalsById.get(screen.administrativeClassId) ?? null;
             const targetClass = originalClass ? targetByCode.get(originalClass.code) ?? null : null;
             const device = byBinding.get(screen.id);
-            const paired = device?.bindingRevision === screen.npepBindingRevision &&
+            const matchesBinding = device?.bindingRevision === screen.npepBindingRevision &&
                 device.administrativeClassId === originalClass?.id;
+            const paired = Boolean(config && matchesBinding);
+            const nativeUnknown = Boolean(!config && matchesBinding);
+            const previouslyPaired = withHistory.has(screen.id);
             versions.push({bindingId: screen.id, version: activationHash([screen.administrativeClassId, screen.npepBindingRevision,
-                screen.name, originalClass, targetClass, paired ? device.id : null])});
+                screen.name, originalClass, targetClass, paired ? device.id : null, nativeUnknown, previouslyPaired])});
             return {screenId: screen.id, screenName: screen.name, fromClass: originalClass?.name ?? null, classCode: originalClass?.code ?? null,
-                targetClass, ...(existingClient ? {originalClass, paired: Boolean(paired)} : {})};
+                targetClass, originalClass, paired, nativeUnknown, previouslyPaired};
         });
         const blockingDiagnostics = overview.diagnostics.filter(item => item.severity === "ERROR");
         const current = scopeActiveTerm?.id === term.id ? null : scopeActiveTerm;
@@ -97,17 +116,24 @@ export async function getAcademicTermReadiness({accountId, termId, deployment = 
         const diagnosticsVersion = activationHash(blockingDiagnostics.map(row => JSON.stringify(row)).sort());
         const activationVersion = activationHash([accountId, termVersion, diagnosticsVersion, versions]);
         const activationProof = {version: activationVersion, termVersion, diagnosticsVersion, screens: versions};
-        return {term, currentActiveTerm: current, overview, screenMappings,
+        const missingScreenEvidence = screens.some(screen => !originalsById.has(screen.administrativeClassId)) ||
+            (!config && screenMappings.some(row => row.nativeUnknown));
+        return {term, currentActiveTerm: current, overview, screenMappings, missingScreenEvidence,
             mappedScreens: screenMappings.filter(row => row.targetClass).length,
             unmappedScreens: screenMappings.filter(row => !row.targetClass),
-            blockingDiagnostics, ready: blockingDiagnostics.length === 0, activationVersion, activationProof,
+            blockingDiagnostics, ready: !missingScreenEvidence && blockingDiagnostics.length === 0,
+            canForce: !missingScreenEvidence && blockingDiagnostics.length > 0 &&
+                blockingDiagnostics.every(row => forceableDiagnostics.has(row.code)), activationVersion, activationProof,
             ...(existingClient ? {scopeActiveTerm} : {})};
     };
     return existingClient ? read(existingClient) : prisma.$transaction(read, {isolationLevel: "RepeatableRead", timeout: 15000});
 }
 
 export async function applyAcademicTermActivation(tx, readiness, {force = false, rebindScreens = true} = {}) {
-    if (!readiness.ready && !force) {
+    if (readiness.missingScreenEvidence) {
+        throw authorizationError("大屏归属或原生授权依据不足，请核对后重新预览", "TERM_SCREEN_EVIDENCE_UNAVAILABLE", 409);
+    }
+    if (!readiness.ready && (!force || !readiness.canForce)) {
         throw authorizationError("学期仍有阻断项，请修复后重试或明确强制启用", "TERM_NOT_READY", 409, {
             diagnostics: readiness.blockingDiagnostics,
         });
@@ -153,6 +179,10 @@ export async function activateAcademicTermTransition({accountId, termId, force =
     // Older web clients do not send their displayed version. Still fence their
     // submitted plan against changes between the first read and the write.
     const {term, activationVersion, activationProof} = await getAcademicTermReadiness({accountId, termId});
+    if (force) {
+        throw authorizationError("请刷新学校管理网页，再核对具体教务影响和迁屏选项后强制启用",
+            "TERM_STATUS_PREVIEW_REQUIRED", 428);
+    }
     const expected = expectedVersion ?? activationVersion;
     try {
         return await prisma.$transaction(async tx => {
@@ -165,7 +195,24 @@ export async function activateAcademicTermTransition({accountId, termId, force =
                 throw activationChanged(activationDifferences(prior, fresh.activationProof,
                     new Map(fresh.screenMappings.map(row => [row.screenId, row.screenName]))));
             }
+            if (fresh.term.status === "ACTIVE") return {term: fresh.term, reboundScreens: 0, unmappedScreens: fresh.unmappedScreens};
             const {archivedTerm, ...legacyResult} = await applyAcademicTermActivation(tx, fresh, {force, rebindScreens});
+            const requestId = randomUUID();
+            const screens = fresh.screenMappings.map(row => {
+                const rebound = Boolean(rebindScreens && row.targetClass && row.targetClass.id !== row.originalClass?.id);
+                const archiveInvalidatesNative = Boolean(archivedTerm && archivedTerm.id === row.originalClass?.termId);
+                return {bindingId: row.screenId, name: row.screenName, fromClass: row.originalClass,
+                    targetClass: rebound ? row.targetClass : null, rebound, intentionallyRetained: !rebindScreens,
+                    placementNeeded: rebindScreens && !row.targetClass && row.originalClass?.termId !== termId,
+                    nativeImpact: row.paired && (rebound || archiveInvalidatesNative) ? "REPAIR_REQUIRED" : rebound ? "VERIFY" : "UNCHANGED",
+                    archiveInvalidatesNative};
+            });
+            const receipt = {requestId, operation: "ACTIVATE", term: legacyResult.term, previousTerm: fresh.term,
+                previousActiveTerm: fresh.scopeActiveTerm, activeTermAfterWrite: legacyResult.term, rebindScreens,
+                forced: force && !fresh.ready, archivedTerm, archiveInvalidatesNative: Boolean(archivedTerm),
+                reboundScreens: legacyResult.reboundScreens, screens};
+            await saveTermOperationReceipt(tx, {schoolId: term.schoolId, requestId, accountId, termId, receipt,
+                digest: activationHash([termId, expected, force, rebindScreens]), activated: true});
             return legacyResult;
         }, termActivationTransaction);
     } catch (error) {

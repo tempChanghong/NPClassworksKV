@@ -301,7 +301,8 @@ export async function getSchoolMigrationReadiness({managerAccountId, schoolId}) 
             supportsExportReauthentication(account?.provider) ? "OAUTH" : "UNAVAILABLE";
         const {id, code, name, updatedAt} = data.school;
         return {format: FORMAT, formatVersion: FORMAT_VERSION, school: {id, code, name, updatedAt}, role: membership.role,
-            reauthMethod, counts: summarize(data), retained: data.retained, screenActions: migrationScreenActions(data),
+            reauthMethod, hasActiveTerm: data.terms.filter(row => row.status === "ACTIVE").length === 1,
+            counts: summarize(data), retained: data.retained, screenActions: migrationScreenActions(data),
             exclusions, requiresEmptyTarget: true};
     }, {isolationLevel: "RepeatableRead", timeout: 120000});
 }

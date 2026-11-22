@@ -638,7 +638,7 @@ test("the legacy readiness hands out the same activation version and refuses a s
     assertNoWrite(before, await snapshot(f.school.id), "旧入口失效版本");
 });
 
-test("the legacy activate keeps force, rebindScreens:false and the original result shape", {skip}, async () => {
+test("the legacy ordinary activate keeps rebindScreens:false and the original result shape", {skip}, async () => {
     const f = await seed("L");
     const termId = await draft(f);
     const mappedBefore = await bindingOf(f.mappedScreen.id);

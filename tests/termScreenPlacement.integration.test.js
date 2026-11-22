@@ -709,3 +709,76 @@ test("the overview points at the new page only when the client asks for it, and 
         assert.equal(await retained(query), undefined, `落位之后（${query}）不应再要求管理员处理这块屏`);
     }
 });
+
+
+/** 预览并提交一次学期状态（同一学期归档/再启用时用来制造下一轮启用回执）。 */
+async function changeTermStatus(f, termId, action, rebindScreens = false) {
+    const preview = data(await call(f.adminToken, "POST",
+        `${termBasePath(f.school.id)}/terms/${termId}/status-preview`, {action, rebindScreens}));
+    const requestId = randomUUID();
+    const value = data(await call(f.adminToken, "POST",
+        `${termBasePath(f.school.id)}/terms/${termId}/status`,
+        {action, rebindScreens, requestId, proof: preview.proof, force: false}));
+    assert.equal(value.state, "APPLIED", `${action} 应直接生效`);
+    return {requestId, value};
+}
+
+test("each activation round arranges only its own unmatched screens", {skip}, async () => {
+    const f = await prepare("R2");
+    const pageOf = async (activationRequestId) => data(await call(f.adminToken, "GET",
+        `${placementPath(f.school.id, f.orphanScreen.id)}?termId=${f.termId}&activationRequestId=${activationRequestId}`));
+
+    // 第一轮：目标学期启用时这块屏留在历史班，页面绑定第一轮回执。
+    const page1 = await pageOf(f.activationRequestId);
+    assert.equal(page1.activationRequestId, f.activationRequestId, "第一轮页面应绑定第一轮启用回执");
+    assert.equal(page1.canArrange, true, "第一轮页面应可安排");
+    const targetClass = page1.candidates.find((row) => row.code === "C08");
+    assert.ok(targetClass, "第一轮页面应提供目标班候选");
+
+    const placed1 = data(await call(f.adminToken, "POST", placementPath(f.school.id, f.orphanScreen.id),
+        placementBody(page1, targetClass, {activationRequestId: f.activationRequestId})));
+    assert.equal(placed1.receipt.activationRequestId, f.activationRequestId);
+    assert.equal((await bindingRow(f.orphanScreen.id)).administrativeClassId, targetClass.id, "第一轮应真的把屏挪进目标班");
+
+    // 重新启用原学期（保留绑定），再用合法网页 PATCH 把这块屏调回历史原班 C99。
+    await changeTermStatus(f, f.pastTerm.id, "ACTIVATE", false);
+    const moved = data(await call(f.adminToken, "PATCH", legacyScreenPath(f.school.id, f.orphanScreen.id),
+        {administrativeClassId: f.pastClass.id}));
+    assert.equal(moved.administrativeClassId, f.pastClass.id, "网页换班应把屏调回历史原班");
+
+    // 再用 rebindScreens:true 启用目标学期：C99 在目标学期没有同码班，屏重新变成未匹配。
+    const round2 = await changeTermStatus(f, f.termId, "ACTIVATE", true);
+    const round2Id = round2.value.receipt.requestId;
+    assert.notEqual(round2Id, f.activationRequestId, "两轮启用回执编号必须不同");
+
+    // 同班另一屏（第二轮页面读之前放进目标班），用来证明第二轮只挪待测屏。
+    const neighbor = await makeScreen(f.school, targetClass, f.admin.id, {name: "同班邻居屏"});
+
+    // 旧一轮的页面在第二轮必须零写入。
+    const before = await placementState(f);
+    failure(await call(f.adminToken, "POST", placementPath(f.school.id, f.orphanScreen.id),
+        placementBody(page1, targetClass, {activationRequestId: f.activationRequestId})),
+        409, "TERM_SCREEN_PLACEMENT_CHANGED");
+    assert.deepEqual(await placementState(f), before, "旧一轮预览不得写入任何行");
+
+    // 第二轮页面：绑定新回执、真的可安排、写入自己的回执。
+    const page2 = await pageOf(round2Id);
+    assert.equal(page2.activationRequestId, round2Id, "第二轮页面应绑定第二轮启用回执");
+    assert.equal(page2.canArrange, true, "第二轮页面应再次可安排");
+    const target2 = page2.candidates.find((row) => row.code === "C08");
+    const placed2 = data(await call(f.adminToken, "POST", placementPath(f.school.id, f.orphanScreen.id),
+        placementBody(page2, target2, {activationRequestId: round2Id})));
+    assert.equal(placed2.receipt.activationRequestId, round2Id);
+    assert.notEqual(placed2.receipt.requestId, placed1.receipt.requestId, "第二轮必须写自己的回执编号");
+    assert.equal((await bindingRow(f.orphanScreen.id)).administrativeClassId, targetClass.id, "第二轮应真的再写一次绑定");
+
+    // 两端本人回执各自读取，互不串轮次。
+    const first = data(await call(f.adminToken, "GET", placementReceiptPath(f.school.id, placed1.receipt.requestId)));
+    assert.equal(first.receipt.activationRequestId, f.activationRequestId, "第一轮回执仍只属于第一轮");
+    assert.equal(first.placement.targetClass.id, targetClass.id);
+    const second = data(await call(f.adminToken, "GET", placementReceiptPath(f.school.id, placed2.receipt.requestId)));
+    assert.equal(second.receipt.activationRequestId, round2Id, "第二轮回执应属于第二轮");
+
+    // 同班另一屏没有被挪。
+    assert.equal((await bindingRow(neighbor.id)).administrativeClassId, targetClass.id, "同班另一屏不应被挪");
+});
