@@ -12,7 +12,7 @@ import {
     validateLocalUsername,
     validateTeacherPin,
 } from "../domain/localAccount.js";
-import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
+import {assertSchoolManager, authorizationError, lockInitialSchoolCreation} from "./academicAuthorizationService.js";
 
 const LOCAL_PROVIDER = "school-local";
 const BCRYPT_ROUNDS = Math.min(14, Math.max(10, Number(process.env.LOCAL_AUTH_BCRYPT_ROUNDS) || 10));
@@ -63,15 +63,19 @@ export async function bootstrapLocalAdministrator({setupKey, schoolCode, usernam
         throw authorizationError("管理员 PIN 需为4至8位数字", "INVALID_TEACHER_PIN", 400);
     }
 
-    const account = await prisma.account.create({
-        data: {
+    const hash = await bcrypt.hash(pin, BCRYPT_ROUNDS);
+    const account = await prisma.$transaction(async tx => {
+        await lockInitialSchoolCreation(tx);
+        if (await tx.school.count() > 0 || await tx.account.count({where: {provider: LOCAL_PROVIDER}}) > 0)
+            throw authorizationError("实例已经创建过首位管理员", "INSTANCE_ALREADY_BOOTSTRAPPED", 409);
+        return tx.account.create({data: {
             provider: LOCAL_PROVIDER,
             providerId: localProviderId(normalizedSchoolCode, normalizedUsername),
             name: displayName,
             localUsername: normalizedUsername,
-            localPasswordHash: await bcrypt.hash(pin, BCRYPT_ROUNDS),
+            localPasswordHash: hash,
             providerData: {schoolCode: normalizedSchoolCode, bootstrapAdministrator: true},
-        },
+        }});
     });
     const tokens = await generateTokenPair(account);
     return {account: publicLocalAccount(account), ...tokens};

@@ -10,6 +10,7 @@ import {generateTokenPair, refreshAccessToken, revokeAllTokens, revokeRefreshTok
 import {prepareTokenPair, verifyAccessToken} from "../utils/tokenManager.js";
 import {jwtAuth} from "../middleware/jwt-auth.js";
 import {captureManagementGrantSnapshot, recheckDesktopManagementGrants, recordManagementLogin} from "../services/schoolManagementAuthority.js";
+import {acceptExportReauthentication, beginExportReauthentication, declineExportReauthentication} from "../services/schoolMigrationReauthentication.js";
 import errors from "../utils/errors.js";
 import { prisma } from "../utils/prisma.js";
 import {claimWorkspaceInvitations, lockWorkspaceEmails, trustedWorkspaceEmail} from "../services/workspaceInvitationClaimService.js";
@@ -446,11 +447,18 @@ function browserStateCookieOptions(provider, desktop) {
     return desktop ? {...stateCookieOptions, path: new URL(getCallbackURL(provider)).pathname} : stateCookieOptions;
 }
 
+router.get("/oauth/migration/:reauthId", oauthInitiationLimiter, (req, res) => {
+    const reauthId = req.params.reauthId;
+    const attempt = beginExportReauthentication(reauthId);
+    if (!attempt) return desktopPage(res, "迁移导出验证已过期", "<p>请在原管理窗口重新发起本次导出验证。</p>", 410);
+    return beginOAuthBrowser(res, attempt.provider, {migrationReauthId: reauthId, migrationNonce: attempt.nonce});
+});
+
 function beginOAuthBrowser(res, provider, handoff) {
     const providerConfig = configuredProvider(provider);
     const pkceAllowed = !!providerConfig.pkce;
     // 生成state参数
-    const state = handoff.desktopRequestId ? `d-${generateState()}` : generateState();
+    const state = handoff.desktopRequestId ? `d-${generateState()}` : handoff.migrationReauthId ? `m-${generateState()}` : generateState();
 
     // PKCE: 若启用，为此次会话生成code_verifier/challenge
     let codeChallenge, codeVerifier;
@@ -468,7 +476,7 @@ function beginOAuthBrowser(res, provider, handoff) {
         browserBinding,
         ...handoff,
     })) return res.status(503).json({success: false, code: "OAUTH_BUSY", message: "登录请求繁忙，请稍后重试"});
-    res.cookie(stateCookie(state), browserBinding, {...browserStateCookieOptions(provider, handoff.desktopRequestId), maxAge: 300000});
+    res.cookie(stateCookie(state), browserBinding, {...browserStateCookieOptions(provider, handoff.desktopRequestId || handoff.migrationReauthId), maxAge: 300000});
 
     // 构建授权URL
     const params = new URLSearchParams({
@@ -483,6 +491,13 @@ function beginOAuthBrowser(res, provider, handoff) {
     if (provider === "google") {
         params.append("access_type", "offline");
         params.append("prompt", "consent");
+    }
+    if (handoff.migrationReauthId) {
+        if (!params.get("scope")?.split(/\s+/).includes("openid")) params.set("scope", `openid ${params.get("scope") ?? ""}`.trim());
+        params.set("prompt", "login");
+        params.set("max_age", "0");
+        params.set("nonce", handoff.migrationNonce);
+        res.set({"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"});
     }
 
     if (pkceAllowed && codeChallenge) {
@@ -504,8 +519,20 @@ router.get("/oauth/:provider/callback", async (req, res) => {
     const {provider} = req.params;
     const {code, state, error} = req.query;
     const desktopState = typeof state === "string" && /^d-[A-Za-z0-9_-]{43}$/.test(state);
+    const migrationState = typeof state === "string" && /^m-[A-Za-z0-9_-]{43}$/.test(state);
     const stateData = typeof state === "string" ? oauthStates.consume(state, provider, req.cookies?.[stateCookie(state)]) : null;
     const desktop = stateData?.desktopRequestId;
+    const migration = stateData?.migrationReauthId;
+    const migrationDenied = () => desktopPage(res, "未完成迁移导出验证",
+        "<p>无法核实同一身份的本次重新认证，请回到原管理窗口核对。</p>", 400);
+    if (migrationState) {
+        if (!migration) return migrationDenied();
+        res.clearCookie(stateCookie(state), browserStateCookieOptions(provider, true));
+        if (error || typeof code !== "string" || !code) {
+            declineExportReauthentication(migration);
+            return migrationDenied();
+        }
+    }
     if (desktopState) {
         if (!desktop || !desktopOAuth.isCurrent(desktop, provider, stateData.attempt)) return endedDesktopPage(res);
         res.clearCookie(stateCookie(state), browserStateCookieOptions(provider, true));
@@ -536,7 +563,7 @@ router.get("/oauth/:provider/callback", async (req, res) => {
     }
 
     // 删除已使用的state
-    if (!desktop) res.clearCookie(stateCookie(state), stateCookieOptions);
+    if (!desktop && !migration) res.clearCookie(stateCookie(state), stateCookieOptions);
 
     const providerConfig = oauthProviders[provider];
 
@@ -580,6 +607,14 @@ router.get("/oauth/:provider/callback", async (req, res) => {
         }
 
         const tokenData = await tokenResponse.json();
+        if (migration) {
+            const verified = tokenResponse.ok && await acceptExportReauthentication(migration, provider, tokenData.id_token);
+            if (!verified) {
+                declineExportReauthentication(migration);
+                return migrationDenied();
+            }
+            return desktopPage(res, "已重新核实所有者身份", "<p>回到原管理窗口可继续本次迁移导出。</p>");
+        }
 
         if (!tokenData.access_token) {
             throw new Error("获取访问令牌失败");
@@ -683,6 +718,10 @@ router.get("/oauth/:provider/callback", async (req, res) => {
         res.redirect(callbackUrl.toString());
 
     } catch (error) {
+        if (migration) {
+            declineExportReauthentication(migration);
+            return migrationDenied();
+        }
         if (desktop) {
             desktopOAuth.decline(desktop, provider, stateData.attempt);
             console.error("Desktop OAuth browser verification failed", {provider, name: error.name});

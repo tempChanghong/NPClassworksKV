@@ -51,6 +51,11 @@ app.use("/api/v2/ops", operationsRouter);
 app.use(bodyParser.urlencoded({extended: true}));
 // 组织与教师批量配置会携带较大的 JSON 文档；保留明确上限，避免使用 Express 默认的 100 KB。
 app.use(bodyParser.json({limit: "2mb"}));
+logger.token("url", req => {
+    const url = req.originalUrl ?? req.url;
+    return /\/accounts\/oauth\/(?:migration\/|[^/]+\/callback(?:\?|$))|\/migration\/reauth\//.test(url)
+        ? url.split("?")[0].replace(/(\/migration\/reauth\/|\/oauth\/migration\/)[^/]+$/, "$1[request]") : url;
+});
 app.use(logger("dev"));
 app.use(express.urlencoded({extended: false}));
 // app.use(cookieParser());

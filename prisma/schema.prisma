@@ -306,6 +306,14 @@ model InstanceSetup {
   updatedAt            DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
 }
 
+model InstanceSchoolTransfer {
+  id            String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  singleton     Boolean @unique @default(true)
+  migrationId   String? @unique @db.Uuid
+  packageDigest String? @db.Char(64)
+  result        Json?   @db.JsonB
+}
+
 model SchoolMember {
   schoolId  String           @db.VarChar(191)
   accountId String           @db.VarChar(191)

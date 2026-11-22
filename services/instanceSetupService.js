@@ -1,6 +1,8 @@
 import bcrypt from "bcrypt";
 import {prisma} from "../utils/prisma.js";
 import {lockInitialSchoolCreation} from "./academicAuthorizationService.js";
+import {accountRequestClaims} from "../utils/accountRequestContext.js";
+import {assertManagementWriteSession, lockSchoolManagement} from "./schoolOwnerPolicy.js";
 import {generateTokenPair} from "../utils/jwt.js";
 import {
     localProviderId,
@@ -128,6 +130,7 @@ export async function getInstanceSetupStatus() {
         state: snapshot.state,
         completedAt: snapshot.setup?.completedAt || null,
         legacyCompleted: snapshot.legacyCompleted,
+        supportsDesktopSetup: true,
         canStart: !snapshot.completed && checks.filter((item) => item.severity === "ERROR").every((item) => item.ok),
         checks,
         counts: snapshot.counts,
@@ -142,7 +145,7 @@ async function requireSetupContext() {
     const membership = await prisma.schoolMember.findFirst({
         where: {role: "OWNER"},
         include: {
-            account: {select: {id: true, name: true}},
+            account: {select: {id: true, name: true, localUsername: true, provider: true}},
             school: {
                 include: {
                     subjects: {orderBy: [{sortOrder: "asc"}, {name: "asc"}]},
@@ -169,7 +172,9 @@ async function requireSetupContext() {
 
 export async function getInstanceSetupContext() {
     const {membership, school, term} = await requireSetupContext();
+    const [transfer] = await prisma.$queryRaw`SELECT "migrationId" FROM "InstanceSchoolTransfer" WHERE singleton`;
     return {
+        migrationId: transfer?.migrationId ?? null,
         owner: membership.account,
         school: {
             id: school.id,
@@ -411,6 +416,9 @@ export async function initializeInstanceCore(input) {
 export async function completeInstanceSetup() {
     const snapshot = await loadSetupSnapshot();
     if (snapshot.completed) return getInstanceSetupStatus();
+    const [transfer] = await prisma.$queryRaw`SELECT "migrationId" FROM "InstanceSchoolTransfer" WHERE singleton`;
+    if (transfer?.migrationId)
+        throw setupError("请刷新设置页面，并用迁入学校的所有者真实登录后完成初始化", "SETUP_OWNER_LOGIN_REQUIRED", 409);
     if (!snapshot.counts.owners || !snapshot.counts.activeTerms) {
         throw setupError("至少需要一位学校所有者和一个启用学期", "SETUP_CORE_INCOMPLETE", 409);
     }
@@ -421,4 +429,26 @@ export async function completeInstanceSetup() {
         create: {id: SETUP_ID, setupVersion: SETUP_VERSION, completedAt: new Date(), completedByAccountId: owner?.accountId || null},
     });
     return getInstanceSetupStatus();
+}
+
+export async function completeInstanceSetupWithOwnerLogin(accountId, schoolId) {
+    if (typeof schoolId !== "string" || !schoolId)
+        throw setupError("请核对已创建学校", "SETUP_INPUT_INVALID", 422);
+    return prisma.$transaction(async tx => {
+        await lockInitialSchoolCreation(tx);
+        const snapshot = await loadSetupSnapshot(tx);
+        if (!snapshot.setup || snapshot.counts.schools !== 1 || snapshot.counts.activeTerms !== 1)
+            throw setupError("请先完成学校及启用学期设置", "SETUP_CORE_INCOMPLETE", 409);
+        const member = await lockSchoolManagement(tx, accountId, schoolId);
+        if (member.role !== "OWNER") throw setupError("请使用该校所有者登录", "SETUP_OWNER_REQUIRED", 403);
+        await assertManagementWriteSession(tx, accountId);
+        const claims = accountRequestClaims(accountId);
+        const [proof] = await tx.$queryRaw`SELECT method,"verifiedAt" FROM "SchoolManagementLogin" WHERE
+            "sessionId"=${claims.sessionId} AND "accountId"=${accountId} AND
+            ("schoolId"=${schoolId} OR method='OAUTH') AND "verifiedAt">=${snapshot.setup.startedAt}`;
+        if (!proof) throw setupError("请在此实例重新登录该校所有者，完成真实登录验证", "SETUP_OWNER_LOGIN_REQUIRED", 409);
+        const setup = snapshot.setup.completedAt ? snapshot.setup : await tx.instanceSetup.update({where: {id: SETUP_ID},
+            data: {completedAt: new Date(), completedByAccountId: accountId}});
+        return {schoolId, state: "COMPLETED", completedAt: setup.completedAt, ownerVerifiedAt: proof.verifiedAt, method: proof.method};
+    });
 }

@@ -8,7 +8,7 @@ const errorHandler = (err, req, res, next) => {
     // An invalid JSON body can be attached to a parser error before it reaches the router.
     const screenDuty = /\/screen-duty(?:[/?]|$)/.test(req.originalUrl ?? "");
     const homeworkSettings = /\/admin\/schools\/[^/]+\/homework-settings(?:[/?]|$)/.test(req.originalUrl ?? "");
-    const schoolSetup = /\/api\/v2\/(?:admin\/organization\/import|setup\/(?:session|initialize|organization\/import))(?:[/?]|$)/
+    const schoolSetup = /\/api\/v2\/(?:admin\/(?:organization\/import|schools\/[^/]+\/migration)|setup\/(?:session|initialize|desktop-complete|migration|organization\/import))(?:[/?]|$)/
         .test(req.originalUrl ?? "");
     const accountCredentials = /\/admin\/schools\/[^/]+\/(?:profile|management-accounts|local-admins|local-accounts|local-teachers)(?:[/?]|$)|\/accounts\/(?:oauth\/desktop|local\/(?:bootstrap|login|change-pin|recover-owner))(?:[/?]|$)/
         .test(req.originalUrl ?? "");
@@ -27,7 +27,7 @@ const errorHandler = (err, req, res, next) => {
         const statusCode = err.statusCode || err.status || 500;
         const controlled = typeof err.code === "string" && /^(TEACHER_|SCREEN_|SCHOOL_|AUTH_|HOMEWORK_SETTINGS_)/.test(err.code);
         const accountError = statusCode < 500 && typeof err.code === "string" && /^(?:MANAGEMENT_|LOCAL_|OWNER_SUCCESSOR_|LAST_SCHOOL_OWNER$|CURRENT_PIN_|INVALID_(?:MANAGEMENT_|LOCAL_|TEACHER_PIN$|ACCOUNT_NAME$|RECOVERY_KEY$)|CANNOT_DISABLE_SELF$|EXTERNAL_CREDENTIAL_UNMANAGED$|ORGANIZATION_VERSION_CONFLICT$|EXPECTED_UPDATED_AT_INVALID$|SHARED_TEACHER_PASSWORD_)/.test(err.code);
-        const setupError = statusCode < 500 && typeof err.code === "string" && /^(?:SETUP_|INVALID_BOOTSTRAP_KEY$|BOOTSTRAP_SCHOOL_CODE_MISMATCH$|LOCAL_BOOTSTRAP_REQUIRED$|ACCOUNT_REQUIRED$|SHARED_TEACHER_PASSWORD_)/.test(err.code);
+        const setupError = statusCode < 500 && typeof err.code === "string" && /^(?:SETUP_|MIGRATION_|INVALID_BOOTSTRAP_KEY$|BOOTSTRAP_SCHOOL_CODE_MISMATCH$|LOCAL_BOOTSTRAP_REQUIRED$|ACCOUNT_REQUIRED$|SHARED_TEACHER_PASSWORD_)/.test(err.code);
         const safeError = controlled || accountCredentials && accountError || schoolSetup && setupError;
         const fallback = statusCode < 500 ? "请求格式无效" :
             accountCredentials ? "学校账号服务暂不可用" : schoolSetup ? "学校初始化或组织导入暂不可用" :

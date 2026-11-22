@@ -2,6 +2,7 @@ import {Router} from "express";
 import {getManagedClassRoster, replaceClassRoster, rosterRevision} from "../../services/classroomToolsService.js";
 import {readFileSync} from "node:fs";
 import {jwtAuth} from "../../middleware/jwt-auth.js";
+import {readExportReauthentication, startExportReauthentication} from "../../services/schoolMigrationReauthentication.js";
 import {localAuthLimiter} from "../../middleware/rateLimiter.js";
 import errors from "../../utils/errors.js";
 import {createCurrentClassBatch, getCurrentClassBatchReceipt, validateCurrentClassBatch} from "../../services/currentClassBatchService.js";
@@ -166,6 +167,7 @@ router.get("/organization/template", (req, res) => {
 });
 
 router.get("/schools/:schoolId/migration/readiness", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
     const readiness = await getSchoolMigrationReadiness({
         managerAccountId: res.locals.account.id,
         schoolId: req.params.schoolId,
@@ -173,14 +175,32 @@ router.get("/schools/:schoolId/migration/readiness", errors.catchAsync(async (re
     return res.json(errors.createSuccessResponse(readiness));
 }));
 
+router.post("/schools/:schoolId/migration/reauth", localAuthLimiter, errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    res.locals.auditRecorded = true;
+    return res.json(errors.createSuccessResponse(await startExportReauthentication({
+        managerAccountId: res.locals.account.id, schoolId: req.params.schoolId, requestId: req.body?.requestId,
+    })));
+}));
+
+router.get("/schools/:schoolId/migration/reauth/:reauthId", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    return res.json(errors.createSuccessResponse(await readExportReauthentication({
+        managerAccountId: res.locals.account.id, ...req.params,
+    })));
+}));
+
 router.post("/schools/:schoolId/migration/export", localAuthLimiter, errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    res.locals.auditMetadata = {};
     req.setTimeout(180000);
     res.setTimeout(180000);
     const result = await createSchoolMigrationPackage({
         managerAccountId: res.locals.account.id,
         schoolId: req.params.schoolId,
         currentPin: req.body?.currentPin,
-        confirmationSchoolCode: req.body?.confirmationSchoolCode,
+        requestId: req.body?.requestId,
+        reauthId: req.body?.reauthId,
         passphrase: req.body?.passphrase,
     });
     res.set({
