@@ -14,6 +14,21 @@ export async function recordManagementLogin(client, account, sessionId, {method,
         VALUES (${sessionId},${account.id},${schoolId},${method},${account.tokenVersion},${JSON.stringify(grants)}::jsonb)`;
 }
 
+export async function recheckDesktopManagementGrants(client, accountId, browserGrants) {
+    const schoolIds = Object.keys(browserGrants);
+    if (!schoolIds.length) return {};
+    // Role changes lock these rows before changing the account or its school membership.
+    await client.$queryRaw`SELECT id FROM "School" WHERE id=ANY(${schoolIds}::varchar[]) ORDER BY id FOR SHARE`;
+    const current = await captureManagementGrantSnapshot(client, accountId);
+    return Object.fromEntries(schoolIds.flatMap(schoolId => {
+        const before = browserGrants[schoolId], after = current[schoolId];
+        if (!after) return [];
+        const admin = before.admin === after.admin ? after.admin : null;
+        const owner = before.owner === after.owner ? after.owner : null;
+        return admin || owner ? [[schoolId, {admin, owner}]] : [];
+    }));
+}
+
 export async function authorizedSchoolMemberships(client, accountId, memberships, claims = accountRequestClaims(accountId)) {
     if (!memberships.some(row => isSchoolManagementRole(row.role))) return memberships;
     const grants = await captureManagementGrantSnapshot(client, accountId);

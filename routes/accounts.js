@@ -1,12 +1,15 @@
-import {Router} from "express";
+import {Router, urlencoded} from "express";
 import crypto from "crypto";
+import {isIP} from "node:net";
 import cookieParser from "cookie-parser";
 import rateLimit from "express-rate-limit";
 import {OAuthStateStore} from "../domain/oauthState.js";
+import {DesktopOAuthRequests, isDesktopOAuthKey} from "../domain/desktopOAuthRequests.js";
 import {generateState, getCallbackURL, oauthProviders} from "../config/oauth.js";
 import {generateTokenPair, refreshAccessToken, revokeAllTokens, revokeRefreshToken} from "../utils/jwt.js";
+import {prepareTokenPair, verifyAccessToken} from "../utils/tokenManager.js";
 import {jwtAuth} from "../middleware/jwt-auth.js";
-import {captureManagementGrantSnapshot, recordManagementLogin} from "../services/schoolManagementAuthority.js";
+import {captureManagementGrantSnapshot, recheckDesktopManagementGrants, recordManagementLogin} from "../services/schoolManagementAuthority.js";
 import errors from "../utils/errors.js";
 import { prisma } from "../utils/prisma.js";
 import {claimWorkspaceInvitations, lockWorkspaceEmails, trustedWorkspaceEmail} from "../services/workspaceInvitationClaimService.js";
@@ -41,9 +44,32 @@ router.use((req, res, next) => {
 // 存储OAuth state，防止CSRF攻击（生产环境应使用Redis等）
 const oauthStates = new OAuthStateStore();
 const oauthHandoffs = new OAuthStateStore({ttlMs: 60000});
+const desktopOAuth = new DesktopOAuthRequests();
 const oauthInitiationLimiter = rateLimit({windowMs: 300000, limit: 30, standardHeaders: "draft-7", legacyHeaders: false});
+const desktopBrowserLimiter = rateLimit({windowMs: 300000, limit: 120, standardHeaders: "draft-7", legacyHeaders: false});
+const desktopOAuthLimiter = rateLimit({windowMs: 300000, limit: 1200, standardHeaders: "draft-7", legacyHeaders: false});
 const stateCookie = state => `np-oauth-${state}`;
 const stateCookieOptions = {httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/accounts/oauth"};
+const desktopConsentCookie = id => `np-desktop-oauth-${id}`;
+const desktopConsentOptions = {...stateCookieOptions, sameSite: "strict", path: "/"};
+
+function configuredProvider(provider) {
+    if (typeof provider !== "string" || !Object.hasOwn(oauthProviders, provider)) return null;
+    const config = oauthProviders[provider];
+    return config.clientId && (config.clientSecret || config.pkce) ? config : null;
+}
+
+function configuredDesktopProvider(provider) {
+    const config = configuredProvider(provider);
+    if (!config) return null;
+    let callback;
+    try { callback = new URL(getCallbackURL(provider)); }
+    catch { return null; }
+    const loopback = callback.hostname === "localhost" || callback.hostname === "[::1]" ||
+        (isIP(callback.hostname) === 4 && callback.hostname.startsWith("127."));
+    return (callback.protocol === "https:" || (callback.protocol === "http:" && loopback)) &&
+        !callback.username && !callback.password && !callback.search && !callback.hash ? config : null;
+}
 
 function sendLocalTokenPair(res, result, message) {
     return res.json({
@@ -251,6 +277,22 @@ router.get("/oauth/providers", (req, res) => {
  * Query参数:
  * - redirect_uri: 前端回调地址（可选）
  */
+async function redeemOAuthHandoff(handoff) {
+    const account = await prisma.account.findUnique({where: {id: handoff.accountId}});
+    if (!account || account.localDisabled || account.tokenVersion !== handoff.tokenVersion) return null;
+    const verifiedEmail = trustedWorkspaceEmail(account);
+    if (verifiedEmail) await claimWorkspaceInvitations({accountId: account.id, email: verifiedEmail});
+    return prisma.$transaction(async tx => {
+        const verified = await tx.account.update({
+            where: {id: account.id, localDisabled: false, tokenVersion: handoff.tokenVersion},
+            data: {lastLoginAt: new Date()},
+        });
+        const pair = await generateTokenPair(verified, tx);
+        await recordManagementLogin(tx, verified, pair.sessionId, {method: "OAUTH", grants: handoff.managementGrants ?? {}});
+        return {access_token: pair.accessToken, refresh_token: pair.refreshToken, expires_in: pair.accessTokenExpiresIn};
+    });
+}
+
 router.post("/oauth/exchange", oauthInitiationLimiter, async (req, res, next) => {
     res.set("Cache-Control", "no-store");
     const {code, verifier} = req.body || {};
@@ -262,25 +304,119 @@ router.post("/oauth/exchange", oauthInitiationLimiter, async (req, res, next) =>
     const handoff = oauthHandoffs.consume(code, "handoff", challenge);
     if (!handoff) return res.status(401).json({code: "OAUTH_HANDOFF_INVALID"});
     try {
-        const account = await prisma.account.findUnique({where: {id: handoff.accountId}});
-        if (!account || account.localDisabled || account.tokenVersion !== handoff.tokenVersion) {
-            return res.status(401).json({code: "OAUTH_HANDOFF_INVALID"});
-        }
-        const verifiedEmail = trustedWorkspaceEmail(account);
-        if (verifiedEmail) await claimWorkspaceInvitations({accountId: account.id, email: verifiedEmail});
-        const tokens = await prisma.$transaction(async tx => {
-            const verified = await tx.account.update({
-                where: {id: account.id, localDisabled: false, tokenVersion: handoff.tokenVersion},
-                data: {lastLoginAt: new Date()},
-            });
-            const pair = await generateTokenPair(verified, tx);
-            await recordManagementLogin(tx, verified, pair.sessionId, {method: "OAUTH", grants: handoff.managementGrants ?? {}});
-            return pair;
-        });
-        return res.json({access_token: tokens.accessToken, refresh_token: tokens.refreshToken,
-            expires_in: tokens.accessTokenExpiresIn});
+        const tokens = await redeemOAuthHandoff(handoff);
+        return tokens ? res.json(tokens) : res.status(401).json({code: "OAUTH_HANDOFF_INVALID"});
     } catch (error) {next(error);}
 });
+
+router.use("/oauth/desktop", (req, res, next) => {
+    res.set({"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"});
+    next();
+});
+
+function desktopUnavailable(res) {
+    return res.status(410).json({success: false, code: "OAUTH_DESKTOP_UNAVAILABLE", message: "此桌面登录请求已结束，请重新发起"});
+}
+
+const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[char]));
+function desktopPage(res, title, content, status = 200, formAction = "'none'") {
+    return res.status(status).set({"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; form-action ${formAction}; frame-ancestors 'none'; base-uri 'none'`})
+        .type("html").send(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title} · NPEduConsole</title><style>body{background:#eef4fa;color:#173550;font:16px system-ui,sans-serif;margin:0;padding:12vh 24px}main{max-width:36rem;margin:auto;background:#fff;border:1px solid #bcd0e2;border-radius:16px;padding:28px}h1{font-size:1.6rem}dt{margin-top:1rem;color:#486780}dd{margin:4px 0;overflow-wrap:anywhere}button{background:#2668b2;color:white;font:inherit;border:0;border-radius:7px;padding:10px 16px;cursor:pointer}code{font-size:1.1rem}</style>
+<main><h1>${title}</h1>${content}</main></html>`);
+}
+
+const endedDesktopPage = res => desktopPage(res, "桌面请求已结束", "<p>请回到 NPEduConsole，核对状态或重新发起登录。</p>", 410);
+
+router.get("/oauth/desktop/providers", (req, res) => {
+    const data = Object.keys(oauthProviders).filter(configuredDesktopProvider)
+        .sort((a, b) => (oauthProviders[a].order ?? 9999) - (oauthProviders[b].order ?? 9999))
+        .map(id => ({id, name: oauthProviders[id].displayName || oauthProviders[id].name}));
+    res.json({success: true, data});
+});
+
+router.post("/oauth/desktop/begin", desktopBrowserLimiter, (req, res) => {
+    const {provider, challenge} = req.body ?? {};
+    if (!configuredDesktopProvider(provider) || !isDesktopOAuthKey(challenge))
+        return res.status(400).json({success: false, code: "OAUTH_DESKTOP_INVALID", message: "请重新选择有效的登录方式"});
+    const data = desktopOAuth.begin(provider, challenge);
+    if (!data) return res.status(503).json({success: false, code: "OAUTH_BUSY", message: "登录请求繁忙，请稍后重试"});
+    return res.json({success: true, data});
+});
+
+router.get("/oauth/desktop/:requestId/browser", desktopBrowserLimiter, (req, res) => {
+    const {requestId} = req.params;
+    const browser = desktopOAuth.open(requestId);
+    const config = browser && configuredDesktopProvider(browser.provider);
+    if (!config) return endedDesktopPage(res);
+    res.cookie(desktopConsentCookie(requestId), browser.attempt, {...desktopConsentOptions, maxAge: 300000});
+    const name = escapeHtml(config.displayName || config.name);
+    const host = escapeHtml(new URL(getCallbackURL(browser.provider)).origin);
+    return desktopPage(res, "核对桌面登录", `<p>确认这次登录由你在 NPEduConsole 发起，再继续。</p>
+<dl><dt>服务器</dt><dd>${host}</dd><dt>身份提供方</dt><dd>${name}</dd><dt>请求核对码</dt><dd><code>${escapeHtml(requestId.slice(0, 8))}</code></dd></dl>
+<form method="post"><input type="hidden" name="confirm" value="${browser.attempt}"><button type="submit">继续前往 ${name}</button></form>`,
+        200, `'self' ${new URL(config.authorizationURL).origin}`);
+});
+
+router.post("/oauth/desktop/:requestId/browser", desktopBrowserLimiter, urlencoded({extended: false, limit: "1kb"}), (req, res) => {
+    const {requestId} = req.params;
+    const nonce = req.body?.confirm;
+    const cookie = desktopConsentCookie(requestId);
+    if (!isDesktopOAuthKey(requestId) || !isDesktopOAuthKey(nonce) || req.cookies?.[cookie] !== nonce) return endedDesktopPage(res);
+    const browser = desktopOAuth.confirmBrowser(requestId, nonce);
+    if (!browser || !configuredDesktopProvider(browser.provider)) return endedDesktopPage(res);
+    res.clearCookie(cookie, desktopConsentOptions);
+    return beginOAuthBrowser(res, browser.provider, {desktopRequestId: requestId, attempt: browser.attempt});
+});
+
+router.post("/oauth/desktop/:requestId/claim", desktopOAuthLimiter, async (req, res, next) => {
+    const {requestId} = req.params;
+    const verifier = req.body?.verifier;
+    const claim = desktopOAuth.claim(requestId, verifier);
+    if (claim.state === "UNAVAILABLE") return desktopUnavailable(res);
+    if (claim.state === "DECLINED") return res.status(409).json({success: false, code: "OAUTH_DESKTOP_DECLINED", message: "浏览器认证未完成，请重新发起登录"});
+    if (claim.state === "PENDING") return res.json({success: true, data: {state: "PENDING"}});
+    try {
+        const account = await prisma.account.findUnique({where: {id: claim.handoff.accountId}});
+        if (!account || account.localDisabled || account.tokenVersion !== claim.handoff.tokenVersion) return desktopUnavailable(res);
+        // The JWTs are unusable until the originating window proves it received them. Keep only the session row to insert.
+        const pair = prepareTokenPair(account);
+        if (!desktopOAuth.deliver(requestId, verifier, pair.sessionId, pair.session)) return desktopUnavailable(res);
+        return res.json({success: true, data: {state: "COMPLETE", access_token: pair.accessToken,
+            refresh_token: pair.refreshToken, expires_in: pair.accessTokenExpiresIn}});
+    } catch (error) { next(error); }
+});
+
+router.post("/oauth/desktop/:requestId/acknowledge", desktopOAuthLimiter, async (req, res, next) => {
+    const bearer = req.get("Authorization");
+    let claims;
+    try { if (bearer?.startsWith("Bearer ")) claims = verifyAccessToken(bearer.slice(7)); }
+    catch { return desktopUnavailable(res); }
+    if (!claims?.sessionId) return desktopUnavailable(res);
+    const delivery = desktopOAuth.takeDelivery(req.params.requestId, req.body?.verifier, claims.sessionId);
+    if (!delivery || delivery.handoff.accountId !== claims.accountId || delivery.handoff.tokenVersion !== claims.tokenVersion)
+        return desktopUnavailable(res);
+    try {
+        const verified = await prisma.$transaction(async tx => {
+            const grants = await recheckDesktopManagementGrants(tx, claims.accountId, delivery.handoff.managementGrants);
+            const account = await tx.account.update({where: {id: claims.accountId, localDisabled: false, tokenVersion: claims.tokenVersion},
+                data: {lastLoginAt: new Date()}});
+            await tx.accountSession.create({data: delivery.session});
+            await recordManagementLogin(tx, account, claims.sessionId, {method: "OAUTH", grants});
+            return account;
+        });
+        const verifiedEmail = trustedWorkspaceEmail(verified);
+        if (verifiedEmail) await claimWorkspaceInvitations({accountId: verified.id, email: verifiedEmail});
+        return res.json({success: true, data: {confirmed: true}});
+    } catch (error) {
+        if (error.code === "P2025") return desktopUnavailable(res);
+        next(error);
+    }
+});
+
+router.post("/oauth/desktop/:requestId/cancel", desktopOAuthLimiter, (req, res) =>
+    desktopOAuth.cancel(req.params.requestId, req.body?.verifier) ? res.sendStatus(204) : desktopUnavailable(res));
 
 router.get("/oauth/:provider", oauthInitiationLimiter, (req, res) => {
     const {provider} = req.params;
@@ -290,24 +426,31 @@ router.get("/oauth/:provider", oauthInitiationLimiter, (req, res) => {
         return res.status(400).json({code: "OAUTH_HANDOFF_CHALLENGE_REQUIRED", message: "请更新客户端后重新登录"});
     }
 
-    const providerConfig = oauthProviders[provider];
-    if (!providerConfig) {
+    if (!Object.hasOwn(oauthProviders, provider)) {
         return res.status(400).json({
             success: false,
             message: `不支持的OAuth提供者: ${provider}`,
         });
     }
 
-    const pkceAllowed = !!providerConfig.pkce;
-    if (!providerConfig.clientId || (!providerConfig.clientSecret && !pkceAllowed)) {
+    if (!configuredProvider(provider)) {
         return res.status(500).json({
             success: false,
             message: `OAuth提供者 ${provider} 未配置`,
         });
     }
+    return beginOAuthBrowser(res, provider, {redirect_uri, handoffChallenge});
+});
 
+function browserStateCookieOptions(provider, desktop) {
+    return desktop ? {...stateCookieOptions, path: new URL(getCallbackURL(provider)).pathname} : stateCookieOptions;
+}
+
+function beginOAuthBrowser(res, provider, handoff) {
+    const providerConfig = configuredProvider(provider);
+    const pkceAllowed = !!providerConfig.pkce;
     // 生成state参数
-    const state = generateState();
+    const state = handoff.desktopRequestId ? `d-${generateState()}` : generateState();
 
     // PKCE: 若启用，为此次会话生成code_verifier/challenge
     let codeChallenge, codeVerifier;
@@ -321,13 +464,11 @@ router.get("/oauth/:provider", oauthInitiationLimiter, (req, res) => {
     const browserBinding = crypto.randomBytes(32).toString("base64url");
     if (!oauthStates.set(state, {
         provider,
-        redirect_uri,
-        timestamp: Date.now(),
         codeVerifier,
         browserBinding,
-        handoffChallenge,
+        ...handoff,
     })) return res.status(503).json({success: false, code: "OAUTH_BUSY", message: "登录请求繁忙，请稍后重试"});
-    res.cookie(stateCookie(state), browserBinding, {...stateCookieOptions, maxAge: 300000});
+    res.cookie(stateCookie(state), browserBinding, {...browserStateCookieOptions(provider, handoff.desktopRequestId), maxAge: 300000});
 
     // 构建授权URL
     const params = new URLSearchParams({
@@ -353,7 +494,7 @@ router.get("/oauth/:provider", oauthInitiationLimiter, (req, res) => {
 
     // 重定向到OAuth提供者
     res.redirect(authUrl);
-});
+}
 
 /**
  * OAuth回调处理
@@ -362,6 +503,17 @@ router.get("/oauth/:provider", oauthInitiationLimiter, (req, res) => {
 router.get("/oauth/:provider/callback", async (req, res) => {
     const {provider} = req.params;
     const {code, state, error} = req.query;
+    const desktopState = typeof state === "string" && /^d-[A-Za-z0-9_-]{43}$/.test(state);
+    const stateData = typeof state === "string" ? oauthStates.consume(state, provider, req.cookies?.[stateCookie(state)]) : null;
+    const desktop = stateData?.desktopRequestId;
+    if (desktopState) {
+        if (!desktop || !desktopOAuth.isCurrent(desktop, provider, stateData.attempt)) return endedDesktopPage(res);
+        res.clearCookie(stateCookie(state), browserStateCookieOptions(provider, true));
+        if (error || typeof code !== "string" || !code) {
+            desktopOAuth.decline(desktop, provider, stateData.attempt);
+            return desktopPage(res, "浏览器认证未完成", "<p>请回到 NPEduConsole，重新发起登录。</p>", 400);
+        }
+    }
 
     // 如果OAuth提供者返回错误
     if (error) {
@@ -374,7 +526,6 @@ router.get("/oauth/:provider/callback", async (req, res) => {
     }
 
     // 验证state
-    const stateData = typeof state === "string" ? oauthStates.consume(state, provider, req.cookies?.[stateCookie(state)]) : null;
     if (!stateData) {
         const frontendBaseUrl = process.env.FRONTEND_URL || "http://localhost:5173";
         const errorUrl = new URL(frontendBaseUrl);
@@ -385,7 +536,7 @@ router.get("/oauth/:provider/callback", async (req, res) => {
     }
 
     // 删除已使用的state
-    res.clearCookie(stateCookie(state), stateCookieOptions);
+    if (!desktop) res.clearCookie(stateCookie(state), stateCookieOptions);
 
     const providerConfig = oauthProviders[provider];
 
@@ -437,18 +588,9 @@ router.get("/oauth/:provider/callback", async (req, res) => {
         // 2. 使用访问令牌获取用户信息
         let userResponse;
         // Casdoor 支持两种方式：Authorization Bearer 或 accessToken 查询参数
-        if (provider === 'stcn') {
-            const url = new URL(providerConfig.userInfoURL);
-            url.searchParams.set('accessToken', tokenData.access_token);
-            userResponse = await fetch(url, {headers: {"Accept": "application/json"}});
-        } else {
-            userResponse = await fetch(providerConfig.userInfoURL, {
-                headers: {
-                    "Authorization": `Bearer ${tokenData.access_token}`,
-                    "Accept": "application/json",
-                },
-            });
-        }
+        userResponse = await fetch(providerConfig.userInfoURL, {
+            headers: {"Authorization": `Bearer ${tokenData.access_token}`, "Accept": "application/json"},
+        });
 
         if (!userResponse.ok) throw new Error("OAuth 用户身份核对失败");
         const userData = await userResponse.json();
@@ -509,14 +651,20 @@ router.get("/oauth/:provider/callback", async (req, res) => {
 
         if (typeof normalizedUser.providerId !== "string" || !normalizedUser.providerId.trim())
             throw new Error("OAuth 提供方未返回有效身份");
+        if (desktop && !desktopOAuth.isCurrent(desktop, provider, stateData.attempt)) return endedDesktopPage(res);
         const account = await saveOAuthAccount(provider, normalizedUser, profile);
 
         // Only the initiating browser can redeem this short-lived, single-use code.
         // Do not create a session or put bearer credentials in a redirect URL.
-        const handoffCode = crypto.randomBytes(32).toString("base64url");
         const managementGrants = await captureManagementGrantSnapshot(prisma, account.id);
+        const handoff = {accountId: account.id, tokenVersion: account.tokenVersion, managementGrants};
+        if (desktop) {
+            if (!desktopOAuth.complete(desktop, provider, stateData.attempt, handoff)) return endedDesktopPage(res);
+            return desktopPage(res, "浏览器认证已完成", "<p>请返回 NPEduConsole。本次登录由发起请求的桌面窗口领取并核对学校权限。</p>");
+        }
+        const handoffCode = crypto.randomBytes(32).toString("base64url");
         if (!oauthHandoffs.set(handoffCode, {provider: "handoff", browserBinding: stateData.handoffChallenge,
-            accountId: account.id, tokenVersion: account.tokenVersion, managementGrants})) throw new Error("登录请求繁忙，请稍后重试");
+            ...handoff})) throw new Error("登录请求繁忙，请稍后重试");
 
         // 7. 重定向到前端根路径，携带JWT token
         const frontendBaseUrl = process.env.FRONTEND_URL || "http://localhost:5173";
@@ -535,6 +683,11 @@ router.get("/oauth/:provider/callback", async (req, res) => {
         res.redirect(callbackUrl.toString());
 
     } catch (error) {
+        if (desktop) {
+            desktopOAuth.decline(desktop, provider, stateData.attempt);
+            console.error("Desktop OAuth browser verification failed", {provider, name: error.name});
+            return desktopPage(res, "浏览器认证未完成", "<p>暂时无法完成身份验证。请回到 NPEduConsole 重试。</p>", 502);
+        }
         console.error(`OAuth回调处理失败 [${provider}]:`, error);
 
         // 重定向到前端根路径，携带错误信息

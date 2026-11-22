@@ -131,7 +131,7 @@ async function prepare(tx, manager, schoolId, operation) {
         consequences.push(`本校角色改为${roleName[nextRole]}。任课、岗位职责及直接班级关系保留。`);
         if (isSchoolManagementRole(nextRole) && (nextRole === "OWNER" || !isSchoolManagementRole(originalRole)))
             consequences.push(local ? "接任者须用自己的个人 PIN 重新登录。新增管理权包含查看全校自习照片。"
-                : "接任者须在旧网页重新完成 OAuth 登录。新增管理权包含查看全校自习照片。");
+                : "接任者须在 Console 或网页重新完成 OAuth 登录。新增管理权包含查看全校自习照片。");
         if (isSchoolManagementRole(originalRole) && !isSchoolManagementRole(nextRole))
             consequences.push("本校管理及全校照片访问立即失效。独立教学权限仍按现有角色和登录方式生效。");
     } else if (action === "REMOVE") {

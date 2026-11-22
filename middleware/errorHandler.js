@@ -8,7 +8,7 @@ const errorHandler = (err, req, res, next) => {
     // An invalid JSON body can be attached to a parser error before it reaches the router.
     const screenDuty = /\/screen-duty(?:[/?]|$)/.test(req.originalUrl ?? "");
     const homeworkSettings = /\/admin\/schools\/[^/]+\/homework-settings(?:[/?]|$)/.test(req.originalUrl ?? "");
-    const accountCredentials = /\/admin\/schools\/[^/]+\/(?:management-accounts|local-admins|local-accounts|local-teachers)(?:[/?]|$)|\/accounts\/local\/(?:bootstrap|login|change-pin|recover-owner)(?:[/?]|$)/
+    const accountCredentials = /\/admin\/schools\/[^/]+\/(?:management-accounts|local-admins|local-accounts|local-teachers)(?:[/?]|$)|\/accounts\/(?:oauth\/desktop|local\/(?:bootstrap|login|change-pin|recover-owner))(?:[/?]|$)/
         .test(req.originalUrl ?? "");
     const sensitive = screenDuty || /\/teacher-allocation(?:[/?]|$)/.test(req.originalUrl ?? "");
     const protectError = sensitive || homeworkSettings || accountCredentials;
