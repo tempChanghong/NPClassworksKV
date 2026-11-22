@@ -7,22 +7,24 @@ const errorHandler = (err, req, res, next) => {
     }
     // An invalid JSON body can be attached to a parser error before it reaches the router.
     const screenDuty = /\/screen-duty(?:[/?]|$)/.test(req.originalUrl ?? "");
+    const homeworkSettings = /\/admin\/schools\/[^/]+\/homework-settings(?:[/?]|$)/.test(req.originalUrl ?? "");
     const sensitive = screenDuty || /\/teacher-allocation(?:[/?]|$)/.test(req.originalUrl ?? "");
-    if (sensitive) console.error("Protected school operation failed", {name: err.name, status: err.statusCode ?? err.status});
+    if (sensitive || homeworkSettings) console.error("Protected school operation failed", {name: err.name, status: err.statusCode ?? err.status});
     else console.error(err);
 
     try {
-        if (isDevelopment && !sensitive) {
+        if (isDevelopment && !sensitive && !homeworkSettings) {
             // 输出错误信息到控制台
             console.error("Error occurred:");
             console.error(err);
         }
         // 提取错误信息
         const statusCode = err.statusCode || err.status || 500;
-        const controlled = typeof err.code === "string" && /^(TEACHER_|SCREEN_|SCHOOL_|AUTH_)/.test(err.code);
-        const message = sensitive && !controlled ? (statusCode < 500 ? "请求格式无效" :
-            screenDuty ? "大屏管理服务暂不可用" : "教师分配服务暂不可用") : err.message || "服务器错误";
-        const details = !sensitive && err.details || null;
+        const controlled = typeof err.code === "string" && /^(TEACHER_|SCREEN_|SCHOOL_|AUTH_|HOMEWORK_SETTINGS_)/.test(err.code);
+        const fallback = statusCode < 500 ? "请求格式无效" :
+            homeworkSettings ? "学校作业录入设置暂不可用" : screenDuty ? "大屏管理服务暂不可用" : "教师分配服务暂不可用";
+        const message = (sensitive || homeworkSettings) && !controlled ? fallback : err.message || "服务器错误";
+        const details = !sensitive && (!homeworkSettings || controlled) && err.details || null;
         const code = err.code || undefined;
 
         // 返回统一格式的错误响应
@@ -32,7 +34,7 @@ const errorHandler = (err, req, res, next) => {
             code: code,
             details: details,
             error:
-                sensitive || process.env.NODE_ENV === "production"
+                sensitive || homeworkSettings || process.env.NODE_ENV === "production"
                     ? undefined
                     : {
                         stack: err.stack,

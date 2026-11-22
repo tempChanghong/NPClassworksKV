@@ -82,6 +82,7 @@ import {
     updateManagedSchoolProfile,
 } from "../../services/schoolProfileManagementService.js";
 import {
+    getSchoolHomeworkSettingsReceipt,
     getSchoolHomeworkSettings,
     updateSchoolHomeworkSettings,
 } from "../../services/schoolHomeworkSettingsService.js";
@@ -851,6 +852,7 @@ router.get("/schools/:schoolId/audit-logs", errors.catchAsync(async (req, res) =
 }));
 
 router.get("/schools/:schoolId/homework-settings", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "no-store");
     const settings = await getSchoolHomeworkSettings({
         managerAccountId: res.locals.account.id,
         schoolId: req.params.schoolId,
@@ -859,13 +861,20 @@ router.get("/schools/:schoolId/homework-settings", errors.catchAsync(async (req,
 }));
 
 router.put("/schools/:schoolId/homework-settings", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "no-store");
     const settings = await updateSchoolHomeworkSettings({
         managerAccountId: res.locals.account.id,
         schoolId: req.params.schoolId,
-        quickDeadlines: req.body?.quickDeadlines,
-        quickInputs: req.body?.quickInputs,
+        body: req.body,
     });
     return res.json(errors.createSuccessResponse(settings, "作业快捷设置已更新"));
+}));
+
+router.get("/schools/:schoolId/homework-settings/receipts/:requestId", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const receipt = await getSchoolHomeworkSettingsReceipt({managerAccountId: res.locals.account.id,
+        schoolId: req.params.schoolId, requestId: req.params.requestId});
+    return res.json(errors.createSuccessResponse(receipt));
 }));
 
 router.post("/schools/:schoolId/classroom-screen-accounts", errors.catchAsync(async (req, res) => {

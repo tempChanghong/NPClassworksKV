@@ -245,6 +245,8 @@ model School {
   teacherSharedPasswordHash String?         @db.VarChar(191)
   homeworkQuickDeadlines    Json?           @db.Json
   homeworkQuickInputs       Json?           @db.Json
+  homeworkDeadlinesVersion  Int             @default(0)
+  homeworkInputsVersion     Int             @default(0)
   gradeLeaderMustBeHomeroom Boolean         @default(true)
   gradeLeaderMustTeach      Boolean         @default(true)
   homeroomMustTeach         Boolean         @default(true)
@@ -256,6 +258,19 @@ model School {
   members          SchoolMember[]
   classroomScreens ClassroomScreenBinding[]
   auditLogs         AuditLog[]
+  homeworkSettingsReceipts SchoolHomeworkSettingsReceipt[]
+}
+
+model SchoolHomeworkSettingsReceipt {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  digest    String @db.Char(64)
+  result    Json   @db.JsonB
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@id([schoolId, requestId])
 }
 
 /// 实例级首次配置状态。业务数据决定实际进度，本表只记录 OOBE 生命周期与版本。
