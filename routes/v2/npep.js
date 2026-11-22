@@ -34,6 +34,8 @@ import {validateStudyDevice} from '../../domain/npep/studyDevice.js';
 import {createSchoolManagementService} from '../../services/npepSchoolManagementService.js';
 import {createSoftwareUpdateService} from '../../services/npepSoftwareUpdateService.js';
 import {connectionDiagnostics} from '../../domain/npep/connectionDiagnostics.js';
+import {createNpepFieldActionService} from '../../services/npepFieldActionService.js';
+import {fieldActionBodyValid, fieldActionQueryValid} from '../../domain/npep/deviceFieldActions.js';
 
 export function createNpepRouter({client = prisma, deployment = readDeployment, authenticate = verifyAccessToken, rateLimits = true, diagnosticLog, diagnosticClock} = {}) {
   const router = express.Router();
@@ -52,6 +54,7 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   const noiseManagement = createNpepNoiseManagementService(service, noise);
   const studySettings = createNpepStudySettingsService(service);
   const studyDevice = createNpepStudyDeviceService(service);
+  const fieldActions = createNpepFieldActionService(service, studyDevice);
   const studyReports = createNpepStudyReportsService(service);
   router.use(createNpepSeatingRouter({base: service, study: studyDevice, authenticate, rateLimits}));
   router.use(createNpepPhotoRouter({base: service, study: studyDevice, authenticate, rateLimits}));
@@ -81,6 +84,7 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
       if (/^\/(?:admission\/catalog(?:\/lookup)?|device\/school-management(?:\/receipt)?|schools\/[^/]+\/(?:class-management\/[^/]+|devices\/[^/]+\/equipment|classes\/[^/]+\/first-screen))\/?$/i.test(req.path)) req.npepVersion = '0.16';
       if (/^\/(?:pairings\/replacement|schools\/[^/]+\/screen-bindings\/[^/]+\/replacements(?:\/[^/]+(?:\/(?:approve|reject))?)?)\/?$/i.test(req.path)) req.npepVersion = '0.16';
       if (/^\/(?:device\/software-update\/exchange|schools\/[^/]+\/devices\/[^/]+\/software-update)\/?$/i.test(req.path)) req.npepVersion = '0.18';
+      if (/^\/schools\/[^/]+\/devices\/[^/]+\/field-actions(?:\/requests\/[^/]+)?\/?$/i.test(req.path)) req.npepVersion = '0.19';
       if (req.get('X-NPEP-Version') !== req.npepVersion) fail(426, 'PROTOCOL_UNSUPPORTED');
       if (req.method === 'POST' && !req.is('application/json')) fail(400, 'INVALID_REQUEST');
       next();
@@ -287,6 +291,14 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
     }));
   router.get('/schools/:schoolId/devices/:id/study-settings' , admin, noQuery,
     send(req => studyDevice.management(req.npepClaims, req.params.schoolId, req.params.id)));
+  const fieldScope = (req, _res, next) => next(fieldActionQueryValid(req.query) ? undefined : new NpepError(400, 'INVALID_REQUEST'));
+  router.get('/schools/:schoolId/devices/:id/field-actions', admin, fieldScope,
+    send(req => fieldActions.read(req.npepClaims, req.params.schoolId, req.params.id, req.query)));
+  router.post('/schools/:schoolId/devices/:id/field-actions', admin, noQuery,
+    (req, _res, next) => next(fieldActionBodyValid(req.body) ? undefined : new NpepError(400, 'INVALID_REQUEST')),
+    send(req => fieldActions.write(req.npepClaims, req.params.schoolId, req.params.id, req.body)));
+  router.get('/schools/:schoolId/devices/:id/field-actions/requests/:receiptId', admin, fieldScope,
+    send(req => fieldActions.receipt(req.npepClaims, req.params.schoolId, req.params.id, req.params.receiptId, req.query)));
   router.post('/schools/:schoolId/devices/:id/study-settings/resume', admin, noQuery,
     (req, _res, next) => next(validateStudyDevice('resumeRequest', req.body) ? undefined : new NpepError(400, 'INVALID_REQUEST')),
     send(req => studyDevice.resume(req.npepClaims, req.params.schoolId, req.params.id, req.body)));

@@ -108,6 +108,13 @@ export function createNpepService(prisma, deploymentProvider) {
     await tx.npepDevice.updateMany({where: {screenBindingId: bindingId, state: 'ACTIVE', credentialExpiresAt: {lte: new Date()}}, data: {state: 'EXPIRED', sessionId: null}});
     if (await tx.npepDevice.findFirst({where: {screenBindingId: bindingId, state: 'ACTIVE'}})) fail(409, 'BINDING_OCCUPIED');
   }
+  async function revokeRegistration(tx, current, actorId = null) {
+    if (current.state === 'REVOKED') return current.revokedAt;
+    const revokedAt = new Date();
+    await tx.npepDevice.update({where: {id: current.id}, data: {state: 'REVOKED', revokedAt, sessionId: null}});
+    await audit(tx, 'DEVICE_REVOKED', current.id, current.schoolId, actorId);
+    return revokedAt;
+  }
   const approved = pair => {
     const {schoolId, schoolName, administrativeClassId, administrativeClassName, screenBindingId, screenBindingName,
       bindingRevision, capabilities} = pair.approvalSnapshot;
@@ -172,6 +179,27 @@ export function createNpepService(prisma, deploymentProvider) {
       const current = await device(tx, {id: initial.credentialId, hash: initial.secretHash}, config);
       return operation(tx, current);
     }),
+    // Called inside withScheduleAdmin: use the same lock order as runtime traffic, replacement and legacy revoke.
+    async fieldActionTarget(tx, config, schoolId, id, scope) {
+      const initial = await tx.npepDevice.findUnique({where: {id}});
+      if (!initial || initial.schoolId !== schoolId) fail(404, 'NOT_FOUND');
+      conflict(initial.screenBindingId === scope.bindingId && initial.administrativeClassId === scope.classId, 'BINDING_CHANGED');
+      const currentBinding = await binding(tx, scope.bindingId, schoolId);
+      conflict(currentBinding.administrativeClassId === scope.classId && currentBinding.administrativeClass.termId === scope.termId, 'BINDING_CHANGED');
+      await tx.$queryRaw`SELECT id FROM "NpepDevice" WHERE id = ${id}::uuid FOR UPDATE`;
+      const current = await tx.npepDevice.findUnique({where: {id}});
+      if (!current || current.schoolId !== schoolId) fail(404, 'NOT_FOUND');
+      const active = await tx.npepDevice.findFirst({where: {schoolId, administrativeClassId: scope.classId, screenBindingId: scope.bindingId,
+        bindingRevision: currentBinding.npepBindingRevision, state: 'ACTIVE', credentialExpiresAt: {gt: new Date()},
+        serverInstanceId: config.serverInstanceId, deploymentEpoch: config.deploymentEpoch}, select: {id: true, deviceName: true}});
+      const state = current.state !== 'ACTIVE' || active?.id === current.id ? current.state :
+        expired(current.credentialExpiresAt) ? 'EXPIRED' : 'INVALIDATED';
+      return {device: current, target: {schoolId, termId: scope.termId, classId: scope.classId, bindingId: scope.bindingId,
+        bindingRevision: current.bindingRevision, deviceId: id, deviceName: current.deviceName, state,
+        lastSeenAt: (current.lastReportedAt ?? current.lastSeenAt)?.toISOString() ?? null},
+        currentDevice: active ? {deviceId: active.id, deviceName: active.deviceName} : null};
+    },
+    revokeRegistration,
     withDevice: (auth, operation) => transaction(async (tx, config) => operation(tx, await device(tx, auth, config))),
     async pollRate(identity) {
       const key = `poll:${hash(identity)}`;
@@ -375,10 +403,7 @@ export function createNpepService(prisma, deploymentProvider) {
         current = await tx.npepDevice.findUnique({where: {id}});
       } else current = await device(tx, auth, config);
       conflict(current.bindingRevision === body.expectedBindingRevision, 'REVISION_CONFLICT');
-      if (current.state !== 'REVOKED') {
-        await tx.npepDevice.update({where: {id: current.id}, data: {state: 'REVOKED', revokedAt: new Date(), sessionId: null}});
-        await audit(tx, 'DEVICE_REVOKED', current.id, current.schoolId, claims?.accountId);
-      }
+      await revokeRegistration(tx, current, claims?.accountId);
       return {deviceId: current.id, state: 'REVOKED'};
     }),
     overview: (claims, schoolId, query) => transaction(async (tx, config) => {

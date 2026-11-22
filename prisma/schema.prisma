@@ -1024,6 +1024,18 @@ model NpepStudyDevice {
   device NpepDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
 }
 
+/// Private administrator receipts. Short device delivery history and school transfers do not own these records.
+model NpepFieldActionReceipt {
+  schoolId String @db.VarChar(191)
+  actorId String @db.VarChar(191)
+  requestId String @db.Uuid
+  deviceId String @db.Uuid
+  commandId String? @unique @db.Uuid
+  digest String @db.VarChar(64)
+  data Json
+  @@id([schoolId, actorId, requestId])
+}
+
 model NpepSessionReceipt {
   deviceId String @db.Uuid
   requestId String @db.Uuid

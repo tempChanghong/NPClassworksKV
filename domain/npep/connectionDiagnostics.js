@@ -2,7 +2,7 @@ import schema from './wire.schema.json' with {type: 'json'};
 import {UUID} from './wire.js';
 
 const codes = new Set([...schema.definitions.error.properties.error.properties.code.enum,
-  'PHOTO_TEMPORARILY_UNAVAILABLE', 'PHOTO_LEASE_EXPIRED', 'PHOTO_POLICY_CHANGED']);
+  'PHOTO_TEMPORARILY_UNAVAILABLE', 'PHOTO_LEASE_EXPIRED', 'PHOTO_POLICY_CHANGED', 'FIELD_ACTION_CHANGED', 'FIELD_ACTION_NOT_FOUND']);
 function category(path) {
   if (path === '/info') return 'Info';
   if (path.startsWith('/pairings')) return 'Pairing';
@@ -11,6 +11,7 @@ function category(path) {
   if (path === '/device/status') return 'Status';
   if (path.includes('study-settings/photos')) return 'StudyPhotos';
   if (path.includes('study-settings/seating')) return 'StudySeating';
+  if (path.includes('/field-actions')) return 'FieldAction';
   if (path.includes('study-settings')) return 'StudySettings';
   if (path.includes('school-management') || path === '/admission/catalog' || path === '/admission/catalog/lookup') return 'SchoolManagement';
   if (path.includes('notification')) return 'Notifications';

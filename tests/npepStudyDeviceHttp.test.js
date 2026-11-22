@@ -22,6 +22,7 @@ test('device study configuration uses actual router/auth/repository without gran
     administrativeClassId:'one',screenBindingId:'screen',bindingRevision:1};
   session.deviceId=device.id;
   let stored=null, writes=0, role='OWNER', revokedAt=null;
+  const fieldReceipts = new Map();
   const settings=defaultStudySettings();settings.schedule.effectiveFrom='2026-10-12';settings.schedule.rules[0].days=[1];
   settings.schedule.rules[0].start='19:00'; // Explicit existing schedule, independent of new defaults.
   const rows=[{schoolId:'school',termId:'term',targetType:'GRADE',targetId:'grade',revision:3,policy:{mode:'Override',settings}}];
@@ -38,15 +39,26 @@ test('device study configuration uses actual router/auth/repository without gran
     npepSessionReceipt:{findUnique:async q=>q.where.sessionId===session.sessionId?session:null},
     $queryRaw:async(strings,...values)=>{
       const sql=strings.join('?');
+      if(sql.includes('FROM "SchoolManagementAuthority"'))return [];
       if(sql.includes('FROM "NpepStudySetting"')){
         assert.deepEqual(values,['school','term']);
         return structuredClone(rows.filter(row=>row.schoolId===values[0]&&row.termId===values[1]));
       }
       if(sql.includes('FROM "NpepStudyDevice"'))return stored?[{data:structuredClone(stored)}]:[];
+      if(sql.includes('FROM "NpepFieldActionReceipt"'))return fieldReceipts.has(values[2])?[structuredClone(fieldReceipts.get(values[2]))]:[];
       return [{id:values[0]}];
     },
     $executeRaw:async(strings,...values)=>{
-      assert.ok(strings.join('?').includes('INSERT INTO "NpepStudyDevice"'));assert.equal(values[0],device.id);
+      const sql = strings.join('?');
+      if(sql.includes('INSERT INTO "NpepFieldActionReceipt"')){
+        fieldReceipts.set(values[2], {digest: values[5], data: JSON.parse(values[6])}); return 1;
+      }
+      if(sql.includes('UPDATE "NpepFieldActionReceipt"')){
+        const row = [...fieldReceipts.values()].find(({data}) => data.commandId === values[1] && data.target.deviceId === values[2]);
+        if(row) Object.assign(row.data, JSON.parse(values[0]));
+        return row?1:0;
+      }
+      assert.ok(sql.includes('INSERT INTO "NpepStudyDevice"'));assert.equal(values[0],device.id);
       stored=JSON.parse(values[1]);writes++;return 1;
     },
   };
