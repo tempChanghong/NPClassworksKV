@@ -93,7 +93,7 @@ export async function getStaffResponsibilityOverview({managerAccountId, schoolId
             include: {
                 account: {select: accountSelect},
                 subject: {select: {id: true, code: true, name: true, sortOrder: true}},
-                workspace: {select: {id: true, code: true, name: true, type: true, gradeId: true}},
+                workspace: {select: {id: true, code: true, name: true, type: true, gradeId: true, isActive: true}},
             },
             orderBy: [{subject: {sortOrder: "asc"}}, {workspace: {code: "asc"}}],
         }),
@@ -105,7 +105,7 @@ export async function getStaffResponsibilityOverview({managerAccountId, schoolId
     const schoolRoleByAccountId = new Map(schoolMemberships.map((item) => [item.accountId, item.role]));
     const gradesWithAssignments = grades.map((grade) => ({
         ...grade,
-        teachingAssignments: teachingAssignments.filter((item) => item.workspace.gradeId === grade.id),
+        teachingAssignments: teachingAssignments.filter((item) => item.workspace.isActive && item.workspace.gradeId === grade.id),
     }));
     const diagnostics = buildStaffResponsibilityDiagnostics({
         school,
@@ -219,26 +219,5 @@ export function removeClassLeadership(args) {
         if (!leadership) throw staffError("班主任职责不存在", "CLASS_LEADERSHIP_NOT_FOUND", 404);
         await tx.administrativeClassLeadership.delete({where: {id: leadership.id}});
         return {id: leadership.id};
-    });
-}
-
-export function updateStaffResponsibilityPolicy(args) {
-    return changeStaff(args, (tx, schoolId) => writePolicy(tx, schoolId, args.input));
-}
-
-async function writePolicy(tx, schoolId, input) {
-    const data = {};
-    for (const key of ["gradeLeaderMustBeHomeroom", "gradeLeaderMustTeach", "homeroomMustTeach"]) {
-        if (typeof input?.[key] === "boolean") data[key] = input[key];
-    }
-    if (!Object.keys(data).length) throw staffError("没有可更新的岗位联动规则", "STAFF_POLICY_EMPTY", 400);
-    return tx.school.update({
-        where: {id: schoolId},
-        data,
-        select: {
-            gradeLeaderMustBeHomeroom: true,
-            gradeLeaderMustTeach: true,
-            homeroomMustTeach: true,
-        },
     });
 }

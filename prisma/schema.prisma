@@ -48,6 +48,7 @@ model Account {
   schoolManagementLogins           SchoolManagementLogin[]
   schoolManagementAccountReceipts  SchoolManagementAccountReceipt[]
   schoolProfileReceipts            SchoolProfileReceipt[]
+  schoolStaffPolicyReceipts        SchoolStaffPolicyReceipt[]
 
   @@unique([provider, providerId])
 }
@@ -266,6 +267,7 @@ model School {
   managementLogins SchoolManagementLogin[]
   managementAccountReceipts SchoolManagementAccountReceipt[]
   profileReceipts   SchoolProfileReceipt[]
+  staffPolicyReceipts SchoolStaffPolicyReceipt[]
 }
 
 model SchoolProfileReceipt {
@@ -278,6 +280,21 @@ model SchoolProfileReceipt {
 
   school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   actor Account @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@id([schoolId, requestId])
+  @@index([actorId])
+}
+
+model SchoolStaffPolicyReceipt {
+  schoolId  String   @db.VarChar(191)
+  requestId String   @db.Uuid
+  actorId   String   @db.VarChar(191)
+  digest    String   @db.Char(64)
+  result    Json     @db.JsonB
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  actor  Account @relation(fields: [actorId], references: [id], onDelete: Cascade)
 
   @@id([schoolId, requestId])
   @@index([actorId])

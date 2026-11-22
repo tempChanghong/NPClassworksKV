@@ -107,10 +107,11 @@ import {
     getStaffResponsibilityOverview,
     removeClassLeadership,
     removeGradeLeadership,
-    updateStaffResponsibilityPolicy,
     upsertClassLeadership,
     upsertGradeLeadership,
 } from "../../services/staffResponsibilityService.js";
+import {getStaffResponsibilityPolicy, getStaffResponsibilityPolicyReceipt, previewStaffResponsibilityPolicy,
+    saveStaffResponsibilityPolicy} from "../../services/staffResponsibilityPolicyService.js";
 import {getCurrentStaffResponsibilities, previewCurrentStaffResponsibilities, commitCurrentStaffResponsibilities}
     from "../../services/currentStaffResponsibilitiesService.js";
 import {getCurrentSchoolManagementOverview, getSchoolManagementOverview, schoolManagementAdminUrl} from "../../services/schoolManagementOverviewService.js";
@@ -135,6 +136,8 @@ const organizationTemplate = JSON.parse(readFileSync(
 ));
 
 const router = Router();
+const termActorToken = res => res.locals.isLegacyToken
+    ? {accountId: res.locals.account.id, tokenVersion: 1} : res.locals.tokenDecoded;
 
 router.use(jwtAuth);
 router.use(createAuditMiddleware({
@@ -708,6 +711,7 @@ router.get("/schools/:schoolId/management-overview/current", errors.catchAsync(a
     const overview = await getCurrentSchoolManagementOverview({
         managerAccountId: res.locals.account.id, schoolId: req.params.schoolId,
         staffActions: req.query.staffActions === "1",
+        staffReview: req.query.staffReview === "1",
         teacherAccountActions: req.query.teacherAccountActions === "1",
         courseGroupActions: req.query.courseGroupActions === "1",
         termPreparation: req.query.termPreparation === "1",
@@ -762,14 +766,20 @@ router.delete("/schools/:schoolId/class-leaderships/:leadershipId", errors.catch
     return res.json(errors.createSuccessResponse(result, "班主任职责已移除"));
 }));
 
-router.put("/schools/:schoolId/staff-responsibility-policy", errors.catchAsync(async (req, res) => {
-    const policy = await updateStaffResponsibilityPolicy({
-        managerAccountId: res.locals.account.id,
-        schoolId: req.params.schoolId,
-        input: req.body,
+const staffPolicyPath = "/schools/:schoolId/staff-responsibility-policy";
+function staffPolicyOperation(operation) {
+    return errors.catchAsync(async (req, res) => {
+        res.set("Cache-Control", "private, no-store");
+        res.vary("Authorization");
+        const result = await operation({managerAccountId: res.locals.account.id, schoolId: req.params.schoolId,
+            actorToken: termActorToken(res), input: req.body, termId: req.query.termId, requestId: req.params.requestId});
+        return res.json(errors.createSuccessResponse(result));
     });
-    return res.json(errors.createSuccessResponse(policy, "岗位联动规则已更新"));
-}));
+}
+router.get(staffPolicyPath, staffPolicyOperation(getStaffResponsibilityPolicy));
+router.post(staffPolicyPath + "/preview", staffPolicyOperation(previewStaffResponsibilityPolicy));
+router.put(staffPolicyPath, staffPolicyOperation(saveStaffResponsibilityPolicy));
+router.get(staffPolicyPath + "/receipts/:requestId", staffPolicyOperation(getStaffResponsibilityPolicyReceipt));
 
 router.put("/schools/:schoolId/teaching-assignments", errors.catchAsync(async (req, res) => {
     const assignment = await upsertTeachingAssignment({
@@ -1034,9 +1044,6 @@ router.delete(
         return res.status(204).end();
     }),
 );
-
-const termActorToken = res => res.locals.isLegacyToken
-    ? {accountId: res.locals.account.id, tokenVersion: 1} : res.locals.tokenDecoded;
 
 router.use("/schools/:schoolId/academic-terms/:termId/teaching", scopedTermTeachingRouter(termActorToken));
 

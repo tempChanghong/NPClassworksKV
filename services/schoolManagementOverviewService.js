@@ -227,7 +227,7 @@ export async function getSchoolManagementOverview({managerAccountId, schoolId, t
     return existingClient ? read(existingClient) : prisma.$transaction(read, {isolationLevel: "RepeatableRead", timeout: 15000});
 }
 
-export async function getCurrentSchoolManagementOverview({managerAccountId, schoolId, staffActions = false,
+export async function getCurrentSchoolManagementOverview({managerAccountId, schoolId, staffActions = false, staffReview = false,
     teacherAccountActions = false, courseGroupActions = false, termPreparation = false, screenPlacement = false, screenDuty = false, deployment = readDeployment}) {
     return prisma.$transaction(async client => {
         await assertSchoolManager(managerAccountId, schoolId, client);
@@ -259,6 +259,7 @@ export async function getCurrentSchoolManagementOverview({managerAccountId, scho
                 : courseGroupActions && courseGroupIds.has(item.workspaceId) && ["COURSE_GROUP_WITHOUT_SOURCE", "COURSE_GROUP_SOURCE_CONFLICT"].includes(item.code)
                     ? "OPEN_COURSE_GROUP_SOURCE"
                 : item.source === "ACCOUNT" && managedIds.has(item.accountId) ? "OPEN_TEACHER_ACCOUNT"
+                : staffReview && item.source === "RESPONSIBILITY" ? "OPEN_STAFF_REVIEW"
                 : staffActions && item.source === "RESPONSIBILITY" && item.administrativeClassId ? "OPEN_CLASS_RESPONSIBILITY"
                 : staffActions && item.source === "RESPONSIBILITY" && item.gradeId ? "OPEN_GRADE_RESPONSIBILITY" : item.action,
             classId: item.administrativeClassId ?? (courseGroupIds.has(item.workspaceId) ? undefined : item.workspaceId),
