@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {withAccountRequest} from "../utils/accountRequestContext.js";
 import {readFileSync} from "node:fs";
 import test from "node:test";
 
@@ -87,15 +88,22 @@ test("local school login and pending OAuth assignments work together", {skip: !s
             role: "ADMIN",
         });
         assert.equal(secondAdmin.role, "ADMIN");
+        const adminWorkspaceScope = {accountId: secondAdmin.account.id, termId: imported.result.term.id};
+        assert.deepEqual(await workspaceService.listMyWorkspaces(adminWorkspaceScope), [],
+            "the new role does not extend access before a verified login");
+        const secondAdminLogin = await localAccountService.loginLocalAccount({
+            schoolCode: organization.school.code,
+            username: "backup-admin",
+            password: "260102",
+        });
+        const {verifyAccessToken} = await import("../utils/tokenManager.js");
         const [ownerTeachingWorkspaces, adminTeachingWorkspaces] = await Promise.all([
             workspaceService.listMyWorkspaces({
                 accountId: ownerLogin.account.id,
                 termId: imported.result.term.id,
             }),
-            workspaceService.listMyWorkspaces({
-                accountId: secondAdmin.account.id,
-                termId: imported.result.term.id,
-            }),
+            withAccountRequest(verifyAccessToken(secondAdminLogin.accessToken),
+                () => workspaceService.listMyWorkspaces(adminWorkspaceScope)),
         ]);
         const expectedWorkspaceIds = (await prisma.workspace.findMany({
             where: {termId: imported.result.term.id, isActive: true}, select: {id: true},
@@ -123,11 +131,6 @@ test("local school login and pending OAuth assignments work together", {skip: !s
             schoolId: imported.result.school.id,
         })).length, 3);
 
-        const secondAdminLogin = await localAccountService.loginLocalAccount({
-            schoolCode: organization.school.code,
-            username: "backup-admin",
-            password: "260102",
-        });
         await localAccountService.changeOwnLocalPin({
             accountId: secondAdminLogin.account.id,
             currentPin: "260102",

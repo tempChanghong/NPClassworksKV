@@ -45,6 +45,8 @@ model Account {
   administrativeClassLeaderships    AdministrativeClassLeadership[]
   auditLogs                         AuditLog[]                         @relation("AuditLogAccountActor")
   issuedScreenCommands              ClassroomScreenCommand[]          @relation("ScreenCommandIssuer")
+  schoolManagementLogins           SchoolManagementLogin[]
+  schoolManagementAccountReceipts  SchoolManagementAccountReceipt[]
 
   @@unique([provider, providerId])
 }
@@ -76,6 +78,7 @@ model AccountSession {
   updatedAt        DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
 
   account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  schoolManagementLogin SchoolManagementLogin?
 
   @@index([accountId, revokedAt])
   @@index([expiresAt])
@@ -259,6 +262,8 @@ model School {
   classroomScreens ClassroomScreenBinding[]
   auditLogs         AuditLog[]
   homeworkSettingsReceipts SchoolHomeworkSettingsReceipt[]
+  managementLogins SchoolManagementLogin[]
+  managementAccountReceipts SchoolManagementAccountReceipt[]
 }
 
 model SchoolHomeworkSettingsReceipt {
@@ -293,9 +298,52 @@ model SchoolMember {
 
   school  School  @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  managementAuthority SchoolManagementAuthority?
 
   @@id([schoolId, accountId])
   @@index([accountId, role])
+}
+
+model SchoolManagementAuthority {
+  schoolId   String @db.VarChar(191)
+  accountId  String @db.VarChar(191)
+  adminEpoch String? @db.Uuid
+  ownerEpoch String? @db.Uuid
+  membership SchoolMember @relation(fields: [schoolId, accountId], references: [schoolId, accountId], onDelete: Cascade)
+
+  @@id([schoolId, accountId])
+}
+
+model SchoolManagementLogin {
+  sessionId   String @id @db.VarChar(191)
+  accountId   String @db.VarChar(191)
+  schoolId    String? @db.VarChar(191)
+  method      String @db.VarChar(16)
+  tokenVersion Int
+  verifiedAt  DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  grants      Json
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  session AccountSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  school School? @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, verifiedAt(sort: Desc)])
+  @@index([schoolId])
+}
+
+model SchoolManagementAccountReceipt {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  digest    String @db.VarChar(64)
+  result    Json
+  createdAt DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  actor Account @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@id([schoolId, requestId])
+  @@index([actorId])
 }
 
 /// 每个班级与教学班都必须归属一个学期，避免跨学年复用“高二5班”。

@@ -2,6 +2,7 @@ import {jwtAuth} from "../middleware/jwt-auth.js";
 import {prisma} from "../utils/prisma.js";
 import {assertCanReadPublication, getReadableWorkspaceIds, loadPublicationWorkspaces, publicationWorkspaceInclude} from "./publicationAuthorizationService.js";
 import {authenticateClassroomScreen, isClassroomScreenWorkspaceAllowed} from "./classroomScreenService.js";
+import {withAccountRequest} from "../utils/accountRequestContext.js";
 
 export function socketCredentials(value) {
     const limited = token => typeof token === "string" && token.length <= 8192 ? token : "";
@@ -13,7 +14,7 @@ async function currentAccount(token) {
     const response = {locals: {}, set() {}};
     let failure;
     await jwtAuth({headers: {authorization: `Bearer ${token}`}}, response, error => {failure = error;});
-    return failure ? null : response.locals.account;
+    return failure ? null : response.locals;
 }
 
 // Recheck authorization for each delivery, including expiry, logout and membership changes.
@@ -24,10 +25,13 @@ export async function canReceiveWorkspaceEvent(credentials, workspaceIds, type, 
             ? await prisma.publication.findUnique({where: {id: content.publicationId},
                 include: {targets: {include: {workspace: {include: publicationWorkspaceInclude}}}}}) : null;
         if (type.startsWith("publication.") && (!publication || publication.revision !== content.revision)) return false;
-        const account = await currentAccount(credentials.accessToken);
-        if (account) {
-            if (publication) {await assertCanReadPublication(account.id, publication); return true;}
-            if ((await getReadableWorkspaceIds(account.id, workspaceIds)).length) return true;
+        const context = await currentAccount(credentials.accessToken);
+        if (context) {
+            const allowed = await withAccountRequest(context.tokenDecoded, async () => {
+                if (publication) {await assertCanReadPublication(context.account.id, publication); return true;}
+                return (await getReadableWorkspaceIds(context.account.id, workspaceIds)).length > 0;
+            });
+            if (allowed) return true;
         }
         if (credentials.screenToken) {
             const binding = await authenticateClassroomScreen(credentials.screenToken);

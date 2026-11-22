@@ -90,18 +90,24 @@ test("current class batch receipt ownership, atomicity and legacy race in Postgr
 });
 
 test("concurrent OWNER demotions keep at least one OWNER in PostgreSQL", {skip: process.env.RUN_DATABASE_TESTS !== "true"}, async () => {
-    const [{prisma}, {upsertSchoolMember}] = await Promise.all([
+    const [{prisma}, {upsertSchoolMember}, {loginLocalAccount}, {default: bcrypt}] = await Promise.all([
         import("../utils/prisma.js"), import("../services/schoolMembershipService.js"),
+        import("../services/localAccountService.js"), import("bcrypt"),
     ]);
+    process.env.JWT_SECRET = "owner-race-isolated-access-secret-at-least-32-characters";
+    process.env.REFRESH_TOKEN_SECRET = "owner-race-isolated-refresh-secret-at-least-32-characters";
     const suffix = randomUUID();
     const accounts = [];
     let school;
     try {
-        school = await prisma.school.create({data: {code: "OWN-" + suffix, name: "Owner authorization integration"}});
+        school = await prisma.school.create({data: {code: "OWN" + suffix.replaceAll("-", "").slice(0, 12).toUpperCase(), name: "Owner authorization integration"}});
         for (let n = 0; n < 2; n++) {
-            const account = await prisma.account.create({data: {provider: "integration-test", providerId: suffix + "-" + n, name: "Owner " + n}});
+            const username = `owner${n}`;
+            const account = await prisma.account.create({data: {provider: "school-local", providerId: `${school.code}:${username}`,
+                name: `Owner ${n}`, localUsername: username, localPasswordHash: await bcrypt.hash("123456", 10)}});
             accounts.push(account);
             await prisma.schoolMember.create({data: {schoolId: school.id, accountId: account.id, role: "OWNER"}});
+            await loginLocalAccount({schoolCode: school.code, username, password: "123456"});
         }
         const results = await Promise.allSettled(accounts.map((account) => upsertSchoolMember({
             managerAccountId: account.id, schoolId: school.id, accountId: account.id, role: "ADMIN",
@@ -115,6 +121,7 @@ test("concurrent OWNER demotions keep at least one OWNER in PostgreSQL", {skip: 
             await prisma.schoolMember.deleteMany({where: {schoolId: school.id}});
             await prisma.school.delete({where: {id: school.id}});
         }
+        await prisma.accountSession.deleteMany({where: {accountId: {in: accounts.map((a) => a.id)}}});
         await prisma.account.deleteMany({where: {id: {in: accounts.map((a) => a.id)}}});
         await prisma.$disconnect();
     }
@@ -153,7 +160,7 @@ test("first-screen preparation respects concurrent web registration, retired scr
                 administrativeClassId: room.id, loginCode: "SCREEN-1", pin: "123456", name: "网页登记大屏"});
             await waitForBlocked('%INSERT INTO%"ClassroomScreenBinding"%');
             desktop = assert.rejects(make(randomUUID()), {code: "FIRST_SCREEN_EXISTS"});
-            await waitForBlocked('SELECT id FROM "Workspace"%FOR UPDATE%');
+            await waitForBlocked('SELECT "id" FROM "School"%FOR UPDATE%');
         }, {timeout: 10000});
         const existing = await web;
         await desktop;

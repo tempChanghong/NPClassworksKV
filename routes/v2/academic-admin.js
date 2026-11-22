@@ -116,6 +116,8 @@ import {
     previewAcademicTermTransition,
 } from "../../services/academicTermTransitionService.js";
 import {createAuditMiddleware, listAuditLogs} from "../../services/auditLogService.js";
+import {findSchoolManagementAccountReceipt, listSchoolManagementAccounts, previewSchoolManagementAccount,
+    saveSchoolManagementAccount} from "../../services/schoolManagementAccountsService.js";
 import {issueClassroomScreenCommand} from "../../services/classroomScreenDutyService.js";
 import {
     createSchoolMigrationPackage,
@@ -802,6 +804,21 @@ router.patch("/schools/:schoolId/course-groups/:courseGroupId", errors.catchAsyn
 }));
 
 const teacherAccountsPath = "/schools/:schoolId/teacher-accounts";
+const managementAccountsPath = "/schools/:schoolId/management-accounts";
+function managementAccountOperation(operation, committed = false) {
+    return errors.catchAsync(async (req,res) => {
+        res.set("Cache-Control","private, no-store");
+        res.vary("Authorization");
+        const data = await operation({managerAccountId:res.locals.account.id,...req.params,input:req.body});
+        if (committed) res.locals.auditRecorded = true;
+        return res.json(errors.createSuccessResponse(data));
+    });
+}
+router.get(managementAccountsPath,managementAccountOperation(listSchoolManagementAccounts));
+router.post(managementAccountsPath+"/preview",managementAccountOperation(previewSchoolManagementAccount));
+router.get(managementAccountsPath+"/requests/:requestId",managementAccountOperation(findSchoolManagementAccountReceipt));
+router.post(managementAccountsPath,localAuthLimiter,managementAccountOperation(saveSchoolManagementAccount,true));
+
 function teacherAccountOperation(operation, status = 200) {
     return errors.catchAsync(async (req, res) => {
         res.set("Cache-Control", "private, no-store");

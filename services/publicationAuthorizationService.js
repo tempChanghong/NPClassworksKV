@@ -2,6 +2,7 @@ import {prisma} from "../utils/prisma.js";
 import {authorizationError} from "./academicAuthorizationService.js";
 import {getResponsibilityAccessForWorkspaces} from "./staffAuthorizationService.js";
 import {isPublicationWithinActionScope} from "../domain/publicationActionCenter.js";
+import {authorizedSchoolMemberships} from "./schoolManagementAuthority.js";
 
 const WORKSPACE_WRITE_ROLES = new Set(["OWNER", "TEACHER", "ASSISTANT"]);
 const SCHOOL_WRITE_ROLES = new Set(["OWNER", "ADMIN"]);
@@ -42,7 +43,8 @@ async function loadAccessMaps(accountId, workspaces, client = prisma) {
         getResponsibilityAccessForWorkspaces(accountId, workspaces, client),
     ]);
     const schoolById = new Map(workspaces.map((workspace) => [workspace.term.schoolId, workspace.term.school]));
-    const schoolRoles = new Map(schoolMemberships.map((item) => [item.schoolId, item.role]));
+    const schoolRoles = new Map((await authorizedSchoolMemberships(client, accountId, schoolMemberships))
+        .map(item => [item.schoolId, item.role]));
     const permittedSchoolIds = new Set(schoolIds.filter((schoolId) => {
         if (SCHOOL_WRITE_ROLES.has(schoolRoles.get(schoolId))) return true;
         const school = schoolById.get(schoolId);

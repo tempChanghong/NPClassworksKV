@@ -3,6 +3,7 @@ import {authorizationError} from "./academicAuthorizationService.js";
 import {getResponsibilityWorkspaceIds} from "./staffAuthorizationService.js";
 import {assertAccountSchoolScope} from "./schoolAccountPolicy.js";
 import {lockSchoolManagement} from "./schoolOwnerPolicy.js";
+import {authorizedSchoolMemberships, isSchoolManagementRole} from "./schoolManagementAuthority.js";
 import {normalizeAssignmentEmail} from "../domain/workspaceAssignmentImport.js";
 import {findWorkspaceEmailAccounts, lockWorkspaceEmails, trustedWorkspaceEmail} from "./workspaceInvitationClaimService.js";
 
@@ -114,7 +115,7 @@ export async function listMyWorkspaces({accountId, termId}) {
         prisma.account.findUnique({where: {id: accountId}, select: {provider: true}}),
         prisma.schoolMember.findMany({
             where: {accountId, role: {in: ["OWNER", "ADMIN"]}},
-            select: {schoolId: true},
+            select: {schoolId: true, role: true},
         }),
         prisma.workspaceMember.findMany({
         where: {
@@ -130,7 +131,8 @@ export async function listMyWorkspaces({accountId, termId}) {
         getResponsibilityWorkspaceIds(accountId, {termId}),
     ]);
 
-    const managedSchoolIds = new Set(schoolManagerMemberships.map((membership) => membership.schoolId));
+    const managedSchoolIds = new Set((await authorizedSchoolMemberships(prisma, accountId, schoolManagerMemberships))
+        .filter(row => isSchoolManagementRole(row.role)).map(row => row.schoolId));
     const managedWorkspaces = managedSchoolIds.size ? await prisma.workspace.findMany({
         where: {
             isActive: true,

@@ -7,6 +7,7 @@ import {createClassAdmission} from './npepClassAdmission.js';
 import {createReplacementReview, recordReplacementReport, releaseReplacedDevice} from './npepReplacementPairing.js';
 import {schoolManagementRepository} from './npepSchoolManagementService.js';
 import {buildDeviceOverview} from '../domain/npep/deviceOverview.js';
+import {authorizedSchoolMemberships, isSchoolManagementRole} from './schoolManagementAuthority.js';
 
 const DAY = 86400000;
 const expired = date => new Date(date).getTime() <= Date.now();
@@ -42,7 +43,8 @@ export function createNpepService(prisma, deploymentProvider) {
     if (!account || account.localDisabled || account.tokenVersion !== claims.tokenVersion || !session ||
         session.accountId !== account.id || session.revokedAt || expired(session.expiresAt) || (claims.exp && claims.exp * 1000 <= Date.now())) fail(approver ? 403 : 401, errorCode);
     const member = await tx.schoolMember.findUnique({where: {schoolId_accountId: {schoolId, accountId: account.id}}});
-    if (!member || !['OWNER', 'ADMIN'].includes(member.role)) fail(403, approver ? errorCode : 'SCHOOL_ADMIN_REQUIRED');
+    const [authorized] = await authorizedSchoolMemberships(tx, account.id, member ? [member] : [], claims);
+    if (!isSchoolManagementRole(authorized?.role)) fail(403, approver ? errorCode : 'SCHOOL_ADMIN_REQUIRED');
     return session;
   }
   async function binding(tx, bindingId, schoolId, revision) {

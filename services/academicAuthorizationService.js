@@ -1,6 +1,5 @@
 import {prisma} from "../utils/prisma.js";
-
-const SCHOOL_MANAGEMENT_ROLES = new Set(["OWNER", "ADMIN"]);
+import {authorizedSchoolMemberships, isSchoolManagementRole} from "./schoolManagementAuthority.js";
 
 function authorizationError(message, code, statusCode = 403, details = null) {
     const error = new Error(message);
@@ -11,22 +10,28 @@ function authorizationError(message, code, statusCode = 403, details = null) {
 }
 
 export async function assertSchoolManager(accountId, schoolId, client = prisma) {
-    const membership = await client.schoolMember.findUnique({
-        where: {schoolId_accountId: {schoolId, accountId}},
-    });
-    if (!membership || !SCHOOL_MANAGEMENT_ROLES.has(membership.role)) {
+    const [membership] = await readAuthorizedSchoolMemberships(accountId, schoolId, client);
+    if (!isSchoolManagementRole(membership?.role)) {
         throw authorizationError("需要学校管理员权限", "SCHOOL_ADMIN_REQUIRED");
     }
     return membership;
 }
 
+export async function readAuthorizedSchoolMemberships(accountId, schoolId, client = prisma, claims) {
+    const membership = await client.schoolMember.findUnique({
+        where: {schoolId_accountId: {schoolId, accountId}},
+    });
+    return authorizedSchoolMemberships(client, accountId, membership ? [membership] : [], claims);
+}
+
 export async function assertManagesAnySchool(accountId, client = prisma) {
     if (!accountId) throw authorizationError("需要登录账户", "ACCOUNT_REQUIRED", 401);
-    const membership = await client.schoolMember.findFirst({
-        where: {accountId, role: {in: [...SCHOOL_MANAGEMENT_ROLES]}},
-        select: {schoolId: true},
+    const memberships = await client.schoolMember.findMany({
+        where: {accountId, role: {in: ["OWNER", "ADMIN"]}},
+        select: {schoolId: true, role: true},
     });
-    if (!membership) throw authorizationError("需要学校管理员权限", "SCHOOL_ADMIN_REQUIRED");
+    if (!(await authorizedSchoolMemberships(client, accountId, memberships)).some(row => isSchoolManagementRole(row.role)))
+        throw authorizationError("需要学校管理员权限", "SCHOOL_ADMIN_REQUIRED");
 }
 
 export async function assertCanBootstrapSchool(accountId, client = prisma) {

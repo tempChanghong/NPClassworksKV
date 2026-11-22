@@ -68,7 +68,7 @@ test("review security boundaries use persisted credentials and final publication
             await tokens.validateAccountToken(tokens.verifyAccessToken(old[0].accessToken));
             await tokens.refreshAccessToken(old[0].refreshToken);
             assert.equal((await importTeacher("654321")).imported, true);
-        } else await local.createLocalAdministrator({...manager, username: "admin", name: "admin", pin: "654321"});
+        } else await local.updateManagedLocalAccount({...manager, accountId: admin.id, pin: "654321"});
         for (const session of old) {
             await assert.rejects(tokens.validateAccountToken(tokens.verifyAccessToken(session.accessToken)));
             await assert.rejects(tokens.refreshAccessToken(session.refreshToken));
@@ -94,7 +94,7 @@ test("review security boundaries use persisted credentials and final publication
             pending = local.loginLocalAccount({schoolCode: code, username: target.localUsername, password: "654321"});
             await reached;
             if (target === teacher) await local.importLocalTeachers({...manager, termId: term.id, document: {assignments: [{username: "teacher", name: "teacher", pin: "111111", role: "TEACHER", workspaceCodes: ["A", "B"]}]}});
-            else await local.createLocalAdministrator({...manager, username: "admin", name: "admin", pin: "111111"});
+            else await local.updateManagedLocalAccount({...manager, accountId: admin.id, pin: "111111"});
             const rejected = assert.rejects(pending, e => e.statusCode === 401);
             resume();
             await rejected;

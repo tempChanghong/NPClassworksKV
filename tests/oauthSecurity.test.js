@@ -32,9 +32,18 @@ before(async () => {
         restore.push(() => Object.assign(oauthProviders[key], old));
     }
     stub(prisma.account, "findUnique", async () => account);
-    stub(prisma, "$transaction", async work => work({$queryRaw: async () => [], account: {
+    stub(prisma, "$queryRaw", async () => []);
+    stub(prisma, "$transaction", async work => work({$queryRaw: async () => [], $executeRaw: async () => 1,
+        accountSession: prisma.accountSession, account: {
         findUnique: async () => account,
         upsert: async ({update}) => {account = {...account, ...update}; return account;},
+        update: async ({where, data}) => {
+            assert.equal(where.id, account.id);
+            assert.equal(where.tokenVersion, account.tokenVersion);
+            assert.equal(where.localDisabled, false);
+            account = {...account, ...data};
+            return account;
+        },
     }}));
     stub(prisma.accountSession, "create", async ({data}) => data);
     stub(prisma.workspaceMemberInvite, "findMany", async () => {invitationQueries++; return [];});

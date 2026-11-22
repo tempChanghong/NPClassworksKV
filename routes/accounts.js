@@ -6,6 +6,7 @@ import {OAuthStateStore} from "../domain/oauthState.js";
 import {generateState, getCallbackURL, oauthProviders} from "../config/oauth.js";
 import {generateTokenPair, refreshAccessToken, revokeAllTokens, revokeRefreshToken} from "../utils/jwt.js";
 import {jwtAuth} from "../middleware/jwt-auth.js";
+import {captureManagementGrantSnapshot, recordManagementLogin} from "../services/schoolManagementAuthority.js";
 import errors from "../utils/errors.js";
 import { prisma } from "../utils/prisma.js";
 import {claimWorkspaceInvitations, lockWorkspaceEmails, trustedWorkspaceEmail} from "../services/workspaceInvitationClaimService.js";
@@ -267,7 +268,15 @@ router.post("/oauth/exchange", oauthInitiationLimiter, async (req, res, next) =>
         }
         const verifiedEmail = trustedWorkspaceEmail(account);
         if (verifiedEmail) await claimWorkspaceInvitations({accountId: account.id, email: verifiedEmail});
-        const tokens = await generateTokenPair(account);
+        const tokens = await prisma.$transaction(async tx => {
+            const verified = await tx.account.update({
+                where: {id: account.id, localDisabled: false, tokenVersion: handoff.tokenVersion},
+                data: {lastLoginAt: new Date()},
+            });
+            const pair = await generateTokenPair(verified, tx);
+            await recordManagementLogin(tx, verified, pair.sessionId, {method: "OAUTH", grants: handoff.managementGrants ?? {}});
+            return pair;
+        });
         return res.json({access_token: tokens.accessToken, refresh_token: tokens.refreshToken,
             expires_in: tokens.accessTokenExpiresIn});
     } catch (error) {next(error);}
@@ -505,8 +514,9 @@ router.get("/oauth/:provider/callback", async (req, res) => {
         // Only the initiating browser can redeem this short-lived, single-use code.
         // Do not create a session or put bearer credentials in a redirect URL.
         const handoffCode = crypto.randomBytes(32).toString("base64url");
+        const managementGrants = await captureManagementGrantSnapshot(prisma, account.id);
         if (!oauthHandoffs.set(handoffCode, {provider: "handoff", browserBinding: stateData.handoffChallenge,
-            accountId: account.id, tokenVersion: account.tokenVersion})) throw new Error("登录请求繁忙，请稍后重试");
+            accountId: account.id, tokenVersion: account.tokenVersion, managementGrants})) throw new Error("登录请求繁忙，请稍后重试");
 
         // 7. 重定向到前端根路径，携带JWT token
         const frontendBaseUrl = process.env.FRONTEND_URL || "http://localhost:5173";
