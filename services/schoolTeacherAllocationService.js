@@ -5,36 +5,36 @@ import {authorizationError, assertSchoolManager} from "./academicAuthorizationSe
 import {activationHash, lockTermActivation, termActivationTransaction} from "./academicTermTransitionService.js";
 import {insertTeacher} from "./schoolTeacherAccountsService.js";
 import {lockWorkspaceEmails} from "./workspaceInvitationClaimService.js";
-import {authorizationCatalog, localAllocationAccount, lookupAllocationAccounts, privilegedAllocationAccount,
+import {archivedAllocationAccount, authorizationCatalog, localAllocationAccount, lookupAllocationAccounts, privilegedAllocationAccount,
     publicAllocationAccount, readAllocationRelations} from "./schoolTeacherAllocationRead.js";
 import {planTeacherAllocation} from "./schoolTeacherAllocationPlan.js";
 
 const fail = (code, message, status = 409) => authorizationError(message, "TEACHER_ALLOCATION_" + code, status);
 const readOptions = {isolationLevel: "RepeatableRead", timeout: 20000};
 
-export function getTeacherAllocation({managerAccountId, schoolId, termId, gradeId, accountsOnly}) {
+export function getTeacherAllocation({managerAccountId, schoolId, termId, gradeId, accountsOnly, archivedCorrection}) {
     return prisma.$transaction(async tx => {
         await assertSchoolManager(managerAccountId, schoolId, tx);
-        const context = await authorizationCatalog(tx, schoolId, termId, gradeId, fail, {catalog: true, accountsOnly});
+        const context = await authorizationCatalog(tx, schoolId, termId, gradeId, fail, {catalog: true, accountsOnly, archivedCorrection});
         const {accounts} = await lookupAllocationAccounts(tx, context);
         const {school, terms, term, grade, grades, workspaces} = context;
         const relations = await readAllocationRelations(tx, context);
         return {schoolId, mode: school.teacherAuthMode, terms, termId: term?.id ?? null, gradeId: grade?.id ?? null, grades,
-            accounts: accounts.map(row => ({...publicAllocationAccount(row), manageable: !privilegedAllocationAccount(row, school) &&
-                (school.teacherAuthMode === "OAUTH_EMAIL" || localAllocationAccount(row, school))})),
+            accounts: accounts.map(row => ({...publicAllocationAccount(row), manageable: archivedCorrection ? archivedAllocationAccount(row, school) :
+                !privilegedAllocationAccount(row, school) && (school.teacherAuthMode === "OAUTH_EMAIL" || localAllocationAccount(row, school))})),
             workspaces: workspaces.map(row => ({...row, subjectName: row.subject?.name ?? null})), ...relations};
     }, readOptions);
 }
 
 async function observe(tx, schoolId, parsed, lock = false) {
     const {draft} = parsed;
-    const context = await authorizationCatalog(tx, schoolId, draft.termId, draft.gradeId, fail);
+    const context = await authorizationCatalog(tx, schoolId, draft.termId, draft.gradeId, fail, {archivedCorrection: draft.archivedCorrection});
     if (draft.mode !== context.school.teacherAuthMode)
         throw fail("MODE_CHANGED", "学校登录方式已变更，未执行原计划。请重新载入。");
     if (draft.termStatus !== (context.term?.status ?? null))
         throw fail("TERM_CHANGED", "原学期状态已变化，未执行原计划。请重新选择后预览。");
     let lockedAccounts;
-    if (lock && draft.mode === "OAUTH_EMAIL") {
+    if (lock && draft.mode === "OAUTH_EMAIL" && !draft.archivedCorrection) {
         const preliminary = await lookupAllocationAccounts(tx, context, draft);
         const emails = [...preliminary.emailAccounts.keys(), ...draft.teachers.map(row => row.email).filter(Boolean)];
         lockedAccounts = new Map();

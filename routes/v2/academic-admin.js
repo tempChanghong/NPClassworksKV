@@ -626,7 +626,8 @@ function schoolOrganizationImportOperation(operation) {
         // A legacy import document may contain authentication fields. Audit only the confirmed scope and totals.
         res.locals.auditMetadata = {};
         const result = await operation({schoolId: req.params.schoolId, managerAccountId: res.locals.account.id,
-            termId: req.query.termId, requestId: req.params.requestId, actorToken: termActorToken(res), input: req.body});
+            termId: req.query.termId, archivedCorrection: req.query.archivedCorrection === "true",
+            requestId: req.params.requestId, actorToken: termActorToken(res), input: req.body});
         if (result.receipt) {
             const {requestId, termId, gradeId, administrativeClasses, courseGroups, subjects} = result.receipt;
             res.locals.auditMetadata = {requestId, termId, gradeId, classes: administrativeClasses.length,
@@ -651,6 +652,7 @@ function teacherAllocationOperation(operation) {
         res.locals.auditMetadata = {};
         const result = await operation({schoolId: req.params.schoolId, managerAccountId: res.locals.account.id,
             termId: req.query.termId, gradeId: req.query.gradeId, accountsOnly: req.query.accountsOnly === "true",
+            archivedCorrection: req.query.archivedCorrection === "true",
             requestId: req.params.requestId, actorToken: termActorToken(res), input: req.body});
         if (result.receipt) {
             const {requestId, termId, gradeId, teachers} = result.receipt;

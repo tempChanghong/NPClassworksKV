@@ -15,6 +15,18 @@ function toDateOrNull(value) {
     return value ? new Date(value) : null;
 }
 
+async function protectLegacyImportTerm(tx, schoolId, intended) {
+    const terms = await tx.academicTerm.findMany({where: {schoolId},
+        select: {id: true, academicYear: true, semester: true, status: true}});
+    const target = terms.find(row => row.academicYear === intended.academicYear && row.semester === intended.semester);
+    if (target?.status === "ARCHIVED") throw authorizationError(
+        "目标是已归档学期。请刷新管理页，选择该学期后使用「批量更正」并核对差异。", "ARCHIVED_ORGANIZATION_REVIEW_REQUIRED", 428);
+    if (target && target.status !== intended.status ||
+        !target && (intended.status === "ARCHIVED" || intended.status === "ACTIVE" && terms.length > 0) ||
+        intended.status === "ACTIVE" && terms.some(row => row.status === "ACTIVE" && row.id !== target?.id))
+        throw authorizationError("组织导入不能改变已有学期状态或取代现用学期。请从学期管理单独办理。", "ORGANIZATION_TERM_STATUS_CHANGE", 409);
+}
+
 /**
  * Validate an organization document and optionally import it transactionally.
  * Existing rows with the same stable code are updated. Omitted workspaces are
@@ -44,6 +56,7 @@ export async function importOrganization({accountId, document, dryRun = false}) 
 
     if (existingSchool) {
         await assertSchoolManager(accountId, existingSchool.id);
+        await protectLegacyImportTerm(prisma, existingSchool.id, normalized.term);
         protectExistingLoginPolicy(existingSchool);
     } else {
         await assertCanBootstrapSchool(accountId);
@@ -94,10 +107,13 @@ export async function importOrganization({accountId, document, dryRun = false}) 
     const result = await prisma.$transaction(async (tx) => {
         if (existingSchool) {
             await lockSchoolManagement(tx, accountId, existingSchool.id);
+            await protectLegacyImportTerm(tx, existingSchool.id, normalized.term);
             protectExistingLoginPolicy(await tx.school.findUniqueOrThrow({where: {id: existingSchool.id}}));
         } else {
             await lockInitialSchoolCreation(tx);
             await assertCanBootstrapSchool(accountId, tx);
+            if (await tx.school.findUnique({where: {code: normalized.school.code}, select: {id: true}}))
+                throw authorizationError("学校刚由另一项操作建立，请重新载入学校后再导入。", "ORGANIZATION_SCHOOL_CHANGED", 409);
         }
         const errors = await organizationWorkspaceConflicts(tx, existingSchool?.id, normalized, true);
         if (errors.length) return {identityErrors: errors};
@@ -121,13 +137,6 @@ export async function importOrganization({accountId, document, dryRun = false}) 
             });
         }
 
-        if (normalized.term.status === "ACTIVE") {
-            await tx.academicTerm.updateMany({
-                where: {schoolId: school.id, status: "ACTIVE"},
-                data: {status: "ARCHIVED"},
-            });
-        }
-
         const term = await tx.academicTerm.upsert({
             where: {
                 schoolId_academicYear_semester: {
@@ -140,7 +149,6 @@ export async function importOrganization({accountId, document, dryRun = false}) 
                 name: normalized.term.name,
                 startsAt: toDateOrNull(normalized.term.startsAt),
                 endsAt: toDateOrNull(normalized.term.endsAt),
-                status: normalized.term.status,
             },
             create: {
                 schoolId: school.id,

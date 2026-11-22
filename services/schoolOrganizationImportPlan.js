@@ -27,13 +27,13 @@ export function organizationDeclarationChanges(school, term, grade, declaration)
 }
 
 export function planSchoolOrganization(context, draft, issues) {
-    const {school, term, grade, subjects, workspaces, historicalTargets, changedSubjectAccess} = context;
+    const {school, term, grade, subjects, workspaces, historicalTargets, changedSubjectAccess, sourceDuties = []} = context;
     const changes = organizationDeclarationChanges(school, term, draft.grade, draft.declaration), evidence = [];
     const subjectsByCode = new Map(subjects.map(row => [row.code, row]));
     const workspacesByCode = new Map(workspaces.map(row => [row.code, row]));
     const subjectCodesById = new Map(subjects.map(row => [row.id, row.code]));
     const referencedSubjects = new Set(draft.subjects.map(row => row.code));
-    const classPlans = new Map(), groupPlans = new Map();
+    const classPlans = new Map(), groupPlans = new Map(), groupDutyEvidence = new Map();
     const subjectPlans = new Map();
     const observe = (key, observed) => evidence.push({key, version: hash(observed)});
     const add = (key, path, action, object, current, after, message = null) =>
@@ -45,7 +45,7 @@ export function planSchoolOrganization(context, draft, issues) {
     function block(key, path, name, message, current = null, after = null) {
         add(key, path, "BLOCK", name, current, after, message);
     }
-    observe("term", termFields(term));
+    observe("term", draft.archivedCorrection ? [...termFields(term), term.updatedAt] : termFields(term));
     observe("grade", grade ? [grade.id, grade.name, grade.sortOrder] : null);
     for (const [index, issue] of issues.entries())
         block("validation:" + index, issue.path, "表格输入", issue.message);
@@ -58,7 +58,10 @@ export function planSchoolOrganization(context, draft, issues) {
     };
     if (changes.length) return finish();
 
-    if (grade && grade.name !== draft.grade.name)
+    if (draft.archivedCorrection)
+        diff("grade", "grade", "年级 " + draft.grade.code, grade ? `${grade.name} · 顺序 ${grade.sortOrder}` : null,
+            `${draft.grade.name} · 顺序 ${draft.grade.sortOrder}`);
+    else if (grade && grade.name !== draft.grade.name)
         block("grade", "grade.name", draft.grade.code, "此代码已属于所选学期的年级。请使用其现有名称，或先在年级管理修改名称。", grade.name, draft.grade.name);
     else diff("grade", "grade", "年级 " + draft.grade.code, grade?.name ?? null, draft.grade.name);
 
@@ -66,8 +69,10 @@ export function planSchoolOrganization(context, draft, issues) {
         const current = subjectsByCode.get(item.code);
         const key = "subject:" + item.code, path = "subjects[" + index + "]";
         const label = "学科 " + item.code;
-        subjectPlans.set(item.code, {item, current});
-        if (current && current.name !== item.name)
+        if (!draft.archivedCorrection || current) subjectPlans.set(item.code, {item, current});
+        if (draft.archivedCorrection && !current)
+            block(key, path + ".code", label, "此代码尚未建在全校学科目录。请先补设学科，再返回预览。", null, item.name);
+        else if (current && current.name !== item.name)
             block(key, path + ".name", label, "同代码学科名称不同。请用全校现有名称，或在学科目录核对后修改。", current.name, item.name);
         else diff(key, path, label, current?.name ?? null, item.name,
             current ? "沿用全校学科及其类别和顺序。" : "新增后全校可见。");
@@ -109,7 +114,8 @@ export function planSchoolOrganization(context, draft, issues) {
         item.subjectRules.forEach((rule, ruleIndex) => {
             const at = path + ".subjectRules[" + ruleIndex + "]";
             if (knownSubject(rule.subjectCode)) rules.set(rule.subjectCode, rule);
-            else block(key, at + ".subjectCode", item.name + " · " + rule.subjectCode, "本校未找到该学科，请先在表中填写学科名称，或选用目录中的学科。");
+            else block(key, at + ".subjectCode", item.name + " · " + rule.subjectCode, draft.archivedCorrection ?
+                "本校无此学科。请先到学科目录补设。" : "本校未找到该学科，请先在表中填写学科名称，或选用目录中的学科。");
         });
         const touched = item.replaceSubjectRules ? new Set([...beforeRules.keys(), ...rules.keys()]) :
             new Set(item.subjectRules.map(rule => rule.subjectCode).filter(subjectCode => rules.has(subjectCode)));
@@ -142,7 +148,8 @@ export function planSchoolOrganization(context, draft, issues) {
         groupPlans.set(item.code, {item, sourceCodes, current, selectable, beforeSources});
         if (!checkWorkspace(item, current, "COURSE_GROUP", key, path)) return;
         if (!knownSubject(item.subjectCode))
-            block(key, path + ".subjectCode", label, "本校未找到该学科，请在学科表填写名称或选择现有代码。");
+            block(key, path + ".subjectCode", label, draft.archivedCorrection ? "本校无此学科。请先到学科目录补设。" :
+                "本校未找到该学科，请在学科表填写名称或选择现有代码。");
         if (currentSubject) referencedSubjects.add(currentSubject);
         if (!sourceCodes.size) block(key, path + ".sourceClassCodes", label, "走班教学班至少需要一个来源行政班。");
         diff(key, path, "教学班 " + item.code,
@@ -153,8 +160,23 @@ export function planSchoolOrganization(context, draft, issues) {
         for (const classCode of sorted(new Set([...sourceCodes, ...beforeSources]))) {
             const room = workspacesByCode.get(classCode), planned = classPlans.get(classCode);
             const sourceName = planned?.item.name ?? room?.name ?? classCode;
+            if (draft.archivedCorrection && current?.sourceClasses.some(({administrativeClass: original}) => original.code === classCode &&
+                (original.termId !== term.id || original.gradeId !== grade?.id || original.type !== "ADMIN_CLASS"))) {
+                block(key, path + ".sourceClassCodes", label + " · " + sourceName, "原来源关系的学期或年级不一致，请从教学班维护核对。");
+                continue;
+            }
+            const beforeLinked = beforeSources.has(classCode), afterLinked = sourceCodes.has(classCode);
+            const duties = draft.archivedCorrection && beforeLinked !== afterLinked && room ?
+                sourceDuties.filter(row => row.administrativeClassId === room.id) : [];
+            if (draft.archivedCorrection && beforeLinked !== afterLinked) {
+                const scope = groupDutyEvidence.get(item.code) ?? [];
+                scope.push([classCode, duties]);
+                groupDutyEvidence.set(item.code, scope);
+            }
             diff(key, path + ".sourceClassCodes", label + " · 来源 " + sourceName,
-                beforeSources.has(classCode) ? "已关联" : null, sourceCodes.has(classCode) ? "已关联" : null);
+                beforeLinked ? "已关联" : null, afterLinked ? "已关联" : null,
+                duties.length ? `${afterLinked ? "增加" : "移除"}由该来源班派生的班主任只读访问：${duties.map(row =>
+                    (row.account.name ?? row.account.localUsername ?? row.account.id) + (row.position === "CO_HEAD_TEACHER" ? "（协同）" : "")).join("、")}。其他独立成员和职责不在此操作中修改。` : null);
             if (!sourceCodes.has(classCode)) continue;
             if ((room && (!room.isActive || room.type !== "ADMIN_CLASS" || room.gradeId !== grade?.id)) || (!room && !planned)) {
                 block(key, path + ".sourceClassCodes", label + " · " + classCode, "来源必须是所选年级内的启用行政班。");
@@ -174,7 +196,7 @@ export function planSchoolOrganization(context, draft, issues) {
         for (const [subjectCode, before] of row.beforeRules) {
             if (before.deliveryMode !== "COURSE_GROUP" || row.rules.get(subjectCode)?.deliveryMode === "COURSE_GROUP") continue;
             const stillSources = [...effectiveGroups].filter(([, group]) =>
-                group.active && group.subjectCode === subjectCode && group.sourceCodes.has(classCode)).map(([code]) => code);
+                (group.active || draft.archivedCorrection) && group.subjectCode === subjectCode && group.sourceCodes.has(classCode)).map(([code]) => code);
             if (stillSources.length) {
                 const ruleIndex = row.item.subjectRules.findIndex(rule => rule.subjectCode === subjectCode);
                 block("class:" + classCode, ruleIndex < 0 ? row.path + ".replaceSubjectRules" :
@@ -192,16 +214,18 @@ export function planSchoolOrganization(context, draft, issues) {
         for (const classCode of new Set([...row.sourceCodes, ...row.beforeSources])) relevantClasses.add(classCode);
     const relevantGroups = new Set(groupPlans.keys());
     for (const [code, group] of effectiveGroups)
-        if (group.active && [...group.sourceCodes].some(classCode => classPlans.has(classCode))) relevantGroups.add(code);
+        if ((group.active || draft.archivedCorrection) && [...group.sourceCodes].some(classCode => classPlans.has(classCode))) relevantGroups.add(code);
 
     for (const [prefix, codes] of [["class:", relevantClasses], ["group:", relevantGroups]]) {
         for (const code of sorted(codes)) {
             const row = workspacesByCode.get(code);
-            observe(prefix + code, row ? {id: row.id, name: row.name, type: row.type, gradeId: row.gradeId, subjectId: row.subjectId,
+            const room = row ? {id: row.id, name: row.name, type: row.type, gradeId: row.gradeId, subjectId: row.subjectId,
                 active: row.isActive, selectable: row.isStudentSelectable, rules: row.subjectRules,
                 sources: row.sourceClasses.map(source => [source.administrativeClass.id, source.administrativeClass.code]),
                 assignments: row.teachingAssignments, history: historicalTargets.has(row.id) || row._count.publicationTargets > 0,
-                access: changedSubjectAccess.get(row.id) ?? null} : null);
+                access: changedSubjectAccess.get(row.id) ?? null} : null;
+            observe(prefix + code, draft.archivedCorrection && prefix === "group:" ?
+                [room, groupDutyEvidence.get(code) ?? []] : room);
         }
     }
     return finish();

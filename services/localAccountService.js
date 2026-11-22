@@ -163,6 +163,9 @@ export async function importLocalTeachers({managerAccountId, schoolId, termId, d
         ? await prisma.academicTerm.findFirst({where: {id: termId, schoolId}})
         : await prisma.academicTerm.findFirst({where: {schoolId, status: "ACTIVE"}});
     if (!term) throw authorizationError("未找到需要分配教师的学期", "TERM_NOT_FOUND", 404);
+    const archived = () => authorizationError("归档学期的批量访问请从 Console「批量更正」核对指定教师和班级后办理。",
+        "ARCHIVED_TEACHER_ACCESS_REVIEW_REQUIRED", 428);
+    if (term.status === "ARCHIVED") throw archived();
 
     const codes = [...new Set(validation.normalized.assignments.flatMap((item) => item.workspaceCodes))];
     const workspaces = await prisma.workspace.findMany({
@@ -196,6 +199,10 @@ export async function importLocalTeachers({managerAccountId, schoolId, termId, d
 
     const result = await prisma.$transaction(async (tx) => {
         const manager = await lockSchoolManagement(tx, managerAccountId, schoolId);
+        const observedTerm = await tx.academicTerm.findFirst({where: {id: term.id, schoolId}, select: {status: true}});
+        if (observedTerm?.status === "ARCHIVED") throw archived();
+        if (observedTerm?.status !== term.status)
+            throw authorizationError("目标学期状态已变化，请重新预览。", "TERM_CHANGED", 409);
         let createdAccounts = 0;
         let memberships = 0;
         for (const assignment of validation.normalized.assignments) {

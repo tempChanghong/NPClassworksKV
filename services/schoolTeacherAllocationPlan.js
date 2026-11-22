@@ -1,7 +1,7 @@
 import {activationHash as hash} from "./academicTermTransitionService.js";
 import {localProviderId, validateLocalUsername, validateTeacherPin} from "../domain/localAccount.js";
 import {allocationRoles, validAllocationEmail} from "../domain/schoolTeacherAllocation.js";
-import {allocationDutyImpact, localAllocationAccount, privilegedAllocationAccount} from "./schoolTeacherAllocationRead.js";
+import {allocationDutyImpact, archivedAllocationAccount, localAllocationAccount, privilegedAllocationAccount} from "./schoolTeacherAllocationRead.js";
 import {trustedWorkspaceEmail} from "./workspaceInvitationClaimService.js";
 
 export const allocationRoleLabel = value => ({VIEWER: "只读", ASSISTANT: "助教", TEACHER: "教师", OWNER: "所有者"})[value] ?? null;
@@ -29,14 +29,22 @@ export function planTeacherAllocation(context, parsed, accounts, emailAccounts, 
     if (!issues.length) draft.teachers.forEach((person, index) => {
         const path = "teachers[" + index + "]", key = "teacher:" + index;
         const label = person.name ?? person.email ?? person.username ?? "第 " + (index + 1) + " 位教师";
-        const usedIdentity = emailMode ? ".email" : ".username";
+        const usedIdentity = draft.archivedCorrection ? ".accountId" : emailMode ? ".email" : ".username";
         const selected = person.accountId ? byAccount.get(person.accountId) : null;
         if (person.accountId && !selected) {
             block(key, path + usedIdentity, label, "原账号已不在本校教师目录。请重新搜索选择。");
             return;
         }
         let account, username = null, email = null, create = false;
-        if (emailMode) {
+        if (draft.archivedCorrection) {
+            if (!selected || !archivedAllocationAccount(selected, school)) {
+                block(key, path + usedIdentity, label, "请选择本校原有普通教师。管理账号从原入口办理。");
+                return;
+            }
+            account = selected;
+            username = selected.localUsername;
+            email = selected.email;
+        } else if (emailMode) {
             email = person.email ?? trustedWorkspaceEmail(selected);
             if (!validAllocationEmail(email) || selected && trustedWorkspaceEmail(selected) !== email) {
                 block(key, path + ".email", label, "请提供已核对的教师邮箱。所选账号须有相同的可信邮箱。");
@@ -130,18 +138,20 @@ export function planTeacherAllocation(context, parsed, accounts, emailAccounts, 
             }
             roomIds.add(room.id);
             const existing = account ? memberAt.get(room.id + ":" + account.id) : null;
-            const invitation = email ? invitationAt.get(room.id + ":" + email) : null;
+            const invitation = email ? invitationAt.get(room.id + ":" + email.trim().toLowerCase()) : null;
             const duty = account ? allocationDutyImpact(relations.duties, room, account.id) : {level: null, sources: []};
             const teaching = relations.teaching.filter(row => row.accountId === account?.id && row.workspaceId === room.id);
             observe(rowKey, [room, existing ?? null, invitation ?? null, duty, teaching]);
             const current = allocationRoleLabel(existing?.role) ??
-                (invitation && !invitation.claimedAt ? "待认领 · " + allocationRoleLabel(invitation.role) : null);
+                (!draft.archivedCorrection && invitation && !invitation.claimedAt ? "待认领 · " + allocationRoleLabel(invitation.role) : null);
             const dutyText = duty.level ? "仍由职责获得" + allocationRoleLabel(duty.level) + "访问：" + duty.sources.map(row =>
                 row.targetName + (row.type === "GRADE" ? (row.position === "DEPUTY" ? "副组长" : "年级组长") :
                     (row.position === "CO_HEAD_TEACHER" ? "协同班主任" : "班主任"))).join("、") + "。" : "";
             const accessMessage = dutyText + (teaching.length ? "保留现有任课记录（" +
-                teaching.map(row => row.subject.name).join("、") + "）。" : "");
-            if (existing?.role === "OWNER" || invitation?.role === "OWNER") {
+                teaching.map(row => row.subject.name).join("、") + "）。" : "") +
+                (draft.archivedCorrection && invitation && !invitation.claimedAt ?
+                    "同邮箱的待认领邀请保留。归档期间不能认领；学期转回草稿或启用后，满足身份核验及学校登录条件的账号可能通过邀请重新取得访问。" : "");
+            if (existing?.role === "OWNER" || !draft.archivedCorrection && invitation?.role === "OWNER") {
                 block(rowKey, rowPath + ".role", name, "此处有所有者角色，请通过原管理入口办理。", room, current);
                 return;
             }
@@ -159,7 +169,7 @@ export function planTeacherAllocation(context, parsed, accounts, emailAccounts, 
                     block(rowKey, rowPath + ".role", name, "移除成员需先选中已有账号。待认领邀请可单独撤回。", room, current);
                     return;
                 }
-                if (existing && invitation && !invitation.claimedAt) {
+                if (!draft.archivedCorrection && existing && invitation && !invitation.claimedAt) {
                     block(rowKey, rowPath + ".role", name, "同一空间仍有此邮箱的待认领邀请。请先撤回该邀请，再移除直接访问。", room,
                         current + " · 另有待认领邀请", "无直接成员权限");
                     return;
@@ -169,7 +179,7 @@ export function planTeacherAllocation(context, parsed, accounts, emailAccounts, 
                 planned.access.push({room, entry, state: "REMOVED", existing, write: !!existing});
                 return;
             }
-            const previous = existing?.role ?? (invitation && !invitation.claimedAt ? invitation.role : null);
+            const previous = existing?.role ?? (!draft.archivedCorrection && invitation && !invitation.claimedAt ? invitation.role : null);
             if (allocationRoles.indexOf(previous) > allocationRoles.indexOf(entry.role) && !entry.confirmReduction) {
                 block(rowKey, rowPath + ".confirmReduction", name, "请明确确认降低这个教学空间的角色。", room, current,
                     allocationRoleLabel(entry.role));
@@ -180,7 +190,7 @@ export function planTeacherAllocation(context, parsed, accounts, emailAccounts, 
                 block(rowKey, rowPath + ".email", name, "同一邮箱已有认领记录，请核对原账号后再分配。", room, current);
                 return;
             }
-            const consume = !pending && invitation && !invitation.claimedAt;
+            const consume = !draft.archivedCorrection && !pending && invitation && !invitation.claimedAt;
             const action = previous === entry.role && !consume ? "KEEP" : previous ? "CHANGE" : "ADD";
             change(rowKey, rowPath, action, name, room, current, (pending ? "待认领 · " : "") + allocationRoleLabel(entry.role),
                 [consume && "已有可信账号，原邀请将完成。", accessMessage, pending && term?.status === "DRAFT" && "此访问属于草稿学期。"].filter(Boolean).join(" ") || null);

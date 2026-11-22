@@ -12,16 +12,20 @@ const catalogSelect = {id: true, code: true, name: true, sortOrder: true};
 const reads = {isolationLevel: "RepeatableRead", timeout: 20000};
 const schoolLookup = (tx, id) => tx.school.findUnique({where: {id}, select: {id: true, code: true, name: true}});
 
-async function termsFor(tx, schoolId) {
-    return tx.academicTerm.findMany({where: {schoolId, status: {in: organizationTermStatuses}},
-        select: termSelect, orderBy: [{status: "asc"}, {academicYear: "desc"}, {semester: "desc"}]});
+async function termsFor(tx, schoolId, archivedCorrection = false) {
+    const statuses = archivedCorrection ? [...organizationTermStatuses, "ARCHIVED"] : organizationTermStatuses;
+    return tx.academicTerm.findMany({where: {schoolId, status: {in: statuses}},
+        select: archivedCorrection ? {...termSelect, updatedAt: true} : termSelect,
+        orderBy: [{status: "asc"}, {academicYear: "desc"}, {semester: "desc"}]});
 }
 
-export function getSchoolOrganizationImport({managerAccountId, schoolId, termId}) {
+export function getSchoolOrganizationImport({managerAccountId, schoolId, termId, archivedCorrection = false}) {
     return prisma.$transaction(async tx => {
         await assertSchoolManager(managerAccountId, schoolId, tx);
         const school = await schoolLookup(tx, schoolId);
-        const terms = await termsFor(tx, schoolId);
+        const terms = await termsFor(tx, schoolId, archivedCorrection);
+        if (archivedCorrection && !terms.some(term => term.id === termId && term.status === "ARCHIVED"))
+            throw failure("TERM_CHANGED", "目标已不再是本校归档学期。请返回学期目录核对。");
         if (termId && !terms.some(term => term.id === termId))
             throw failure("TERM_CHANGED", "该学期已不可用于导入，请重新选择当前学期或草稿。");
         const selected = termId || terms.find(term => term.status === "ACTIVE")?.id || terms[0]?.id || null;
@@ -37,14 +41,19 @@ export function getSchoolOrganizationImport({managerAccountId, schoolId, termId}
 
 async function observe(tx, schoolId, parsed, lock = false) {
     const {draft, issues} = parsed;
-    if (!draft.termId || draft.termId.length > 191 || !organizationTermStatuses.includes(draft.termStatus))
+    if (!draft.termId || draft.termId.length > 191 || (draft.archivedCorrection ? draft.termStatus !== "ARCHIVED" :
+        !organizationTermStatuses.includes(draft.termStatus)))
         throw failure("TARGET_INVALID", "请选择目标学期。", 422);
-    const terms = await termsFor(tx, schoolId);
+    const terms = await termsFor(tx, schoolId, draft.archivedCorrection);
     const term = terms.find(row => row.id === draft.termId);
     if (!term || term.status !== draft.termStatus || term.status === "ACTIVE" && terms.filter(row => row.status === "ACTIVE").length !== 1)
         throw failure("TERM_CHANGED", "目标学期已启用、归档或切换，请重新核对目标。");
     const school = await schoolLookup(tx, schoolId);
     const grade = await tx.grade.findUnique({where: {termId_code: {termId: term.id, code: draft.grade.code}}, select: catalogSelect});
+    if (draft.targetGradeId && grade?.id !== draft.targetGradeId)
+        throw failure("GRADE_CHANGED", "所选年级与年级代码现已不一致。请重新核对原年级。");
+    if (draft.archivedCorrection && grade && !draft.targetGradeId)
+        throw failure("GRADE_CHANGED", "此代码已属于本学期的年级，请选择该年级后再预览。");
     // Resolve file scope before reading or planning any of its proposed objects.
     if (issues.length || organizationDeclarationChanges(school, term, draft.grade, draft.declaration).length)
         return planSchoolOrganization({school, term, grade, subjects: [], workspaces: [],
@@ -63,7 +72,7 @@ async function observe(tx, schoolId, parsed, lock = false) {
             orderBy: {code: "asc"}, select: {id: true, code: true, name: true, type: true, gradeId: true, subjectId: true,
                 isActive: true, isStudentSelectable: true,
                 subjectRules: {select: {subjectId: true, deliveryMode: true, isCompulsory: true}, orderBy: {subjectId: "asc"}},
-                sourceClasses: {select: {administrativeClass: {select: {id: true, code: true}}}, orderBy: {administrativeClassId: "asc"}},
+                sourceClasses: {select: {administrativeClass: {select: {id: true, code: true, termId: true, gradeId: true, type: true}}}, orderBy: {administrativeClassId: "asc"}},
                 teachingAssignments: {select: {id: true, accountId: true, subjectId: true, isActive: true, position: true}, orderBy: {id: "asc"}},
                 _count: {select: {publicationTargets: true, teachingAssignments: true, members: true, pendingInvitations: true}}}}),
     ]);
@@ -83,7 +92,14 @@ async function observe(tx, schoolId, parsed, lock = false) {
         for (const id of changingIds) changedSubjectAccess.set(id,
             [members.filter(row => row.workspaceId === id), invitations.filter(row => row.workspaceId === id)]);
     }
-    return planSchoolOrganization({school, term, grade, subjects, workspaces, historicalTargets, changedSubjectAccess}, draft, issues);
+    const changedSources = new Set(draft.archivedCorrection ? workspaces.filter(row => row.gradeId === grade?.id && row.type === "ADMIN_CLASS")
+        .map(row => row.id) : []);
+    const sourceDuties = changedSources.size && draft.courseGroups.length ? await tx.administrativeClassLeadership.findMany({
+        where: {administrativeClassId: {in: [...changedSources]}, isActive: true},
+        select: {id: true, administrativeClassId: true, position: true, account: {select: {id: true, name: true, localUsername: true}}},
+        orderBy: {id: "asc"},
+    }) : [];
+    return planSchoolOrganization({school, term, grade, subjects, workspaces, historicalTargets, changedSubjectAccess, sourceDuties}, draft, issues);
 }
 
 export function previewSchoolOrganizationImport({managerAccountId, schoolId, input}) {
@@ -118,6 +134,8 @@ async function writeWorkspace(tx, current, item, selectable, target) {
 
 async function apply(tx, schoolId, draft, plan) {
     const gradeId = plan.grade?.id ?? (await tx.grade.create({data: {termId: draft.termId, ...draft.grade}})).id;
+    if (draft.archivedCorrection && plan.grade && (plan.grade.name !== draft.grade.name || plan.grade.sortOrder !== draft.grade.sortOrder))
+        await tx.grade.update({where: {id: gradeId}, data: {name: draft.grade.name, sortOrder: draft.grade.sortOrder}});
     const subjectIds = new Map((await tx.subject.findMany({where: {schoolId}, select: {code: true, id: true}}))
         .map(row => [row.code, row.id]));
     for (const {item, current} of plan.subjectPlans.values()) {

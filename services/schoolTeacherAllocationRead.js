@@ -14,14 +14,18 @@ const workspacesSelect = {
     sourceClasses: {select: {administrativeClassId: true}, orderBy: {administrativeClassId: "asc"}},
 };
 
-export async function authorizationCatalog(tx, schoolId, termId, gradeId, fail, {catalog = false, accountsOnly = false} = {}) {
+export async function authorizationCatalog(tx, schoolId, termId, gradeId, fail, {catalog = false, accountsOnly = false, archivedCorrection = false} = {}) {
     const school = await tx.school.findUniqueOrThrow({where: {id: schoolId},
         select: {id: true, code: true, name: true, teacherAuthMode: true, allowOAuthTeacherLogin: true}});
-    const terms = await tx.academicTerm.findMany({where: {schoolId, status: {in: allocationTermStatuses}},
-        select: {id: true, name: true, status: true, academicYear: true, semester: true}, orderBy: [{academicYear: "desc"}, {semester: "desc"}]});
+    const statuses = archivedCorrection ? [...allocationTermStatuses, "ARCHIVED"] : allocationTermStatuses;
+    const terms = await tx.academicTerm.findMany({where: {schoolId, status: {in: statuses}},
+        select: {id: true, name: true, status: true, academicYear: true, semester: true, ...(archivedCorrection ? {updatedAt: true} : {})},
+        orderBy: [{academicYear: "desc"}, {semester: "desc"}]});
     const active = terms.filter(term => term.status === "ACTIVE");
     const selected = termId || (catalog && !accountsOnly ? (active.length === 1 ? active[0].id : terms.find(row => row.status === "DRAFT")?.id) : null);
     const term = terms.find(row => row.id === selected) ?? null;
+    if (archivedCorrection && (!termId || !gradeId || term?.status !== "ARCHIVED"))
+        throw fail("TERM_CHANGED", "目标已不再是本校归档学期，或缺少年级。请返回学期目录核对。");
     if (selected && !term || term?.status === "ACTIVE" && active.length !== 1)
         throw fail("TERM_CHANGED", "不能使用原学期，或启用学期已变更。请重新选择。");
     const grades = term ? await tx.grade.findMany({where: {termId: term.id}, select: {id: true, name: true, code: true, sortOrder: true},
@@ -30,7 +34,7 @@ export async function authorizationCatalog(tx, schoolId, termId, gradeId, fail, 
     if (gradeId && !grade) throw fail("GRADE_CHANGED", "年级不再属于原学期，请重新核对。");
     const workspaces = term ? await tx.workspace.findMany({where: {termId: term.id, ...(grade ? {gradeId} : {}),
         type: {in: ["ADMIN_CLASS", "COURSE_GROUP"]}, isActive: true}, select: workspacesSelect, orderBy: [{code: "asc"}, {id: "asc"}]}) : [];
-    return {school, terms, term, grades, grade, workspaces};
+    return {school, terms, term, grades, grade, workspaces, archivedCorrection};
 }
 
 export const publicAllocationAccount = row => ({id: row.id, name: row.name ?? row.localUsername ?? row.email ?? row.id,
@@ -47,6 +51,11 @@ export function privilegedAllocationAccount(row, school) {
         (row.provider === "school-local" || item.schoolId === school.id));
 }
 
+export function archivedAllocationAccount(row, school) {
+    return !privilegedAllocationAccount(row, school) && !row.schoolMemberships.some(item => item.schoolId === school.id && item.role !== "VIEWER") &&
+        (row.provider !== "school-local" || localAllocationAccount(row, school));
+}
+
 export async function lookupAllocationAccounts(tx, context, draft = null) {
     const {school} = context;
     const local = school.teacherAuthMode !== "OAUTH_EMAIL";
@@ -58,11 +67,13 @@ export async function lookupAllocationAccounts(tx, context, draft = null) {
         {gradeLeaderships: {some: {grade: {term: {schoolId: school.id}}}}},
         {administrativeClassLeaderships: {some: {administrativeClass: {term: {schoolId: school.id}}}}},
     ]};
-    const where = local ? {provider: "school-local", providerId: localPrefix} : {provider: {not: "school-local"}, ...related};
+    const localScope = {provider: "school-local", providerId: localPrefix};
+    const oauthScope = {provider: {not: "school-local"}, ...related};
+    const where = context.archivedCorrection ? {OR: [localScope, oauthScope]} : local ? localScope : oauthScope;
     const accounts = await tx.account.findMany({where, select: {...allocationAccountSelect, workspaceMemberships: {
         where: {workspace: {term: {schoolId: school.id}}}, take: 1, select: {workspaceId: true}}},
     orderBy: [{name: "asc"}, {id: "asc"}]});
-    const emails = [...new Set([...draft?.teachers.map(row => row.email) ?? [],
+    const emails = context.archivedCorrection ? [] : [...new Set([...draft?.teachers.map(row => row.email) ?? [],
         ...!local && draft ? accounts.filter(row => draft.teachers.some(person => person.accountId === row.id))
             .map(row => row.email) : []].filter(Boolean).map(email => email.trim().toLowerCase()))];
     return {accounts, emailAccounts: await findWorkspaceEmailAccounts(tx, emails)};

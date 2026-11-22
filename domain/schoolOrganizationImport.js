@@ -53,6 +53,9 @@ export function normalizeSchoolOrganization(input) {
     }
     const termId = clean(input?.termId);
     const termStatus = clean(input?.termStatus);
+    const archivedCorrection = input?.archivedCorrection === true;
+    const targetGradeId = archivedCorrection ? clean(input?.targetGradeId) || null : null;
+    if (targetGradeId?.length > 191) issue("grade", "年级编号无效。请重新选择年级。");
     const declaration = {};
     const declared = input?.declaration;
     for (const key of ["schoolId", "schoolCode", "schoolName", "termId", "termName", "gradeCode", "gradeName"]) {
@@ -104,10 +107,11 @@ export function normalizeSchoolOrganization(input) {
     courseGroups.forEach((row, i) => {
         if (classCodes.has(row.code)) issue("courseGroups[" + i + "].code", "同一学期内行政班与教学班不能共用代码。");
     });
-    if (!administrativeClasses.length && !courseGroups.length)
+    if (!archivedCorrection && !administrativeClasses.length && !courseGroups.length)
         issue("administrativeClasses", "至少填写一条行政班或教学班。");
     if (administrativeClasses.reduce((total, row) => total + row.subjectRules.length, 0) > 2500 ||
         courseGroups.reduce((total, row) => total + row.sourceClassCodes.length, 0) > 2500)
         issue("administrativeClasses", "本次授课规则或来源关系过多，请分表导入同一年级。");
-    return {draft: {termId, termStatus, declaration, grade, subjects, administrativeClasses, courseGroups}, issues};
+    return {draft: {termId, termStatus, declaration, grade, subjects, administrativeClasses, courseGroups,
+        ...(archivedCorrection ? {archivedCorrection, targetGradeId} : {})}, issues};
 }

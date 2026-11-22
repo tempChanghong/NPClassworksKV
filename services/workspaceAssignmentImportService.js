@@ -38,6 +38,8 @@ async function runWorkspaceAssignmentImport(tx, {
     if (!validation.valid) return {...validation, imported: false, dryRun};
 
     const term = await resolveManagedTerm({managerAccountId, schoolId, termId}, tx);
+    if (term.status === "ARCHIVED") throw authorizationError(
+        "归档学期的批量访问请从 Console「批量更正」核对指定教师和班级后办理。", "ARCHIVED_TEACHER_ACCESS_REVIEW_REQUIRED", 428);
     const codes = [...new Set(validation.normalized.assignments.flatMap((item) => item.workspaceCodes))];
     const workspaces = await tx.workspace.findMany({
         where: {termId: term.id, code: {in: codes}, isActive: true},
