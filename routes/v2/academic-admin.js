@@ -1,5 +1,7 @@
 import {Router} from "express";
 import scopedTermStructure from "./scoped-term-structure.js";
+import {staffConfigurationContext, previewStaffConfiguration, commitStaffConfiguration, getStaffConfigurationReceipt, cancelStaffConfiguration}
+    from "../../services/schoolStaffConfigurationService.js";
 import {scopedTermTeachingRouter} from "./scoped-term-teaching.js";
 import {getManagedClassRoster, replaceClassRoster, rosterRevision} from "../../services/classroomToolsService.js";
 import {readFileSync} from "node:fs";
@@ -642,6 +644,31 @@ router.get(schoolOrganizationImportPath, schoolOrganizationImportOperation(getSc
 router.post(schoolOrganizationImportPath + "/preview", schoolOrganizationImportOperation(previewSchoolOrganizationImport));
 router.get(schoolOrganizationImportPath + "/receipts/:requestId", schoolOrganizationImportOperation(getSchoolOrganizationImportReceipt));
 router.post(schoolOrganizationImportPath, schoolOrganizationImportOperation(commitSchoolOrganizationImport));
+
+const staffConfigurationPath = "/schools/:schoolId/staff-configuration";
+function staffConfigurationOperation(operation) {
+    return errors.catchAsync(async (req, res) => {
+        res.set("Cache-Control", "private, no-store").vary("Authorization");
+        res.locals.auditMetadata = {};
+        const result = await operation({schoolId: req.params.schoolId, managerAccountId: res.locals.account.id,
+            actorToken: termActorToken(res), requestId: req.params.requestId, input: req.body});
+        if (result.receipt) {
+            const {requestId, termId, teachers} = result.receipt;
+            res.locals.auditMetadata = {requestId, termId, teachers: teachers.length};
+        }
+        return res.json(errors.createSuccessResponse(result));
+    });
+}
+router.get(staffConfigurationPath, staffConfigurationOperation(staffConfigurationContext));
+router.post(staffConfigurationPath + "/preview", staffConfigurationOperation(previewStaffConfiguration));
+router.post(staffConfigurationPath, (req, res, next) => {
+    // Creating a full faculty can take longer than the ordinary 30-second request while hashing new PINs.
+    req.setTimeout(180000);
+    res.setTimeout(180000);
+    next();
+}, staffConfigurationOperation(commitStaffConfiguration));
+router.get(staffConfigurationPath + "/receipts/:requestId", staffConfigurationOperation(getStaffConfigurationReceipt));
+router.post(staffConfigurationPath + "/receipts/:requestId/cancel", staffConfigurationOperation(cancelStaffConfiguration));
 
 const allocationPath = "/schools/:schoolId/teacher-allocation";
 function teacherAllocationOperation(operation) {

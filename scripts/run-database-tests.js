@@ -60,6 +60,7 @@ try {
         "tests/deviceFieldActions.integration.test.js",
         "tests/schoolOrganizationImport.test.js",
         "tests/schoolTeacherAllocation.test.js",
+        "tests/schoolStaffConfiguration.integration.test.js",
         "tests/classroomScreenManagement.integration.test.js",
         "tests/currentStaffResponsibilities.integration.test.js",
         "tests/currentSubjectSetup.integration.test.js",
