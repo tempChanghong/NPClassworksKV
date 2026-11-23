@@ -172,7 +172,8 @@ async function readTerm(client, scope, term, deployment, now, includeCourseGroup
     const warnings = diagnostics.filter(item => item.severity === "WARNING").length;
     return {
         school: staff.school, term, screens, diagnostics: sortDiagnostics(diagnostics), generatedAt: now,
-        ...(includeCourseGroupIds ? {courseGroupIds: teaching.courseGroups.filter(item => item.isActive).map(item => item.id)} : {}),
+        ...(includeCourseGroupIds ? {courseGroupIds: teaching.courseGroups.filter(item => item.isActive).map(item => item.id),
+            workspaceGrades: new Map([...activeClasses, ...teaching.courseGroups].map(row => [row.id, row.gradeId]))} : {}),
         summary: {
             grades: teaching.grades.length, administrativeClasses: activeClasses.length,
             courseGroups: teaching.courseGroups.filter(item => item.isActive).length,
@@ -242,32 +243,7 @@ export async function getCurrentSchoolManagementOverview({managerAccountId, scho
                 {targetTab: "terms", action: termPreparation ? "OPEN_TERM_PREPARATION" : "OPEN_WEB"})], generatedAt, adminUrl};
         const result = await readTerm(client, {managerAccountId, schoolId}, term, deployment, generatedAt, true);
         const {grades, administrativeClasses, screens} = result.summary;
-        const accountIds = teacherAccountActions ? [...new Set(result.diagnostics.filter(item => item.source === "ACCOUNT")
-            .map(item => item.accountId).filter(Boolean))] : [];
-        const accounts = accountIds.length ? await client.account.findMany({where: {...teacherScope(result.school), id: {in: accountIds}},
-            select: {id: true, providerId: true, localUsername: true}}) : [];
-        const managedIds = new Set(accounts.filter(account => account.providerId === localProviderId(result.school.code, account.localUsername))
-            .map(account => account.id));
-        const courseGroupIds = new Set(result.courseGroupIds);
-        const tasks = result.diagnostics.map(item => ({
-            code: item.code, source: item.source, severity: item.severity, message: item.message,
-            action: item.code === "ADMIN_CLASS_SUBJECT_WITHOUT_TEACHER" ? "OPEN_TEACHING"
-                : screenDuty && item.source === "SCREEN" && item.screenId && item.action === "OPEN_WEB" ? "OPEN_SCREEN_DUTY"
-                : courseGroupActions && item.code === "WALKING_SUBJECT_WITHOUT_GROUP" ? "OPEN_COURSE_GROUP_SOURCE"
-                : courseGroupActions && courseGroupIds.has(item.workspaceId) && ["COURSE_GROUP_WITHOUT_TEACHER", "MULTIPLE_PRIMARY_TEACHERS"].includes(item.code)
-                    ? "OPEN_COURSE_GROUP_TEACHING"
-                : courseGroupActions && courseGroupIds.has(item.workspaceId) && ["COURSE_GROUP_WITHOUT_SOURCE", "COURSE_GROUP_SOURCE_CONFLICT"].includes(item.code)
-                    ? "OPEN_COURSE_GROUP_SOURCE"
-                : item.source === "ACCOUNT" && managedIds.has(item.accountId) ? "OPEN_TEACHER_ACCOUNT"
-                : staffReview && item.source === "RESPONSIBILITY" ? "OPEN_STAFF_REVIEW"
-                : staffActions && item.source === "RESPONSIBILITY" && item.administrativeClassId ? "OPEN_CLASS_RESPONSIBILITY"
-                : staffActions && item.source === "RESPONSIBILITY" && item.gradeId ? "OPEN_GRADE_RESPONSIBILITY" : item.action,
-            classId: item.administrativeClassId ?? (courseGroupIds.has(item.workspaceId) ? undefined : item.workspaceId),
-            ...(courseGroupActions && courseGroupIds.has(item.workspaceId) ? {courseGroupId: item.workspaceId} : {}),
-            gradeId: item.gradeId, accountId: item.accountId,
-            subjectId: item.subjectId, screenId: item.screenId,
-            targetTab: item.targetTab, lastReportedAt: item.lastReportedAt,
-        }));
+        const tasks = await overviewTasks(client, result, {staffActions, staffReview, teacherAccountActions, courseGroupActions, screenDuty});
         if (screenDuty) for (const screen of result.screens.filter(row => row.browser.state === "NOT_APPLICABLE")) {
             const {classId, className, screenId, screenName} = screen;
             tasks.push(diagnostic("SCREEN", "WARNING", "SCREEN_WEB_ACCOUNT_REQUIRED",
@@ -285,4 +261,62 @@ export async function getCurrentSchoolManagementOverview({managerAccountId, scho
         return {school, term: {id: term.id, name: term.name}, counts: {grades, administrativeClasses, screens},
             screens: result.screens, tasks, generatedAt, adminUrl};
     }, {isolationLevel: "RepeatableRead", timeout: 15000});
+}
+
+export async function getScopedSchoolManagementOverview({managerAccountId, schoolId, termId, deployment = readDeployment}) {
+    return prisma.$transaction(async client => {
+        await assertSchoolManager(managerAccountId, schoolId, client);
+        const select = {id: true, name: true, status: true};
+        const [term, activeTerm] = await Promise.all([
+            termId && client.academicTerm.findFirst({where: {schoolId, id: termId}, select}),
+            client.academicTerm.findFirst({where: {schoolId, status: "ACTIVE"}, select}),
+        ]);
+        if (!term) throw authorizationError("所选学期已不可用", "TERM_NOT_FOUND", 404);
+        const generatedAt = new Date();
+        const result = await readTerm(client, {managerAccountId, schoolId}, term, deployment, generatedAt, true);
+        const {grades, administrativeClasses, screens} = result.summary;
+        const tasks = await overviewTasks(client, result, {staffReview: true, teacherAccountActions: true, courseGroupActions: true, scoped: true});
+        return {school: {id: result.school.id, name: result.school.name}, term, activeTerm, counts: {grades, administrativeClasses, screens},
+            tasks, screens: result.screens, generatedAt, adminUrl: schoolManagementAdminUrl(), scoped: true};
+    }, {isolationLevel: "RepeatableRead", timeout: 15000});
+}
+
+async function overviewTasks(client, result, options) {
+    const accountIds = options.teacherAccountActions ? [...new Set(result.diagnostics.filter(item => item.source === "ACCOUNT")
+        .map(item => item.accountId).filter(Boolean))] : [];
+    const accounts = accountIds.length ? await client.account.findMany({where: {...teacherScope(result.school), id: {in: accountIds}},
+        select: {id: true, providerId: true, localUsername: true}}) : [];
+    const managedIds = new Set(accounts.filter(account => account.providerId === localProviderId(result.school.code, account.localUsername))
+        .map(account => account.id));
+    const groups = new Set(result.courseGroupIds);
+    return result.diagnostics.map(item => {
+        const group = groups.has(item.workspaceId);
+        return {code: item.code, source: item.source, severity: item.severity, message: item.message,
+            action: taskAction(item, options, group, managedIds),
+            classId: item.administrativeClassId ?? (group ? undefined : item.workspaceId),
+            ...(options.courseGroupActions && group ? {courseGroupId: item.workspaceId} : {}),
+            gradeId: item.gradeId ?? (options.scoped ? result.workspaceGrades.get(item.workspaceId) : undefined),
+            accountId: item.accountId, subjectId: item.subjectId, screenId: item.screenId,
+            targetTab: item.targetTab, lastReportedAt: item.lastReportedAt};
+    });
+}
+
+function taskAction(item, options, group, managedIds) {
+    if (options.scoped && item.source === "SCREEN") return "INSPECT";
+    if (item.code === "ADMIN_CLASS_SUBJECT_WITHOUT_TEACHER" ||
+        options.scoped && !group && item.code === "MULTIPLE_PRIMARY_TEACHERS") return "OPEN_TEACHING";
+    if (options.screenDuty && item.source === "SCREEN" && item.screenId && item.action === "OPEN_WEB") return "OPEN_SCREEN_DUTY";
+    if (options.courseGroupActions && (item.code === "WALKING_SUBJECT_WITHOUT_GROUP" ||
+        group && ["COURSE_GROUP_WITHOUT_SOURCE", "COURSE_GROUP_SOURCE_CONFLICT"].includes(item.code))) return "OPEN_COURSE_GROUP_SOURCE";
+    if (options.courseGroupActions && group && ["COURSE_GROUP_WITHOUT_TEACHER", "MULTIPLE_PRIMARY_TEACHERS"].includes(item.code))
+        return "OPEN_COURSE_GROUP_TEACHING";
+    if (item.source === "ACCOUNT" && managedIds.has(item.accountId)) return "OPEN_TEACHER_ACCOUNT";
+    if (options.staffReview && item.source === "RESPONSIBILITY") return "OPEN_STAFF_REVIEW";
+    if (options.staffActions && item.source === "RESPONSIBILITY" && item.administrativeClassId) return "OPEN_CLASS_RESPONSIBILITY";
+    if (options.staffActions && item.source === "RESPONSIBILITY" && item.gradeId) return "OPEN_GRADE_RESPONSIBILITY";
+    if (options.scoped && item.source === "TEACHING" && item.workspaceId && item.subjectId && [
+        "TEACHING_ASSIGNMENT_SUBJECT_CONFLICT", "DISABLED_TEACHER_ASSIGNED", "TEACHER_ACCESS_MISSING",
+    ].includes(item.code)) return "OPEN_TERM_TEACHING";
+    if (options.scoped && item.action === "OPEN_WEB") return "INSPECT";
+    return item.action;
 }

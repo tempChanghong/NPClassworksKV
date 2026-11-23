@@ -29,6 +29,8 @@ const errorHandler = (err, req, res, next) => {
         const accountError = statusCode < 500 && typeof err.code === "string" && /^(?:MANAGEMENT_|LOCAL_|OWNER_SUCCESSOR_|LAST_SCHOOL_OWNER$|CURRENT_PIN_|INVALID_(?:MANAGEMENT_|LOCAL_|TEACHER_PIN$|ACCOUNT_NAME$|RECOVERY_KEY$)|CANNOT_DISABLE_SELF$|EXTERNAL_CREDENTIAL_UNMANAGED$|ORGANIZATION_VERSION_CONFLICT$|EXPECTED_UPDATED_AT_INVALID$|SHARED_TEACHER_PASSWORD_)/.test(err.code);
         const setupError = statusCode < 500 && typeof err.code === "string" && /^(?:SETUP_|MIGRATION_|INVALID_BOOTSTRAP_KEY$|BOOTSTRAP_SCHOOL_CODE_MISMATCH$|LOCAL_BOOTSTRAP_REQUIRED$|ACCOUNT_REQUIRED$|SHARED_TEACHER_PASSWORD_)/.test(err.code);
         const archiveReview = (statusCode === 428 && ["ARCHIVED_ORGANIZATION_REVIEW_REQUIRED", "ARCHIVED_TEACHER_ACCESS_REVIEW_REQUIRED"].includes(err.code)) ||
+            statusCode === 409 && ["ARCHIVED_INVITATION_TERM_CHANGED", "ARCHIVED_INVITATION_CLAIMED", "ARCHIVED_INVITATION_CHANGED"].includes(err.code) ||
+            statusCode === 404 && err.code === "WORKSPACE_INVITATION_NOT_FOUND" ||
             statusCode === 409 && err.code === "ORGANIZATION_TERM_STATUS_CHANGE";
         const safeError = controlled || accountCredentials && accountError || schoolSetup && setupError || archiveReview;
         const fallback = statusCode < 500 ? "请求格式无效" :

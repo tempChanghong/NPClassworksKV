@@ -20,6 +20,7 @@ export function getTeacherAllocation({managerAccountId, schoolId, termId, gradeI
         const {school, terms, term, grade, grades, workspaces} = context;
         const relations = await readAllocationRelations(tx, context);
         return {schoolId, mode: school.teacherAuthMode, terms, termId: term?.id ?? null, gradeId: grade?.id ?? null, grades,
+            ...(archivedCorrection ? {canRevokeArchivedInvitations: true} : {}),
             accounts: accounts.map(row => ({...publicAllocationAccount(row), manageable: archivedCorrection ? archivedAllocationAccount(row, school) :
                 !privilegedAllocationAccount(row, school) && (school.teacherAuthMode === "OAUTH_EMAIL" || localAllocationAccount(row, school))})),
             workspaces: workspaces.map(row => ({...row, subjectName: row.subject?.name ?? null})), ...relations};

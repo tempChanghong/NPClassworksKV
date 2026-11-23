@@ -3,6 +3,7 @@ import {validateWorkspaceAssignmentImport} from "../domain/workspaceAssignmentIm
 import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
 import {assertAccountSchoolScope} from "./schoolAccountPolicy.js";
 import {lockSchoolManagement} from "./schoolOwnerPolicy.js";
+import {lockTermActivation} from "./academicTermTransitionService.js";
 import {findWorkspaceEmailAccounts, lockWorkspaceEmails} from "./workspaceInvitationClaimService.js";
 export {claimWorkspaceInvitations} from "./workspaceInvitationClaimService.js";
 
@@ -167,12 +168,29 @@ export async function listWorkspaceAssignments({managerAccountId, schoolId, term
     return {term: {id: term.id, name: term.name, status: term.status}, workspaces};
 }
 
-export function removeWorkspaceInvitation({managerAccountId, workspaceId, invitationId}) {
+export function removeWorkspaceInvitation({managerAccountId, workspaceId, invitationId, archive = null, actorToken = null}) {
     const missing = () => authorizationError("待认领教师分配不存在", "WORKSPACE_INVITATION_NOT_FOUND", 404);
     return prisma.$transaction(async tx => {
-        const workspace = await tx.workspace.findUnique({where: {id: workspaceId}, select: {term: {select: {schoolId: true}}}});
-        if (!workspace) throw missing();
-        await lockSchoolManagement(tx, managerAccountId, workspace.term.schoolId);
+        if (archive) {
+            await lockTermActivation(tx, managerAccountId, archive.schoolId, actorToken);
+            const term = await tx.academicTerm.findFirst({where: {schoolId: archive.schoolId, id: archive.termId},
+                select: {status: true, updatedAt: true}});
+            if (term?.status !== "ARCHIVED" || term.updatedAt.toISOString() !== archive.termUpdatedAt)
+                throw authorizationError("归档学期状态或版本已变化，请重新核对。", "ARCHIVED_INVITATION_TERM_CHANGED", 409);
+            const invitation = await tx.workspaceMemberInvite.findFirst({where: {id: invitationId, workspaceId,
+                workspace: {termId: archive.termId, gradeId: archive.gradeId, isActive: true, type: {in: ["ADMIN_CLASS", "COURSE_GROUP"]}}},
+                select: {claimedAt: true, updatedAt: true, normalizedEmail: true, role: true}});
+            if (!invitation) throw missing();
+            if (invitation.claimedAt)
+                throw authorizationError("邀请已被认领，直接成员权限需要另行核对。", "ARCHIVED_INVITATION_CLAIMED", 409);
+            if (invitation.updatedAt.toISOString() !== archive.invitationUpdatedAt ||
+                invitation.normalizedEmail !== archive.normalizedEmail || invitation.role !== archive.role)
+                throw authorizationError("邀请已变化，请核对最新邮箱和角色。", "ARCHIVED_INVITATION_CHANGED", 409);
+        } else {
+            const workspace = await tx.workspace.findUnique({where: {id: workspaceId}, select: {term: {select: {schoolId: true}}}});
+            if (!workspace) throw missing();
+            await lockSchoolManagement(tx, managerAccountId, workspace.term.schoolId);
+        }
         const removed = await tx.workspaceMemberInvite.deleteMany({where: {id: invitationId, workspaceId, claimedAt: null}});
         if (removed.count !== 1) throw missing();
     });

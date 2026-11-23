@@ -115,7 +115,7 @@ import {getClassSubjectRules, getClassSubjectRuleReceipt, previewClassSubjectRul
     from "../../services/classSubjectRulesService.js";
 import {getCurrentStaffResponsibilities, previewCurrentStaffResponsibilities, commitCurrentStaffResponsibilities}
     from "../../services/currentStaffResponsibilitiesService.js";
-import {getCurrentSchoolManagementOverview, getSchoolManagementOverview, schoolManagementAdminUrl} from "../../services/schoolManagementOverviewService.js";
+import {getCurrentSchoolManagementOverview, getSchoolManagementOverview, getScopedSchoolManagementOverview, schoolManagementAdminUrl} from "../../services/schoolManagementOverviewService.js";
 import {
     activateAcademicTermTransition,
     createAcademicTermTransition,
@@ -668,6 +668,17 @@ router.post(allocationPath + "/preview", teacherAllocationOperation(previewTeach
 router.get(allocationPath + "/receipts/:requestId", teacherAllocationOperation(getTeacherAllocationReceipt));
 router.post(allocationPath, teacherAllocationOperation(commitTeacherAllocation));
 
+router.delete(allocationPath + "/archived/:termId/grades/:gradeId/workspaces/:workspaceId/invitations/:invitationId",
+    errors.catchAsync(async (req, res) => {
+        const {schoolId, termId, gradeId, workspaceId, invitationId} = req.params;
+        const {termUpdatedAt, invitationUpdatedAt, normalizedEmail, role} = req.body ?? {};
+        res.locals.auditEntity = {schoolId, entityType: "WORKSPACE", entityId: workspaceId};
+        res.locals.auditMetadata = {termId, gradeId, workspaceId, invitationId};
+        await removeWorkspaceInvitation({managerAccountId: res.locals.account.id, actorToken: termActorToken(res), workspaceId, invitationId,
+            archive: {schoolId, termId, gradeId, termUpdatedAt, invitationUpdatedAt, normalizedEmail, role}});
+        return res.json(errors.createSuccessResponse({schoolId, termId, gradeId, workspaceId, invitationId}));
+    }));
+
 const screenDutyPath = "/schools/:schoolId/screen-duty";
 function screenDutyOperation(operation) {
     return errors.catchAsync(async (req, res) => {
@@ -725,7 +736,10 @@ router.get("/schools/:schoolId/management-overview/current", errors.catchAsync(a
 }));
 
 router.get("/schools/:schoolId/management-overview", errors.catchAsync(async (req, res) => {
-    const overview = await getSchoolManagementOverview({
+    res.set("Cache-Control", "private, no-store");
+    res.vary("Authorization");
+    const read = req.query.desktop === "1" ? getScopedSchoolManagementOverview : getSchoolManagementOverview;
+    const overview = await read({
         managerAccountId: res.locals.account.id,
         schoolId: req.params.schoolId,
         termId: req.query.termId,
