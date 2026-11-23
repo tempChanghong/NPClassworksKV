@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import bcrypt from 'bcrypt';
+import {withAccountRequest} from '../utils/accountRequestContext.js';
+import {generateTokenPair, verifyAccessToken} from '../utils/tokenManager.js';
 import {randomUUID, randomBytes} from 'node:crypto';
 import {mkdtemp, writeFile, readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -516,7 +519,20 @@ test('N1 real HTTP/PostgreSQL pairing, lifecycle fencing and recovery gate', {sk
     await prisma.schoolMember.update({where: {schoolId_accountId: {schoolId: f.school.id, accountId: f.account.id}}, data: {role: 'OWNER'}});
     const {createSchoolMigrationPackage, decryptMigrationPackage} = await import('../services/schoolMigrationService.js');
     const passphrase = randomBytes(32).toString('base64url');
-    const exported = await createSchoolMigrationPackage({managerAccountId: f.account.id, schoolId: f.school.id, confirmationSchoolCode: f.school.code, passphrase});
+    await assert.rejects(() => createSchoolMigrationPackage({
+      managerAccountId: f.account.id, schoolId: f.school.id, confirmationSchoolCode: f.school.code, passphrase,
+    }), {code: 'MANAGEMENT_LOGIN_REQUIRED'});
+    const pin = '482615';
+    const owner = await prisma.account.create({data: {
+      provider: 'school-local', providerId: f.school.code + ':owner',
+      localUsername: 'owner', localPasswordHash: await bcrypt.hash(pin, 10),
+    }});
+    accounts.push(owner.id);
+    await prisma.schoolMember.create({data: {schoolId: f.school.id, accountId: owner.id, role: 'OWNER'}});
+    const login = await generateTokenPair(owner);
+    const exported = await withAccountRequest(verifyAccessToken(login.accessToken), () => createSchoolMigrationPackage({
+      managerAccountId: owner.id, schoolId: f.school.id, currentPin: pin, passphrase,
+    }));
     const plain = JSON.stringify(await decryptMigrationPackage(exported.buffer, passphrase));
     const device = await prisma.npepDevice.findUnique({where: {id: d.deviceId}});
     const pair = await prisma.npepPairing.findUnique({where: {id: d.p.pairingId}});

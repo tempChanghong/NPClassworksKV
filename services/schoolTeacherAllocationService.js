@@ -19,9 +19,9 @@ export function getTeacherAllocation({managerAccountId, schoolId, termId, gradeI
         const {accounts} = await lookupAllocationAccounts(tx, context);
         const {school, terms, term, grade, grades, workspaces} = context;
         const relations = await readAllocationRelations(tx, context);
-        return {schoolId, mode: school.teacherAuthMode, terms, termId: term?.id ?? null, gradeId: grade?.id ?? null, grades,
+        return {schoolId, schoolCode: school.code, mode: school.teacherAuthMode, terms, termId: term?.id ?? null, gradeId: grade?.id ?? null, grades,
             ...(archivedCorrection ? {canRevokeArchivedInvitations: true} : {}),
-            accounts: accounts.map(row => ({...publicAllocationAccount(row), manageable: archivedCorrection ? archivedAllocationAccount(row, school) :
+            accounts: accounts.map(row => ({...publicAllocationAccount(row), credentialVersion: row.tokenVersion, manageable: archivedCorrection ? archivedAllocationAccount(row, school) :
                 !privilegedAllocationAccount(row, school) && (school.teacherAuthMode === "OAUTH_EMAIL" || localAllocationAccount(row, school))})),
             workspaces: workspaces.map(row => ({...row, subjectName: row.subject?.name ?? null})), ...relations};
     }, readOptions);
@@ -148,6 +148,12 @@ export async function commitTeacherAllocation({managerAccountId, schoolId, actor
             const receipt = {requestId, termId: draft.termId, termStatus: draft.termStatus, gradeId: draft.gradeId, teachers};
             await tx.$executeRaw`INSERT INTO "SchoolTeacherAllocationReceipt" ("schoolId","requestId","actorId",result,digest)
                 VALUES (${schoolId}, ${requestId}::uuid, ${managerAccountId}, ${JSON.stringify(receipt)}::jsonb, ${digest})`;
+            if (input.requestPinDelivery === true && draft.mode === "LOCAL_PIN") {
+                const ids = teachers.filter(row => row.created).map(row => row.accountId);
+                const appliedPins = await tx.account.findMany({where: {id: {in: ids}}, select: {id: true, tokenVersion: true}});
+                // This acknowledgement belongs only to the call that actually wrote the PINs.
+                return {state: "APPLIED", receipt, appliedPins: appliedPins.map(row => ({accountId: row.id, version: row.tokenVersion}))};
+            }
             return {state: "APPLIED", receipt};
         }, {...termActivationTransaction, timeout: 60000});
     } catch (error) {

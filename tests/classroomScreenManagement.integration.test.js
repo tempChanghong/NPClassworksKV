@@ -373,8 +373,17 @@ test("classroom screen duty", {skip}, async (t) => {
     await t.test("create takes the PIN out of the receipt but keeps the account usable", async () => {
         const body = {action: "CREATE", classId: f.class1.id, name: "新大屏", loginCode: `${PREFIX}-NEW`};
         const plan = await prepared(f, body);
+        plan.payload.requestPinDelivery = true;
         const applied = data(await apply(f, plan));
         assert.equal(applied.action, "CREATE");
+        const catalog = data(await call(f.adminToken, "GET", dutyPath(f.school.id) + "?bindingId=" + applied.bindingId));
+        assert.equal(catalog.schoolCode, f.school.code);
+        assert.equal(applied.appliedPinVersion, catalog.screens[0].credentialVersion);
+        const replay = data(await apply(f, {...plan, payload: {...plan.payload, pin: NEW_PIN}}));
+        assert.equal(replay.appliedPinVersion, undefined);
+        const read = data(await call(f.adminToken, "GET", receiptPath(f.school.id, plan.requestId)));
+        assert.deepEqual(read, replay);
+        assert.equal(read.appliedPinVersion, undefined);
         assert.ok(applied.bindingId, "回执缺少 bindingId");
         assert.equal(applied.requestId, plan.requestId);
 

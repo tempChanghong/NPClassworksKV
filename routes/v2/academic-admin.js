@@ -688,7 +688,10 @@ function screenDutyOperation(operation) {
         const result = await operation({schoolId: req.params.schoolId, managerAccountId: res.locals.account.id,
             bindingId: typeof req.query.bindingId === "string" ? req.query.bindingId : undefined,
             requestId: req.params.requestId, actorToken: termActorToken(res), input: req.body});
-        if (operation === commitScreenDuty) res.locals.auditMetadata = result;
+        if (operation === commitScreenDuty) {
+            const {requestId, action, bindingId, commandId} = result;
+            res.locals.auditMetadata = {requestId, action, bindingId, commandId};
+        }
         return res.json(errors.createSuccessResponse(result));
     });
 }

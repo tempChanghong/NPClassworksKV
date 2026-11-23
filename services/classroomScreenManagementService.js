@@ -200,6 +200,11 @@ export async function commitScreenDuty(args) {
             const result = {requestId, action: plan.action, ...await apply(tx, args, plan, observed.binding, input.pin)};
             await tx.$executeRaw`INSERT INTO "ClassroomScreenManagementReceipt" ("schoolId", "requestId", "actorId", digest, result)
                 VALUES (${schoolId}, ${requestId}::uuid, ${managerAccountId}, ${digest}, ${JSON.stringify(result)}::jsonb)`;
+            if (input.requestPinDelivery === true && pinActions.has(plan.action)) {
+                const saved = await tx.classroomScreenBinding.findUniqueOrThrow({where: {id: result.bindingId},
+                    select: {credentialVersion: true}});
+                return {...result, appliedPinVersion: saved.credentialVersion};
+            }
             return result;
         }, termActivationTransaction);
     } catch (error) {
@@ -242,7 +247,7 @@ export function getScreenDuty({managerAccountId, schoolId, bindingId, deployment
             const current = config && nativeDevices.find(device => device.state === "ACTIVE" && device.bindingRevision === row.npepBindingRevision &&
                 device.administrativeClassId === row.administrativeClassId && device.deploymentEpoch === config.deploymentEpoch &&
                 device.serverInstanceId === config.serverInstanceId && device.credentialExpiresAt > now);
-            return {...basic(row), browserState, firstLoginAt: row.firstWebLoginAt,
+            return {...basic(row), credentialVersion: row.credentialVersion, browserState, firstLoginAt: row.firstWebLoginAt,
                 heartbeatAt, previousHeartbeatAt: heartbeatAt === null && row.lastHeartbeatAt <= now ? row.lastHeartbeatAt : null,
                 pendingUploads: heartbeatAt && Number.isInteger(row.runtimeStatus?.pendingUploads) ? row.runtimeStatus.pendingUploads : null,
                 syncProblem: heartbeatAt && (row.runtimeStatus?.lastError || row.runtimeStatus?.online === false ||
@@ -252,6 +257,7 @@ export function getScreenDuty({managerAccountId, schoolId, bindingId, deployment
                     state: observeClassroomScreenCommand(command, row, now), createdAt: command.createdAt,
                     deliveredAt: command.deliveredAt, acknowledgedAt: command.acknowledgedAt, expiresAt: command.expiresAt}))};
         });
-        return {schoolId, termId: term?.id ?? null, rooms: rooms.map(roomLabel), screens};
+        const school = await tx.school.findUniqueOrThrow({where: {id: schoolId}, select: {code: true}});
+        return {schoolId, schoolCode: school.code, termId: term?.id ?? null, rooms: rooms.map(roomLabel), screens};
     }, readOptions);
 }

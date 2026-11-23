@@ -812,8 +812,21 @@ test("a receipt is readable only by the operator who committed it", async (t) =>
     ]});
     const {request} = await prepared(f, body);
     const requestId = randomUUID();
-    const value = data(await commit(f, request, {requestId}));
+    const first = {...request, requestPinDelivery: true};
+    const value = data(await commit(f, first, {requestId}));
     assert.equal(value.state, "APPLIED");
+    const teacherId = value.receipt.teachers[0].accountId;
+    const current = data(await call(f.admin.token, "GET", allocationPath(school.id)));
+    const account = current.accounts.find(row => row.id === teacherId);
+    assert.equal(current.schoolCode, school.code);
+    assert.deepEqual(value.appliedPins, [{accountId: teacherId, version: account.credentialVersion}]);
+    const retry = {...first, teachers: first.teachers.map(row => ({...row, pin: OTHER_PIN}))};
+    const repeated = data(await commit(f, retry, {requestId}));
+    assert.deepEqual(repeated.receipt, value.receipt);
+    assert.equal(repeated.appliedPins, undefined);
+    const saved = await prisma.account.findUniqueOrThrow({where: {id: teacherId}});
+    assert.ok(await bcrypt.compare(PIN, saved.localPasswordHash));
+    assert.ok(!await bcrypt.compare(OTHER_PIN, saved.localPasswordHash));
 
     const mine = data(await call(f.admin.token, "GET", receiptPath(school.id, requestId)));
     assert.equal(mine.requestId, requestId);
