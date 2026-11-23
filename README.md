@@ -85,7 +85,7 @@ pnpm run deploy:shared:up
 
 默认前端为 `127.0.0.1:13080`，后端为 `127.0.0.1:13000`。共享模式并不要求前后端分域：同源部署可把 [`deploy/Caddyfile.shared-same-origin.example`](./deploy/Caddyfile.shared-same-origin.example) 合并到现有 Caddy；分域部署可参考 [`deploy/Caddyfile.shared.example`](./deploy/Caddyfile.shared.example) 或 [`deploy/nginx.shared.conf.example`](./deploy/nginx.shared.conf.example)。两种方式都不要再启动项目内置 Caddy。
 
-服务就绪后打开前端 `/setup`。向导会检查关键环境、验证一次性初始化密钥，并在同一事务中创建首位管理员、学校和启用学期。随后可以继续预检并导入行政班/走班结构、创建首批教师及其任课空间、建立班级大屏账号，也可以跳过任意可选步骤，稍后在学校后台补充。安装中途关闭页面后，重新输入初始化密钥即可从现有数据继续。
+服务就绪后打开学校网页。未开通的实例会进入 `/setup`。前端部署了 Windows x64 管理端发行包及其清单时，可以下载 NPEduConsole，解压启动后选择「首次配置学校服务器」，或点「继续使用网页版」。分离部署时按页面所示分别填写学校网页和 KV 服务地址。发行目录与办理步骤见[初次部署指南](docs/beginner-deployment-guide.md#11-完成-oobe)。网页向导会检查关键环境、验证一次性初始化密钥，并在同一事务中创建首位管理员、学校和启用学期。随后可以继续预检并导入行政班/走班结构、创建首批教师及其任课空间、建立班级大屏账号，也可以跳过任意可选步骤，稍后在学校后台补充。安装中途关闭页面后，重新输入初始化密钥即可从现有数据继续。
 
 首次部署前应配置强随机密钥、生产域名和一次性管理员初始化密钥。`BOOTSTRAP_SETUP_KEY` 只用于换取15分钟的初始化会话和 OWNER 恢复，不是日常登录密码。不要把 `.env`、OAuth Client Secret、JWT 密钥或数据库密码提交到仓库。
 

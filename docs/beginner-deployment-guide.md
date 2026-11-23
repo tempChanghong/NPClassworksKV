@@ -369,7 +369,11 @@ https://cs.newfires.top/setup
 sed -n 's/^BOOTSTRAP_SETUP_KEY=//p' deploy/.env.production
 ```
 
-不要截图或转发该值。在 `/setup` 页面中：
+在 Windows x64 电脑打开学校网址。若出现「获取 Windows 管理端」，可下载并解压，在 `NPEduConsole.App.exe` 中选择「首次配置学校服务器」。同源部署只填学校网页地址；分离部署按网页显示的两行分别填写网页与 KV 地址。核对目标后在 Console 输入部署密钥，按提示新建、迁入或继续原学校，完成所有者登录后进入「开学配置」。管理员电脑运行该自包含包无需安装开发工具。
+
+网页管理员可以把同一发行批次的 `console-release.json` 和 ZIP 放到前端网站的 `/downloads/npeduconsole/`。容器前端可将目录只读挂载到 `/usr/share/nginx/html/downloads/npeduconsole`。学校未提供发行包或 KV 未声明支持桌面开通时，直接进入已有网页向导；已有学校无须重新初始化。部署密钥只在选定的办理端输入。
+
+如需使用网页版，在 `/setup` 选择「继续使用网页版」（没有发行包时直接显示原向导）：
 
 1. 完成服务检查并输入 `BOOTSTRAP_SETUP_KEY`；
 2. 创建首位 OWNER 管理员账号；
