@@ -78,7 +78,7 @@ export async function listManagedTeachers({managerAccountId, schoolId, adminUrl}
         const school = await schoolContext(tx, schoolId);
         const accounts = await tx.account.findMany({where: teacherScope(school), select: projection(school.activeTermId),
             orderBy: [{name: "asc"}, {localUsername: "asc"}, {id: "asc"}]});
-        return {schoolId, mode: school.teacherAuthMode, activeTermId: school.activeTermId, adminUrl,
+        return {schoolId, schoolCode: school.code, mode: school.teacherAuthMode, activeTermId: school.activeTermId, adminUrl,
             accounts: accounts.filter(account => account.providerId === localProviderId(school.code, account.localUsername)).map(presentAccount)};
     }, readOptions);
 }
@@ -146,7 +146,8 @@ async function writeManagedTeacher({managerAccountId, schoolId, accountId, input
         if (!create) await changeTeacher(tx, school, targetId, action, expectedVersion, pin);
         await tx.$executeRaw`INSERT INTO "SchoolTeacherAccountReceipt" ("schoolId", "requestId", "actorId", "accountId", action, digest)
             VALUES (${schoolId}, ${requestId}::uuid, ${managerAccountId}, ${targetId}, ${action}, ${digest})`;
-        return {requestId, action, account: await readTeacher(tx, school, targetId)};
+        return {requestId, action, account: await readTeacher(tx, school, targetId),
+            ...(input.requestPinDelivery === true && typeof pin === "string" && (create || action === "RESET_PIN") ? {pinApplied: true} : {})};
     }, {timeout: 15000});
 }
 

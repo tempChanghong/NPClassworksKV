@@ -352,13 +352,16 @@ test("the same request id replays the original result for the same operator", {s
     const school = await makeSchool({suffix: "REPLAY"});
     const admin = await makeAdmin(school);
     const requestId = randomUUID();
-    const body = {requestId, expectedMode: "LOCAL_PIN", name: "重放教师", username: "replay-teacher", pin: PIN};
+    const body = {requestId, expectedMode: "LOCAL_PIN", name: "重放教师", username: "replay-teacher", pin: PIN, requestPinDelivery: true};
 
     const first = await call(admin.token, "POST", accountPath(school.id), body);
     const created = data(first);
-    const second = await call(admin.token, "POST", accountPath(school.id), body);
+    assert.equal(created.pinApplied, true);
+    const second = await call(admin.token, "POST", accountPath(school.id), {...body, pin: "046258"});
     const replayed = data(second);
     assert.equal(replayed.account.id, created.account.id);
+    assert.equal(replayed.pinApplied, undefined);
+    assert.equal(data(await call(admin.token, "GET", receiptPath(school.id, requestId))).pinApplied, undefined);
     assert.equal(replayed.requestId, requestId);
     const count = await prisma.account.count({
         where: {providerId: localProviderId(school.code, "replay-teacher")},
