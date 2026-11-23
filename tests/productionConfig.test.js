@@ -30,6 +30,15 @@ test("a split frontend and API production environment is accepted", () => {
     assert.deepEqual(collectProductionConfigErrors(env), []);
 });
 
+test("custom public ports are preserved and a public address cannot contain login details", () => {
+    const env = validProductionEnvironment();
+    env.BASE_URL = "https://api.example.com:5443";
+    env.FRONTEND_URL = "https://school.example.com:8443";
+    assert.deepEqual(collectProductionConfigErrors(env), []);
+    env.BASE_URL = "https://someone@api.example.com:5443";
+    assert.ok(collectProductionConfigErrors(env).some(error => error.includes("BASE_URL 不能包含账号或密码")));
+});
+
 test("production rejects wildcard, insecure and path-based CORS origins", () => {
     const env = validProductionEnvironment();
     env.CORS_ALLOWED_ORIGINS = "*,http://newfires.top,https://newfires.top/path";

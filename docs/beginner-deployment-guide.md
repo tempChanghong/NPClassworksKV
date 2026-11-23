@@ -549,6 +549,10 @@ du -sh deploy/backups
 
 `shared` 只表示 NPClassworks 不直接占用宿主机的 `80/443`，**不表示前后端必须分域**。统一网关可以在同一个域名下按请求路径分别代理前端和后端。
 
+初次接入时，在 NPEduConsole 管理员登录页打开「首次配置学校服务器」，先填师生使用的网页地址。使用独立 API 时再填 KV 根地址。网页通过构建参数 `VITE_DEFAULT_KV_SERVER` 选择 API，留空则使用浏览器当前来源。非标准公网端口应写入实际网页来源 `FRONTEND_URL` 和相应的 API 地址。网关转发与证书由部署人员配置。
+
+前端重新构建、发布后，在师生网站打开 `/connection-check.html`。页面会显示该构建使用的 KV 地址，并在当前浏览器中分别读取安装状态、连接 Socket.IO。Console 的地址核对读取 `/.well-known/npclassworks-deployment.json`；两项诊断资源均由前端提供。
+
 ### 15.1 推荐：共享网关、前后端同源
 
 对于完全由自己控制的新部署，仍推荐只使用 `cs.newfires.top`：

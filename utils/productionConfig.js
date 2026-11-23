@@ -26,6 +26,7 @@ function validateHttpsUrl(errors, env, key) {
     try {
         const url = new URL(raw);
         if (url.protocol !== "https:") errors.push(`${key} 在生产环境必须使用 HTTPS`);
+        if (url.username || url.password) errors.push(`${key} 不能包含账号或密码`);
         if (url.pathname !== "/" || url.search || url.hash) {
             errors.push(`${key} 必须是纯站点根地址，不能包含路径、查询参数或锚点`);
         }
