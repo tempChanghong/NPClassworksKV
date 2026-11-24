@@ -760,6 +760,7 @@ router.get("/schools/:schoolId/management-overview/current", errors.catchAsync(a
         staffReview: req.query.staffReview === "1",
         teacherAccountActions: req.query.teacherAccountActions === "1",
         managementAccountActions: req.query.managementAccountActions === "1",
+        structureActions: req.query.structureActions === "1",
         courseGroupActions: req.query.courseGroupActions === "1",
         termPreparation: req.query.termPreparation === "1",
         screenPlacement: req.query.screenPlacement === "1",

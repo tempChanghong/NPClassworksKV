@@ -6,12 +6,13 @@ import {assertSchoolManager} from "./academicAuthorizationService.js";
 import {lockTermActivation} from "./academicTermTransitionService.js";
 import {upsertAssignmentRecords} from "./teachingRelationshipService.js";
 import {readScopedTerm} from "./scopedTermStructure.js";
-import {gradePlanError as error, readGradePlan, readGradePlanOptions, viewAssignment, viewGroup, viewRule}
+import {gradePlanError as error, readGradePlan, readGradePlanOptions, teacherIdentity, viewAssignment, viewGroup, viewRule}
     from "./gradeTeachingPlanReadService.js";
 
 const modes = new Set(["ADMIN_CLASS", "COURSE_GROUP", "UNCONFIGURED"]);
 const operations = new Set(["CREATE", "UPDATE", "RETIRE", "RESTORE", "RECLASSIFY"]);
 const roles = new Set(["PRIMARY", "CO_TEACHER"]);
+const actionableTeachingIssues = new Set(["MULTIPLE_PRIMARY_TEACHERS", "DISABLED_TEACHER_ASSIGNED", "TEACHING_ASSIGNMENT_SUBJECT_CONFLICT"]);
 const id = value => typeof value === "string" && value.length > 0 && value.length <= 191 && value.trim() === value;
 const uuid = value => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 const version = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
@@ -21,7 +22,7 @@ const invalid = (message = "请核对年级、科目和调整项目。") => erro
 const roomKey = (room, subject) => room + ":" + subject;
 
 function draftOf(input, routeTermId) {
-    const {termId, gradeId, subjectId, rules = [], groups = [], assignments = []} = input ?? {};
+    const {termId, gradeId, subjectId, rules = [], groups = [], assignments = [], expectedIssue} = input ?? {};
     if (![termId, gradeId, subjectId].every(id) || routeTermId !== undefined && termId !== routeTermId ||
         ![rules, groups, assignments].every(Array.isArray) ||
         rules.length > 500 || groups.length > 100 || assignments.length > 500) throw invalid();
@@ -52,7 +53,15 @@ function draftOf(input, routeTermId) {
     if (!unique(normalizedRules.map(row => roomKey(row.classId, row.subjectId))) || !unique(normalizedGroups.map(row => row.key)) ||
         !unique(normalizedAssignments.map(row => JSON.stringify([row.workspaceKey, row.subjectId, row.action, row.assignmentId ?? row.accountId]))))
         throw invalid("同一班级、科目或任课关系存在重复调整。");
-    return {termId, gradeId, subjectId, rules: normalizedRules, groups: normalizedGroups, assignments: normalizedAssignments};
+    const draft = {termId, gradeId, subjectId, rules: normalizedRules, groups: normalizedGroups, assignments: normalizedAssignments};
+    if (expectedIssue == null) return draft;
+    const {code, workspaceId, subjectId: issueSubject, accountId} = expectedIssue;
+    if (!actionableTeachingIssues.has(code) || !id(workspaceId) || issueSubject !== subjectId ||
+        (code === "MULTIPLE_PRIMARY_TEACHERS" ? accountId != null : !id(accountId)) ||
+        rules.length || groups.length || !assignments.length ||
+        normalizedAssignments.some(row => row.action !== "REMOVE" || row.workspaceKey !== workspaceId || row.subjectId !== subjectId))
+        throw invalid("原待办只能处理其对应的班科任课。");
+    return {...draft, expectedIssue: {code, workspaceId, subjectId, accountId: accountId ?? null}};
 }
 
 const emptyWorkspace = (group, gradeId) => ({
@@ -85,6 +94,24 @@ function planChanges(context, draft) {
         return ruleOverrides.get(roomKey(classId, subjectId)) ?? (baseline ? viewRule(baseline) :
             {subjectId, mode: "UNCONFIGURED", compulsory: false});
     };
+
+    if (draft.expectedIssue) {
+        const {code, workspaceId, subjectId, accountId} = draft.expectedIssue;
+        const room = rooms.get(workspaceId);
+        const isGroup = room?.type === "COURSE_GROUP";
+        const active = assignmentsFor(room, subjectId).filter(row => row.isActive);
+        const teacher = active.find(row => row.accountId === accountId);
+        const primary = active.filter(row => row.position === "PRIMARY");
+        const originalTargets = draft.assignments.every(row => accountId === null
+            ? primary.some(item => item.id === row.assignmentId) : row.assignmentId === teacher?.id);
+        const stillApplies = room?.isActive && (!isGroup || room.subjectId === subjectId) && originalTargets && (
+            code === "MULTIPLE_PRIMARY_TEACHERS" ? primary.length > 1 :
+                code === "DISABLED_TEACHER_ASSIGNED" ? teacher?.account.localDisabled === true :
+                    Boolean(teacher) && !isGroup && ruleFor(workspaceId, subjectId).mode !== "ADMIN_CLASS"
+        );
+        if (!stillApplies) issue(isGroup ? workspaceId : roomKey(workspaceId, subjectId), "GRADE_PLAN_ORIGINAL_ISSUE_RESOLVED",
+            "原任课待办已变化或不再成立，请返回总览刷新。");
+    }
 
     for (const change of draft.groups) {
         const key = change.key;
@@ -172,8 +199,9 @@ function planChanges(context, draft) {
             if (index < 0) issue(key, "GRADE_PLAN_ASSIGNMENT_CHANGED", "指定任课已变化，请核对当前教师。");
             else {
                 const membershipRole = before?.members.find(row => row.accountId === active[index].accountId)?.role ?? null;
-                teacherChanges.push({key, ...change, teacherName: active[index].teacherName,
-                    membership: membershipRole ? "KEEP" : "NONE", membershipRole});
+                teacherChanges.push({key, ...change, teacherName: active[index].teacherName, teacherIdentity: active[index].teacherIdentity,
+                    previousPosition: active[index].position, membership: membershipRole ? "KEEP" : "NONE",
+                    membershipRole, membershipAfterRole: membershipRole});
                 active.splice(index, 1);
             }
             continue;
@@ -184,17 +212,24 @@ function planChanges(context, draft) {
             issue(key, "GRADE_PLAN_TEACHER_INVALID", "教师已不在本校、班级已停用，或本班并未选择随班授课。");
             continue;
         }
-        if (matched?.position === change.position) continue;
+        const teacherName = teacher.name || teacher.localUsername || teacher.email || "教师";
+        const membershipRole = before?.members.find(row => row.accountId === change.accountId)?.role ?? null;
+        if (matched?.position === change.position) {
+            teacherChanges.push({key, ...change, teacherName, teacherIdentity: teacherIdentity(teacher), previousPosition: matched.position, unchanged: true,
+                membership: membershipRole ? "KEEP" : "NONE", membershipRole, membershipAfterRole: membershipRole});
+            continue;
+        }
         if (matched || change.position === "PRIMARY" && active.some(row => row.position === "PRIMARY")) {
             issue(key, "GRADE_PLAN_TEACHER_CONFLICT", "班级已有其他主讲或该教师已有任课。请明确处理原任课后再保存。");
             continue;
         }
-        const teacherName = teacher.name || teacher.localUsername || teacher.email || "教师";
-        const membership = before?.members.find(row => row.accountId === change.accountId)?.role;
         const role = change.position === "PRIMARY" ? "TEACHER" : "ASSISTANT";
-        teacherChanges.push({key, ...change, teacherName, membership: !membership ? "ADD" :
-            membership === "VIEWER" || membership === "ASSISTANT" && role === "TEACHER" ? "UPGRADE" : "KEEP"});
-        active.push({id: "", subjectId, accountId: change.accountId, position: change.position, teacherName, isActive: true});
+        const membership = !membershipRole ? "ADD" :
+            membershipRole === "VIEWER" || membershipRole === "ASSISTANT" && role === "TEACHER" ? "UPGRADE" : "KEEP";
+        teacherChanges.push({key, ...change, teacherName, teacherIdentity: teacherIdentity(teacher), membership, membershipRole,
+            membershipAfterRole: membership === "KEEP" ? membershipRole : role});
+        active.push({id: "", subjectId, accountId: change.accountId, position: change.position, teacherName,
+            teacherIdentity: teacherIdentity(teacher), isActive: true});
     }
 
     function activeGroups(groups, room, subjectId) {
@@ -264,7 +299,7 @@ function planChanges(context, draft) {
 
 async function observe(tx, args, draft, lock = false) {
     const context = await readGradePlan(tx, {...args, ...draft}, {lock,
-        teacherIds: [...new Set(draft.assignments.map(row => row.accountId).filter(Boolean))]});
+        teacherIds: [...new Set([...draft.assignments.map(row => row.accountId), draft.expectedIssue?.accountId].filter(Boolean))]});
     return planChanges(context, draft);
 }
 
@@ -326,6 +361,7 @@ async function applyPlan(tx, draft, preview) {
 
     const realIds = new Map(createdGroups.map(row => [row.key, row.id]));
     for (const item of preview.teacherChanges) {
+        if (item.unchanged) continue;
         if (item.action === "REMOVE") await tx.teachingAssignment.update({where: {id: item.assignmentId}, data: {isActive: false}});
         else await upsertAssignmentRecords(tx, {workspaceIds: [realIds.get(item.workspaceKey) ?? item.workspaceKey],
             subjectId: item.subjectId, accountId: item.accountId, position: item.position});

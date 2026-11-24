@@ -230,7 +230,7 @@ export async function getSchoolManagementOverview({managerAccountId, schoolId, t
 
 export async function getCurrentSchoolManagementOverview({managerAccountId, schoolId, staffActions = false, staffReview = false,
     teacherAccountActions = false, managementAccountActions = false, courseGroupActions = false, termPreparation = false,
-    screenPlacement = false, screenDuty = false, deployment = readDeployment}) {
+    screenPlacement = false, screenDuty = false, structureActions = false, deployment = readDeployment}) {
     return prisma.$transaction(async client => {
         await assertSchoolManager(managerAccountId, schoolId, client);
         const [school, term] = await Promise.all([
@@ -244,7 +244,8 @@ export async function getCurrentSchoolManagementOverview({managerAccountId, scho
                 {targetTab: "terms", action: termPreparation ? "OPEN_TERM_PREPARATION" : "OPEN_WEB"})], generatedAt, adminUrl};
         const result = await readTerm(client, {managerAccountId, schoolId}, term, deployment, generatedAt, true);
         const {grades, administrativeClasses, screens} = result.summary;
-        const tasks = await overviewTasks(client, result, {staffActions, staffReview, teacherAccountActions, managementAccountActions, courseGroupActions, screenDuty});
+        const tasks = await overviewTasks(client, result, {staffActions, staffReview, teacherAccountActions, managementAccountActions,
+            courseGroupActions, screenDuty, structureActions});
         if (screenDuty) for (const screen of result.screens.filter(row => row.browser.state === "NOT_APPLICABLE")) {
             const {classId, className, screenId, screenName} = screen;
             tasks.push(diagnostic("SCREEN", "WARNING", "SCREEN_WEB_ACCOUNT_REQUIRED",
@@ -292,18 +293,22 @@ async function overviewTasks(client, result, options) {
     const groups = new Set(result.courseGroupIds);
     return result.diagnostics.map(item => {
         const group = groups.has(item.workspaceId);
+        const gradeId = item.gradeId ?? (options.scoped || options.structureActions ? result.workspaceGrades.get(item.workspaceId) : undefined);
         return {code: item.code, source: item.source, severity: item.severity, message: item.message,
-            action: taskAction(item, options, group, managedIds),
+            action: taskAction(item, options, group, managedIds, gradeId),
             classId: item.administrativeClassId ?? (group ? undefined : item.workspaceId),
             ...(options.courseGroupActions && group ? {courseGroupId: item.workspaceId} : {}),
-            gradeId: item.gradeId ?? (options.scoped ? result.workspaceGrades.get(item.workspaceId) : undefined),
+            gradeId,
             accountId: item.accountId, subjectId: item.subjectId, screenId: item.screenId,
             targetTab: item.targetTab, lastReportedAt: item.lastReportedAt};
     });
 }
 
-function taskAction(item, options, group, managedIds) {
+function taskAction(item, options, group, managedIds, gradeId) {
     if (options.scoped && item.source === "SCREEN") return "INSPECT";
+    if (options.structureActions && gradeId && (options.courseGroupActions || !group) && item.workspaceId && item.subjectId &&
+        ["TEACHING_ASSIGNMENT_SUBJECT_CONFLICT", "MULTIPLE_PRIMARY_TEACHERS", "DISABLED_TEACHER_ASSIGNED"].includes(item.code))
+        return "OPEN_TERM_TEACHING";
     if (item.code === "ADMIN_CLASS_SUBJECT_WITHOUT_TEACHER" ||
         options.scoped && !group && item.code === "MULTIPLE_PRIMARY_TEACHERS") return "OPEN_TEACHING";
     if (options.screenDuty && item.source === "SCREEN" && item.screenId && item.action === "OPEN_WEB") return "OPEN_SCREEN_DUTY";

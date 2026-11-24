@@ -9,10 +9,12 @@ export const readGradePlanOptions = {isolationLevel: "RepeatableRead", timeout: 
 const label = {id: true, name: true, code: true};
 const person = {id: true, name: true, localUsername: true, email: true, localDisabled: true};
 const accountName = account => account.name || account.localUsername || account.email || "教师";
+export const teacherIdentity = account => account.localUsername || account.email || account.id;
 
 export function viewAssignment(row) {
     return {id: row.id, subjectId: row.subjectId, accountId: row.accountId, position: row.position,
-        teacherName: accountName(row.account), isActive: row.isActive};
+        teacherName: accountName(row.account), teacherIdentity: teacherIdentity(row.account),
+        localDisabled: row.account.localDisabled, isActive: row.isActive};
 }
 export function viewRule(row) {
     return {subjectId: row.subjectId, mode: row.deliveryMode, compulsory: row.isCompulsory};
@@ -84,7 +86,7 @@ export async function readGradePlan(tx, {schoolId, termId, gradeId, subjectId, t
         assignments: row.teachingAssignments.filter(item => item.isActive).map(viewAssignment),
     }));
     result.groups = groups.map(viewGroup);
-    result.teachers = teachers.map(row => ({id: row.id, name: accountName(row), username: row.localUsername}));
+    result.teachers = teachers.map(row => ({id: row.id, name: accountName(row), username: teacherIdentity(row)}));
     return {result, term, workspaces, teachers, occupied};
 }
 
