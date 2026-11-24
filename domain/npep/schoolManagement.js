@@ -42,7 +42,7 @@ export function equipmentWriteValid(body) {
 export const bindingIdValid = id => OPAQUE_ID.test(id ?? '');
 
 export function actionPolicyReceiptValid(row) {
-  if (!row || typeof row !== 'object' || Array.isArray(row) || Object.keys(row).length !== 4 || ![1, 2].includes(row.schemaVersion)) return false;
+  if (!row || typeof row !== 'object' || Array.isArray(row) || Object.keys(row).length !== 4 || ![1, 2, 3].includes(row.schemaVersion)) return false;
   const applied = Number.isSafeInteger(row.revision) && row.revision >= 0 && typeof row.policyId === 'string' && /^[0-9a-f]{64}$/.test(row.policyId);
   return (applied || row.revision === null && row.policyId === null) &&
     (row.error === null || typeof row.error === 'string' && /^[A-Z0-9_]{1,100}$/.test(row.error));

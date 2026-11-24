@@ -25,11 +25,13 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
     app.use('/api/v2/npep', createNpepRouter({client: prisma, deployment: () => identity, rateLimits: false, diagnosticLog: () => {}}));
     const server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
     t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await prisma.$disconnect(); });
-    async function request(path, auth, body, version = '0.16', actionV2 = false) {
+    async function request(path, auth, body, version = '0.16', actionSchema = 1) {
       const requestId = body?.requestId ?? randomUUID();
       const response = await fetch(`http://127.0.0.1:${server.address().port}/api/v2/npep${path}`, {
         method: body ? 'POST' : 'GET', headers: {'Content-Type': 'application/json', 'X-NPEP-Version': version,
-          'X-Request-Id': requestId, Authorization: `Bearer ${auth}`, ...(actionV2 ? {'X-NPEP-Classroom-Action-Policy': '2'} : {})},
+          'X-Request-Id': requestId, Authorization: `Bearer ${auth}`,
+          ...(actionSchema > 1 ? {'X-NPEP-Classroom-Action-Policy': '2'} : {}),
+          ...(actionSchema === 3 ? {'X-NPEP-Classroom-Action-Inheritance': '1'} : {})},
         ...(body ? {body: JSON.stringify(body)} : {}), signal: AbortSignal.timeout(10000),
       });
       const envelope = await response.json();
@@ -75,8 +77,8 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
     const key = (label, mediaHash = hex()) => ({keyId: randomUUID(), label, mediaHash, secretHash: hex()});
     const preview = (draft, who = owner) => request(`${path}/preview`, who.token, {requestId: randomUUID(), change: draft});
     const apply = (draft, expectedVersion, who = owner, requestId = randomUUID()) => request(path, who.token, {requestId, change: draft, expectedVersion});
-    const getPolicy = async (d, actionV2 = false) => {
-      const result = await request('/device/school-management', d.bearer, undefined, '0.16', actionV2);
+    const getPolicy = async (d, actionSchema = 1) => {
+      const result = await request('/device/school-management', d.bearer, undefined, '0.16', actionSchema);
       assert.equal(result.status, 200, JSON.stringify(result.error));
       assert.equal(result.data.identity.deviceId, d.row.id);
       return result.data.actionPolicy;
@@ -178,7 +180,10 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
 
     await t.test('mode policy inherits by scope and only a v2 device receipt identifies the new rule', async () => {
       const oldPolicy = await getPolicy(rear);
-      assert.deepEqual(await getPolicy(rear, true), {...oldPolicy, schemaVersion: 2});
+      assert.deepEqual(await getPolicy(rear, 2), {...oldPolicy, schemaVersion: 2});
+      const newLegacy = await getPolicy(rear, 3);
+      assert.equal(newLegacy.policyId, oldPolicy.policyId);
+      assert.deepEqual(newLegacy.actions, {...gradeRules, switchClassroomMode: null});
       const graded = actions => change('GRADE', grade.id, 'SET_POLICY', {actions});
       const override = actions => change('CLASS', seven.id, 'SET_POLICY', {actions});
       const missing = (await preview(graded({...gradeRules, switchClassroomMode: choice('VERIFY', 'ALL')}))).data;
@@ -188,15 +193,23 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
       const rulesWithMode = {...gradeRules, switchClassroomMode: choice('DENY')};
       const published = await done(graded(rulesWithMode));
       assert.equal(published.receipt.changedClasses, 1);
-      assert.deepEqual((await getPolicy(rear, true)).actions, gradeRules, 'an existing class override keeps original mode behavior');
-      assert.deepEqual((await getPolicy(neighbor, true)).actions, rulesWithMode);
+      assert.deepEqual((await getPolicy(rear, 2)).actions, gradeRules, 'an existing class override keeps original mode behavior');
+      assert.deepEqual((await getPolicy(neighbor, 2)).actions, rulesWithMode);
+      assert.equal((await request(scopeUrl('CLASS', seven.id), admin.token, undefined, '0.16', 3))
+        .data.rooms[0].before.actionOrigins.switchClassroomMode, 'CLASS', 'old blank mode remains fixed to Host behavior');
+      const sameLegacyClass = {...override(null), classActionOverrides: {
+        stopScheduledMonitoring: {rule: gradeRules.stopScheduledMonitoring}, exitBackground: {rule: gradeRules.exitBackground},
+        switchClassroomMode: {rule: null}
+      }};
+      assert.equal((await request(path + '/preview', owner.token, {requestId: randomUUID(), change: sameLegacyClass}, '0.16', 3))
+        .error.code, 'ACTION_POLICY_NO_CHANGE');
       assert.equal((await preview(override(null))).error.code, 'ACTION_POLICY_CLIENT_UPGRADE_REQUIRED');
       const restoreId = randomUUID();
-      const restoredPreview = await request(path + '/preview', owner.token, {requestId: randomUUID(), change: override(null)}, '0.16', true);
+      const restoredPreview = await request(path + '/preview', owner.token, {requestId: randomUUID(), change: override(null)}, '0.16', 2);
       const restored = await request(path, owner.token, {requestId: restoreId, change: override(null),
-        expectedVersion: restoredPreview.data.version}, '0.16', true);
+        expectedVersion: restoredPreview.data.version}, '0.16', 2);
       assert.equal(restored.data.changedClasses, 1);
-      const oldHost = await getPolicy(rear), newHost = await getPolicy(rear, true);
+      const oldHost = await getPolicy(rear), newHost = await getPolicy(rear, 2);
       assert.deepEqual(oldHost.actions, gradeRules);
       assert.deepEqual(newHost.actions, rulesWithMode);
       assert.equal(newHost.revision, oldHost.revision);
@@ -204,7 +217,8 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
       assert.notEqual(newHost.policyId, oldHost.policyId);
       const ack = policy => ({schemaVersion: policy.schemaVersion, revision: policy.revision, policyId: policy.policyId, error: null});
       assert.equal((await observe(rear, 2, ack(oldHost))).status, 200);
-      const read = () => request(scopeUrl('CLASS', seven.id), admin.token, undefined, '0.16', true);
+      assert.equal((await getPolicy(rear, 3)).policyId, newHost.policyId, 'representable v2 policies keep their ID');
+      const read = () => request(scopeUrl('CLASS', seven.id), admin.token, undefined, '0.16', 2);
       let scope = (await read()).data;
       assert.equal(scope.rooms[0].before.requiredRevision, restored.data.revision);
       const rearReceipt = scope => scope.screens.find(screen => screen.bindingId === rear.binding.id).observed;
@@ -216,9 +230,49 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
       assert.deepEqual((await request(`${path}/receipts/${legacy.receipt.requestId}`, owner.token)).data, legacy.receipt);
       // An old editor changing a known field leaves the existing mode rule in force.
       await done(graded({...gradeRules, exitBackground: choice('DENY')}));
-      assert.deepEqual((await getPolicy(rear, true)).actions.switchClassroomMode, choice('DENY'));
+      assert.deepEqual((await getPolicy(rear, 2)).actions.switchClassroomMode, choice('DENY'));
       await done(graded({...gradeRules, switchClassroomMode: null}));
-      assert.equal((await getPolicy(rear, true)).policyId, oldPolicy.policyId);
+      assert.equal((await getPolicy(rear, 2)).policyId, oldPolicy.policyId);
+    });
+
+    await t.test('mixed class rules follow a later grade policy while old clients remain read-only', async () => {
+      const v3 = (route, body) => request(route, owner.token, body, '0.16', 3);
+      const gradeChange = actions => change('GRADE', grade.id, 'SET_POLICY', {actions});
+      const follow = {stopScheduledMonitoring: null, exitBackground: null, switchClassroomMode: null};
+      const classChange = rule => ({...change('CLASS', seven.id, 'SET_POLICY'),
+        classActionOverrides: {...follow, switchClassroomMode: {rule}}});
+      const split = classChange(choice('VERIFY', 'USB'));
+      async function publish(draft) {
+        const shown = await v3(path + '/preview', {requestId: randomUUID(), change: draft});
+        assert.equal(shown.status, 200);
+        assert.equal(shown.data.canApply, true);
+        const saved = await v3(path, {requestId: randomUUID(), expectedVersion: shown.data.version, change: draft});
+        assert.equal(saved.status, 200);
+        return saved.data;
+      }
+      await publish(gradeChange(null));
+      await publish(split);
+      const mixed = await getPolicy(rear, 3), fallback = await getPolicy(rear, 2);
+      assert.deepEqual(mixed.actions, {...follow, switchClassroomMode: choice('VERIFY', 'USB')});
+      assert.deepEqual(fallback.actions, {...rules(choice('DENY'), choice('DENY')), switchClassroomMode: choice('VERIFY', 'USB')});
+      assert.notEqual(mixed.policyId, fallback.policyId);
+      const scope = (await v3(scopeUrl('CLASS', seven.id))).data;
+      assert.equal(scope.rooms[0].before.minimumReceiptSchema, 3);
+      assert.deepEqual(scope.savedClassActionOverrides, split.classActionOverrides);
+      assert.equal((await request(scopeUrl('CLASS', seven.id), admin.token, undefined, '0.16', 2)).status, 200);
+      assert.equal((await preview(change('CLASS', seven.id, 'SET_POLICY', {actions: gradeRules}))).error.code,
+        'ACTION_POLICY_CLIENT_UPGRADE_REQUIRED');
+      assert.equal((await preview(gradeChange(gradeRules))).error.code, 'ACTION_POLICY_CLIENT_UPGRADE_REQUIRED');
+      const gradeWithExit = {...gradeRules, exitBackground: choice('DENY'), switchClassroomMode: choice('DENY')};
+      await publish(gradeChange(gradeWithExit));
+      assert.deepEqual((await getPolicy(rear, 3)).actions, {...gradeWithExit, switchClassroomMode: choice('VERIFY', 'USB')});
+      assert.deepEqual((await getPolicy(neighbor, 3)).actions, gradeWithExit);
+      await publish(classChange(null));
+      assert.equal((await getPolicy(rear, 3)).actions.switchClassroomMode, null);
+      const restore = {...split, classActionOverrides: follow};
+      await publish(restore);
+      assert.deepEqual((await getPolicy(rear, 3)).actions, gradeWithExit);
+      await publish(gradeChange({...gradeRules, switchClassroomMode: null}));
     });
 
     await t.test('revoke the last key with an explicit warning and only reissue confirmed same-school revoked media', async () => {

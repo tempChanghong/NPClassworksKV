@@ -6,6 +6,7 @@ const HEX = /^[0-9a-f]{64}$/;
 const LEGACY_ACTIONS = ['stopScheduledMonitoring', 'exitBackground'];
 const MODE_SWITCH = 'switchClassroomMode';
 const ACTIONS = [...LEGACY_ACTIONS, MODE_SWITCH];
+const COMPAT_DENY = {mode: 'DENY', factor: null};
 const KEY_LIMIT = 32;
 const KIND = 'classroom-action-policy';
 const exact = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) &&
@@ -23,9 +24,14 @@ function keyProofValid(proof) {
 }
 
 function changeValid(change) {
-  if (!exact(change, ['termId', 'scopeKind', 'scopeId', 'operation', 'actions', 'usbKey', 'keyId']) ||
+  const overrides = change?.classActionOverrides;
+  if (!exact(change, ['termId', 'scopeKind', 'scopeId', 'operation', 'actions', 'usbKey', 'keyId',
+    ...(overrides !== undefined ? ['classActionOverrides'] : [])]) ||
       !match(OPAQUE_ID, change.termId) || !match(OPAQUE_ID, change.scopeId) || !['GRADE', 'CLASS'].includes(change.scopeKind)) return false;
   const {operation, actions, usbKey, keyId} = change;
+  if (overrides !== undefined) return operation === 'SET_POLICY' && change.scopeKind === 'CLASS' && actions === null &&
+    usbKey === null && keyId === null && exact(overrides, ACTIONS) && ACTIONS.every(action => overrides[action] === null ||
+      exact(overrides[action], ['rule']) && (ruleValid(overrides[action].rule) || action === MODE_SWITCH && overrides[action].rule === null));
   if (operation === 'SET_POLICY') return usbKey === null && keyId === null &&
     (actions === null || (exact(actions, LEGACY_ACTIONS) || exact(actions, ACTIONS)) &&
       LEGACY_ACTIONS.every(action => ruleValid(actions[action])) && (actions[MODE_SWITCH] == null || ruleValid(actions[MODE_SWITCH])));
@@ -42,23 +48,44 @@ const isScope = (row, {termId, scopeKind, scopeId}) => row.termId === termId && 
 const gradeScope = room => ({termId: room.termId, scopeKind: 'GRADE', scopeId: room.gradeId});
 const classScope = room => ({termId: room.termId, scopeKind: 'CLASS', scopeId: room.id});
 const roomScopes = room => [classScope(room), gradeScope(room)];
-const ruleAt = (state, scope) => state.rules.find(row => isScope(row, scope))?.actions ?? null;
+const ruleAt = (state, scope) => state.rules.find(row => isScope(row, scope));
 const needsUsb = actions => ACTIONS.some(action => ['USB', 'ANY', 'ALL'].includes(actions?.[action]?.factor));
 
-function effectivePolicy(state, room, schemaVersion = 2) {
+function resolvePolicy(state, room) {
   const own = ruleAt(state, classScope(room));
-  const inherited = ruleAt(state, gradeScope(room));
+  const inherited = ruleAt(state, gradeScope(room))?.actions;
   const source = own ? 'CLASS' : inherited ? 'GRADE' : 'LEGACY';
-  const rules = own ?? inherited;
-  const actions = schemaVersion === 1 && rules ? Object.fromEntries(LEGACY_ACTIONS.map(action => [action, rules[action]])) : rules;
-  // Use the same scoped keys for either projection so a Host can upgrade its
-  // policy schema at the same revision without changing the original rules.
-  const usbKeys = needsUsb(rules) ? state.keys.filter(key => !key.revoked && roomScopes(room).some(scope => isScope(key, scope)))
+  const actions = {}, actionOrigins = {};
+  for (const action of ACTIONS) {
+    const override = own?.classActionOverrides?.[action];
+    if (own?.actions || override) {
+      actions[action] = (own?.actions ? own.actions[action] : override.rule) ?? null;
+      actionOrigins[action] = 'CLASS';
+    } else {
+      actions[action] = inherited?.[action] ?? null;
+      actionOrigins[action] = actions[action] ? 'GRADE' : 'LEGACY';
+    }
+  }
+  const minimumReceiptSchema = source !== 'LEGACY' && LEGACY_ACTIONS.some(action => actions[action] === null) ? 3 :
+    actions[MODE_SWITCH] ? 2 : 1;
+  const usbKeys = needsUsb(actions) ? state.keys.filter(key => !key.revoked && roomScopes(room).some(scope => isScope(key, scope)))
     .map(({keyId, mediaHash, secretHash}) => ({keyId, mediaHash, secretHash})).sort((a, b) => a.keyId.localeCompare(b.keyId)) : [];
-  // Global sequence advances on each publication. The digest tracks the exact
-  // effective policy of this room even when an unrelated grade was edited.
-  const policyId = digest({termId: room.termId, classId: room.id, source, actions, usbKeys});
-  return {schemaVersion, revision: state.revision, policyId, source, actions, usbKeys};
+  return {source, actions, actionOrigins, minimumReceiptSchema, usbKeys};
+}
+
+function digestActions({source, actions}, schemaVersion) {
+  if (source === 'LEGACY') return null;
+  // Older Hosts need concrete stop/exit rules. Hold those actions at DENY
+  // where the original Host behavior is only expressible in v3.
+  const projected = Object.fromEntries(LEGACY_ACTIONS.map(action =>
+    [action, schemaVersion < 3 ? actions[action] ?? COMPAT_DENY : actions[action]]));
+  if (schemaVersion >= 2 && actions[MODE_SWITCH]) projected[MODE_SWITCH] = actions[MODE_SWITCH];
+  return projected;
+}
+
+function policyId(room, resolved, schemaVersion = 3) {
+  return digest({termId: room.termId, classId: room.id, source: resolved.source,
+    actions: digestActions(resolved, schemaVersion), usbKeys: resolved.usbKeys});
 }
 
 async function tableAvailable(tx) {
@@ -78,23 +105,26 @@ async function saveState(tx, schoolId, {revision, rules, keys, effectiveRevision
     ON CONFLICT ("schoolId") DO UPDATE SET revision=EXCLUDED.revision, data=EXCLUDED.data`;
 }
 
-function changeState(state, change, supportsModeSwitch, inheritedModeSwitch) {
-  const {termId, scopeKind, scopeId, operation, actions, usbKey, keyId} = change;
+function changeState(state, change, schemaVersion, inheritedModeSwitch) {
+  const {termId, scopeKind, scopeId, operation, actions, usbKey, keyId, classActionOverrides} = change;
   const scope = {termId, scopeKind, scopeId};
   const next = {...state};
   if (operation === 'SET_POLICY') {
     const saved = ruleAt(state, scope);
-    if (!actions && saved && (saved[MODE_SWITCH] || inheritedModeSwitch) && !supportsModeSwitch)
+    if (!actions && saved?.actions && (saved.actions[MODE_SWITCH] || inheritedModeSwitch) && schemaVersion < 2)
       fail(409, 'ACTION_POLICY_CLIENT_UPGRADE_REQUIRED');
     // A two-action client may edit the rules it knows without erasing a rule
     // it could not preview. The new editor sends null to choose legacy behavior.
     const modeSwitch = actions && (Object.hasOwn(actions, MODE_SWITCH) ? actions[MODE_SWITCH] :
-      saved ? saved[MODE_SWITCH] : inheritedModeSwitch);
-    const updated = actions && {...Object.fromEntries(LEGACY_ACTIONS.map(action => [action, actions[action]])),
-      ...(modeSwitch ? {[MODE_SWITCH]: modeSwitch} : {})};
-    if (digest(saved) === digest(updated)) fail(409, 'ACTION_POLICY_NO_CHANGE');
+      saved ? saved.actions?.[MODE_SWITCH] : inheritedModeSwitch);
+    const updated = classActionOverrides && Object.values(classActionOverrides).some(Boolean) ? {...scope, classActionOverrides} :
+      actions && {...scope, actions: {...Object.fromEntries(LEGACY_ACTIONS.map(action => [action, actions[action]])),
+        ...(modeSwitch ? {[MODE_SWITCH]: modeSwitch} : {})}};
+    const comparable = classActionOverrides && saved?.actions ? {...scope, classActionOverrides:
+      Object.fromEntries(ACTIONS.map(action => [action, {rule: saved.actions[action] ?? null}]))} : saved ?? null;
+    if (digest(comparable) === digest(updated)) fail(409, 'ACTION_POLICY_NO_CHANGE');
     next.rules = state.rules.filter(row => !isScope(row, scope));
-    if (updated) next.rules.push({...scope, actions: updated});
+    if (updated) next.rules.push(updated);
   } else if (operation === 'REGISTER_USB') {
     if (state.keys.some(key => key.keyId === usbKey.keyId || !key.revoked && key.mediaHash === usbKey.mediaHash))
       fail(409, 'ACTION_POLICY_USB_REGISTERED');
@@ -167,13 +197,16 @@ async function historicalKeys(tx, schoolId, currentTerm, state) {
   }).sort((a, b) => a.term.name.localeCompare(b.term.name) || a.scopeName.localeCompare(b.scopeName) || a.label.localeCompare(b.label));
 }
 
-function publicPolicy(state, room) {
-  const {source, actions, policyId, usbKeys} = effectivePolicy(state, room);
+function publicPolicy(state, room, schemaVersion) {
+  const resolved = resolvePolicy(state, room);
+  const {source, actions, actionOrigins, usbKeys, minimumReceiptSchema} = resolved;
   const requiredRevision = Object.hasOwn(state.effectiveRevisions, room.id) ? state.effectiveRevisions[room.id] : 0;
-  return {source, actions, policyId, usbCount: usbKeys.length, requiredRevision};
+  return {source, actions: schemaVersion >= 3 && source !== 'LEGACY' ? actions : digestActions(resolved, 2),
+    policyId: policyId(room, resolved), usbCount: usbKeys.length, requiredRevision,
+    ...(schemaVersion >= 3 ? {actionOrigins, minimumReceiptSchema} : {})};
 }
 
-async function screenEvidence(tx, config, schoolId, rooms, supportsModeSwitch) {
+async function screenEvidence(tx, config, schoolId, rooms, schemaVersion) {
   if (!rooms.length) return [];
   const ids = rooms.map(room => room.id);
   const bindings = await tx.classroomScreenBinding.findMany({where: {schoolId, administrativeClassId: {in: ids}, isActive: true},
@@ -187,10 +220,8 @@ async function screenEvidence(tx, config, schoolId, rooms, supportsModeSwitch) {
   const deviceIds = devices.map(device => device.id);
   const inventory = deviceIds.length ? await tx.$queryRaw`SELECT "deviceId", data FROM "NpepEquipmentInventory" WHERE "deviceId"=ANY(${deviceIds}::uuid[])` : [];
   const byDevice = new Map(inventory.map(row => [row.deviceId, row.data]));
-  // The old Console only accepts schema v1. A v2 receipt is still evidence
-  // for the original two actions. Upgraded readers see its actual schema.
-  const receiptForClient = receipt => receipt && !supportsModeSwitch && receipt.schemaVersion === 2 ?
-    {...receipt, schemaVersion: 1} : receipt ?? null;
+  const receiptForClient = receipt => receipt && receipt.schemaVersion > schemaVersion ?
+    {...receipt, schemaVersion} : receipt ?? null;
   const screenRows = [];
   for (const binding of bindings) {
     const device = byBinding.get(binding.id);
@@ -211,14 +242,20 @@ async function screenEvidence(tx, config, schoolId, rooms, supportsModeSwitch) {
   return screenRows;
 }
 
-async function scopeDetails(tx, config, schoolId, state, scope, {target, rooms}, after, supportsModeSwitch) {
+async function scopeDetails(tx, config, schoolId, state, scope, {target, rooms}, after, schemaVersion) {
   const classIds = rooms.map(room => room.id);
   const credentials = classIds.length ? await tx.$queryRaw`SELECT "classId" FROM "NpepClassManagement" WHERE "schoolId"=${schoolId} AND "classId"=ANY(${classIds}::varchar[])` : [];
   const configured = new Set(credentials.map(row => row.classId));
   const rows = rooms.map(room => ({id: room.id, name: room.name, code: room.code, passwordConfigured: configured.has(room.id),
-    before: publicPolicy(state, room), after: publicPolicy(after, room)}));
+    before: publicPolicy(state, room, schemaVersion), after: publicPolicy(after, room, schemaVersion)}));
+  const saved = ruleAt(state, scope);
+  const savedActions = saved?.actions ?? (schemaVersion < 3 && saved?.classActionOverrides && rooms.length ?
+    rows[0].before.actions : null);
+  const classRoom = scope.scopeKind === 'CLASS' ? rooms[0] : null;
+  const inheritedGradeActions = classRoom ? ruleAt(state, gradeScope(classRoom))?.actions ?? null : null;
   return {schoolId, termId: scope.termId, scopeKind: scope.scopeKind, scopeId: scope.scopeId, scopeName: target.name,
-    savedActions: ruleAt(state, scope), rooms: rows, screens: await screenEvidence(tx, config, schoolId, rooms, supportsModeSwitch),
+    savedActions, ...(schemaVersion >= 3 ? {savedClassActionOverrides: saved?.classActionOverrides ?? null, inheritedGradeActions} : {}),
+    rooms: rows, screens: await screenEvidence(tx, config, schoolId, rooms, schemaVersion),
     usbKeys: state.keys.filter(key => !key.revoked && isScope(key, scope)).map(({keyId, label}) => ({keyId, label}))};
 }
 
@@ -235,7 +272,7 @@ function issuesFor(result) {
   });
 }
 
-async function prepare(tx, config, schoolId, change, supportsModeSwitch) {
+async function prepare(tx, config, schoolId, change, schemaVersion) {
   const current = await activeTerm(tx, schoolId);
   const isCurrentTerm = current?.id === change.termId;
   if (!isCurrentTerm && change.operation !== 'REVOKE_USB') fail(409, 'ACTION_POLICY_TERM_CHANGED');
@@ -244,24 +281,28 @@ async function prepare(tx, config, schoolId, change, supportsModeSwitch) {
   const state = await readState(tx, schoolId);
   // For a historical revocation, validate the exact still-registered key
   // before using the original scope. No other historical mutation is allowed.
-  const historicalAfter = historical ? changeState(state, change, supportsModeSwitch) : null;
+  const historicalAfter = historical ? changeState(state, change, schemaVersion) : null;
   const original = isCurrentTerm ? {...current, status: 'ACTIVE'} :
     await tx.academicTerm.findFirst({where: {id: change.termId, schoolId}, select: {id: true, name: true, status: true}});
   const history = historical ? historicalTerm(change.termId, original) : null;
   const directory = historical ? await termCatalog(tx, original, true) : currentDirectory;
   const historicalScopeState = historical ? originalScopeState(targetAt(directory, change)) : null;
   const selection = range(directory, change, historical);
+  if (schemaVersion < 3 && (change.classActionOverrides || ruleAt(state, change)?.classActionOverrides ||
+      selection.rooms.some(room => ruleAt(state, classScope(room))?.classActionOverrides)))
+    fail(409, 'ACTION_POLICY_CLIENT_UPGRADE_REQUIRED');
   const classroom = change.scopeKind === 'CLASS' ? selection.rooms[0] : null;
-  const inheritedModeSwitch = classroom ? ruleAt(state, gradeScope(classroom))?.[MODE_SWITCH] : null;
-  const after = historicalAfter ?? changeState(state, change, supportsModeSwitch, inheritedModeSwitch);
+  const inheritedModeSwitch = classroom ? ruleAt(state, gradeScope(classroom))?.actions?.[MODE_SWITCH] : null;
+  const after = historicalAfter ?? changeState(state, change, schemaVersion, inheritedModeSwitch);
   // Restoring an earlier set of rules can reproduce its digest. Require a
   // receipt from this publication when there were intervening effective rules.
   after.effectiveRevisions = {...state.effectiveRevisions, ...Object.fromEntries(selection.rooms
-    .filter(room => effectivePolicy(state, room).policyId !== effectivePolicy(after, room).policyId)
+    .filter(room => policyId(room, resolvePolicy(state, room)) !== policyId(room, resolvePolicy(after, room)))
     .map(room => [room.id, after.revision]))};
-  const scope = await scopeDetails(tx, config, schoolId, state, change, selection, after, supportsModeSwitch);
+  const scope = await scopeDetails(tx, config, schoolId, state, change, selection, after, schemaVersion);
   const issues = issuesFor(scope);
-  const canApply = issues.length === 0 || change.operation !== 'SET_POLICY' || change.actions === null;
+  const canApply = issues.length === 0 || change.operation !== 'SET_POLICY' ||
+    change.actions === null && !Object.values(change.classActionOverrides ?? {}).some(Boolean);
   const version = digest({change, currentTermId: current?.id ?? null, history, historicalScopeState, scopeName: scope.scopeName, revision: state.revision, rooms: scope.rooms,
     screens: scope.screens.map(({classId, bindingId, bindingName, bindingRevision, deviceId, deviceName}) =>
       ({classId, bindingId, bindingName, bindingRevision, deviceId, deviceName}))});
@@ -280,25 +321,29 @@ export function createClassroomActionPolicyService(base) {
         gradeId: true, grade: {select: {termId: true}}}});
       if (!room) fail(409, 'BINDING_CHANGED');
       if (room.grade?.termId !== room.termId) room.gradeId = null;
-      return effectivePolicy(await readState(tx, device.schoolId), room, schemaVersion);
+      const state = await readState(tx, device.schoolId);
+      const resolved = resolvePolicy(state, room);
+      return {schemaVersion, revision: state.revision, policyId: policyId(room, resolved, schemaVersion), source: resolved.source,
+        actions: schemaVersion >= 3 ? resolved.actions : digestActions(resolved, schemaVersion), usbKeys: resolved.usbKeys};
     },
     catalog: (claims, schoolId) => admin(claims, schoolId, async tx => ({
-      schoolId, ...await termCatalog(tx, await activeTerm(tx, schoolId)), supportsClassroomModeSwitch: true
+      schoolId, ...await termCatalog(tx, await activeTerm(tx, schoolId)),
+      supportsClassroomModeSwitch: true, supportsClassroomActionInheritance: true
     })),
     history: (claims, schoolId) => admin(claims, schoolId, async tx => ({schoolId,
       keys: await historicalKeys(tx, schoolId, await activeTerm(tx, schoolId), await readState(tx, schoolId))})),
-    scope: (claims, schoolId, scope, supportsModeSwitch) => admin(claims, schoolId, async (tx, config) => {
+    scope: (claims, schoolId, scope, schemaVersion) => admin(claims, schoolId, async (tx, config) => {
       if (!exact(scope, ['termId', 'scopeKind', 'scopeId']) || !match(OPAQUE_ID, scope.termId) || !match(OPAQUE_ID, scope.scopeId) ||
           !['GRADE', 'CLASS'].includes(scope.scopeKind)) fail(400, 'INVALID_REQUEST');
       const directory = await termCatalog(tx, await activeTerm(tx, schoolId));
       const state = await readState(tx, schoolId);
-      return scopeDetails(tx, config, schoolId, state, scope, range(directory, scope), state, supportsModeSwitch);
+      return scopeDetails(tx, config, schoolId, state, scope, range(directory, scope), state, schemaVersion);
     }),
-    preview: (claims, schoolId, body, supportsModeSwitch) => admin(claims, schoolId, async (tx, config) => {
+    preview: (claims, schoolId, body, schemaVersion) => admin(claims, schoolId, async (tx, config) => {
       if (!exact(body, ['requestId', 'change']) || !match(UUID, body.requestId) || !changeValid(body.change)) fail(400, 'INVALID_REQUEST');
-      return (await prepare(tx, config, schoolId, body.change, supportsModeSwitch)).result;
+      return (await prepare(tx, config, schoolId, body.change, schemaVersion)).result;
     }),
-    apply: (claims, schoolId, body, supportsModeSwitch) => admin(claims, schoolId, async (tx, config) => {
+    apply: (claims, schoolId, body, schemaVersion) => admin(claims, schoolId, async (tx, config) => {
       if (!exact(body, ['requestId', 'change', 'expectedVersion']) || !match(UUID, body.requestId) ||
           !match(HEX, body.expectedVersion) || !changeValid(body.change)) fail(400, 'INVALID_REQUEST');
       const previous = await schoolManagementRepository.request(tx, schoolId, body.requestId);
@@ -307,7 +352,7 @@ export function createClassroomActionPolicyService(base) {
         if (previous.kind !== KIND || previous.actorId !== claims.accountId || previous.digest !== signature) fail(409, 'IDEMPOTENCY_CONFLICT');
         return previous.result;
       }
-      const {after, result} = await prepare(tx, config, schoolId, body.change, supportsModeSwitch);
+      const {after, result} = await prepare(tx, config, schoolId, body.change, schemaVersion);
       if (result.version !== body.expectedVersion || !result.canApply) fail(409, 'ACTION_POLICY_STALE');
       await saveState(tx, schoolId, after);
       const {termId, scopeId, scopeKind, operation, usbKey, keyId} = body.change;

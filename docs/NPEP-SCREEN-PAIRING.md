@@ -76,10 +76,14 @@ NPEduConsole 通过 NPEP 0.16 的 `GET /api/v2/npep/schools/:schoolId/class-mana
 
 GET `/history-usb` 按原学校列出仍有效、但原学期或范围已不能通过当前目录办理的登记。历史范围只允许按原学期、范围类型、范围 ID 和钥匙编号预览并撤销，不要求本校有启用学期。保留原学期、班级和政策状态。原设备仍沿用旧策略时，须等有效绑定同步后再核对应用状态。
 
-已认证的 `/device/school-management` 可附 `actionPolicy`。`source` 为 `LEGACY`、`GRADE` 或 `CLASS`，发布序号为 `revision`。`actions` 在 `LEGACY` 时为 `null`。其它来源含 `stopScheduledMonitoring` 与 `exitBackground`。各项有 `mode`（`ALLOW`、`VERIFY`、`DENY`）及 `factor`（验证时为 `CLASS_PASSWORD`、`USB`、`ANY` 或 `ALL`，其余模式为 `null`）。请求附 `X-NPEP-Classroom-Action-Policy: 2` 可取得 v2 策略及可选的 `switchClassroomMode`。未设置该项时沿用教室端原行为。班级覆盖包含整套策略，恢复继承才会继续跟随年级。
+已认证的 `/device/school-management` 可附 `actionPolicy`。`source` 为 `LEGACY`、`GRADE` 或 `CLASS`，发布序号为 `revision`。在 v1/v2，`actions` 在 `LEGACY` 时为 `null`。其它来源含 `stopScheduledMonitoring` 与 `exitBackground`。各项有 `mode`（`ALLOW`、`VERIFY`、`DENY`）及 `factor`（验证时为 `CLASS_PASSWORD`、`USB`、`ANY` 或 `ALL`，其余模式为 `null`）。仅附 `X-NPEP-Classroom-Action-Policy: 2` 可取得 v2 策略及可选的 `switchClassroomMode`。
 
 `policyId` 标识实际班级、策略来源、对应协议中的动作设置及适用钥匙集合。未配置课堂模式时，两代投影的编号相同。配置后，v1 继续收到两项，v2 收到实际课堂模式规则。后台按原绑定保存最后有效策略。同一内容在恢复继承时可能重现，此时管理员仍需核对最新生效修订。
 
 `usbKeys` 最多 64 支，班级及年级登记范围各 32 支。下发仅含钥匙编号、实物标识摘要和随机凭证摘要。Console 物理介质根目录的 `NPEduTools.classroom-key.json` 含 `schemaVersion: 1`、`keyId` 及 32 字节随机值的无填充 base64url `secret`。数据接口仅接收摘要。撤销后原编号不可重新启用，找回时须用同校原盘凭证证明后显式换发。
 
-`/device/school-management/receipt` 可在原设备、原会话及递增的序号下附 `actionPolicyReceipt`，包含实际接收的策略 `schemaVersion`（1 或 2）、已应用的 `revision` 与 `policyId`、`error`。没有已应用版本时两个值均为 `null`。逐屏核对使用当前会话中的回执，以及该班最新生效修订和策略编号。明确配置的课堂模式另需 v2 回执。设备回执确认的是已应用策略，具体课堂动作在教室端另按策略判定。
+`/device/school-management/receipt` 可在原设备、原会话及递增的序号下附 `actionPolicyReceipt`，包含实际接收的策略 `schemaVersion`（1、2 或 3）、已应用的 `revision` 与 `policyId`、`error`。没有已应用版本时两个值均为 `null`。逐屏核对使用当前会话中的回执、该班最新生效修订及策略编号。明确配置的课堂模式至少需要 v2 回执。设备回执确认的是已应用策略，具体课堂动作在教室端另按策略判定。
+
+班级可送 `classActionOverrides` 逐项预览并发布。三项均需列出，`null` 跟随年级，`{rule}` 为班级自定，其中仅课堂模式可用 `{rule:null}` 固定沿用教室端原行为。既有整套班级设置仍逐项视为本班自定。已使用逐项设置的范围在旧管理端只读。
+
+教室端可同时发送 `X-NPEP-Classroom-Action-Policy: 2` 和 `X-NPEP-Classroom-Action-Inheritance: 1` 协商 v3，单独发 `X-NPEP-Classroom-Action-Policy: 3` 也可。v3 的有效 `actions` 总有三项，未设规则的值为 `null`。可无损表示的 v1/v2 策略沿用原编号。旧版无法表示某一停场或退出项沿用原行为时，该项在兼容投影中暂为 `DENY`，并使用不同策略编号。完整策略的应用以满足所需版本和实际策略编号的当前回执为准，v3 回报接收的版本为 3。

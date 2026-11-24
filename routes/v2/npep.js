@@ -170,15 +170,19 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   }
   router.get('/schools/:schoolId/class-management/:bindingId',admin,noQuery,send(req=>schoolManagement.read(req.npepClaims,req.params.schoolId,req.params.bindingId)));
   const actionPolicyPath = '/schools/:schoolId/classroom-action-policy';
-  const supportsClassroomModeSwitch = req => req.get('X-NPEP-Classroom-Action-Policy') === '2';
+  const actionPolicySchema = req => {
+    const schema = req.get('X-NPEP-Classroom-Action-Policy');
+    if (schema === '3' || schema === '2' && req.get('X-NPEP-Classroom-Action-Inheritance') === '1') return 3;
+    return schema === '2' ? 2 : 1;
+  };
   router.get(actionPolicyPath, admin, noQuery, send(req => classroomPolicy.catalog(req.npepClaims, req.params.schoolId)));
   router.get(`${actionPolicyPath}/history-usb`, admin, noQuery, send(req => classroomPolicy.history(req.npepClaims, req.params.schoolId)));
   router.get(`${actionPolicyPath}/scope/:termId/:scopeKind/:scopeId`, admin, noQuery, send(req => {
     const {schoolId, termId, scopeKind, scopeId} = req.params;
-    return classroomPolicy.scope(req.npepClaims, schoolId, {termId, scopeKind, scopeId}, supportsClassroomModeSwitch(req));
+    return classroomPolicy.scope(req.npepClaims, schoolId, {termId, scopeKind, scopeId}, actionPolicySchema(req));
   }));
-  router.post(`${actionPolicyPath}/preview`, admin, noQuery, send(req => classroomPolicy.preview(req.npepClaims, req.params.schoolId, req.body, supportsClassroomModeSwitch(req))));
-  router.post(actionPolicyPath, admin, noQuery, send(req => classroomPolicy.apply(req.npepClaims, req.params.schoolId, req.body, supportsClassroomModeSwitch(req))));
+  router.post(`${actionPolicyPath}/preview`, admin, noQuery, send(req => classroomPolicy.preview(req.npepClaims, req.params.schoolId, req.body, actionPolicySchema(req))));
+  router.post(actionPolicyPath, admin, noQuery, send(req => classroomPolicy.apply(req.npepClaims, req.params.schoolId, req.body, actionPolicySchema(req))));
   router.get(`${actionPolicyPath}/receipts/:receiptId`, admin, noQuery, send(req => classroomPolicy.receipt(req.npepClaims, req.params.schoolId, req.params.receiptId)));
   router.post('/schools/:schoolId/classes/:classId/first-screen',admin,noQuery,
     send(req=>schoolManagement.prepareFirstScreen(req.npepClaims,req.params.schoolId,req.params.classId,req.body)));
@@ -197,7 +201,7 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   router.get('/device/school-management',noQuery,send(async req=>{
     const auth=deviceAuth(req);
     await deviceRate(auth,'school-management',30,60);
-    return schoolManagement.devicePolicy(auth, supportsClassroomModeSwitch(req) ? 2 : 1);
+    return schoolManagement.devicePolicy(auth, actionPolicySchema(req));
   }));
   router.post('/device/school-management/receipt',noQuery,send(async req=>{const auth=deviceAuth(req);await deviceRate(auth,'school-management-receipts',30,60);return schoolManagement.observe(auth,req.body);}));
   const noiseBody = name => (req, _res, next) => next(validateNoise(name, req.body) ? undefined : new NpepError(400, 'INVALID_REQUEST'));
