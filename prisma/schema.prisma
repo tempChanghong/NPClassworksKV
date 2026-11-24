@@ -485,6 +485,16 @@ model TermPreparationReceipt {
   @@id([schoolId, requestId])
 }
 
+model TermDetailsReceipt {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  digest    String @db.Char(64)
+  result    Json   @db.JsonB
+
+  @@id([schoolId, requestId])
+}
+
 model TermActivationReceipt {
   schoolId  String   @db.VarChar(191)
   requestId String   @db.Uuid

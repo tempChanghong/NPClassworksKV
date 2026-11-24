@@ -113,7 +113,8 @@ async function loadSetupSnapshot(client = prisma) {
 }
 
 export async function getInstanceSetupStatus() {
-    const snapshot = await loadSetupSnapshot();
+    const [snapshot, [capabilities]] = await Promise.all([loadSetupSnapshot(),
+        prisma.$queryRaw`SELECT to_regclass('"TermDetailsReceipt"') IS NOT NULL AS "organizationRetirement"`]);
     const checks = runtimeChecks();
     const steps = [
         {id: "runtime", title: "服务与密钥", complete: checks.every((item) => item.ok || item.severity !== "ERROR")},
@@ -131,6 +132,7 @@ export async function getInstanceSetupStatus() {
         completedAt: snapshot.setup?.completedAt || null,
         legacyCompleted: snapshot.legacyCompleted,
         supportsDesktopSetup: true,
+        supportsOrganizationRetirement: capabilities.organizationRetirement,
         canStart: !snapshot.completed && checks.filter((item) => item.severity === "ERROR").every((item) => item.ok),
         checks,
         counts: snapshot.counts,

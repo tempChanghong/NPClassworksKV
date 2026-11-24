@@ -82,6 +82,8 @@ export function normalizeSchoolOrganization(input) {
             const at = rulePath + "[" + ruleIndex + "]";
             const deliveryMode = code(rule?.deliveryMode);
             if (!deliveryModes.has(deliveryMode)) issue(at + ".deliveryMode", "授课方式需为随行政班或走班。");
+            if (archivedCorrection && deliveryMode === "ADMIN_CLASS" && rule?.isCompulsory == null)
+                issue(at + ".isCompulsory", "旧文件未指明随班科目是必修还是选修，请明确选择。");
             return {subjectCode: readCode(rule?.subjectCode, at + ".subjectCode"), deliveryMode,
                 isCompulsory: flag(rule?.isCompulsory, at + ".isCompulsory", deliveryMode === "ADMIN_CLASS")};
         });

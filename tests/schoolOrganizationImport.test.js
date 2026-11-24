@@ -344,6 +344,22 @@ function assertApplied(value) {
     return value.receipt;
 }
 
+test("an archived object rule must explicitly choose compulsory or optional before it can be saved", {skip}, async () => {
+    const f = await seed("required-archive", {termStatus: "ARCHIVED"});
+    const body = draft(f, {termStatus: "ARCHIVED", archivedCorrection: true, targetGradeId: f.grade7.id,
+        grade: {code: f.grade7.code, name: f.grade7.name, sortOrder: f.grade7.sortOrder}, courseGroups: [],
+        administrativeClasses: [{code: f.class8.code, name: f.class8.name, subjectRules: [{subjectCode: "MATH", deliveryMode: "ADMIN_CLASS"}]}]});
+    const review = data(await previewOf(f, body));
+    assert.equal(review.canApply, false);
+    assert.ok(review.changes.some(row => row.action === "BLOCK" && row.path.endsWith(".isCompulsory")));
+    body.administrativeClasses[0].subjectRules[0].isCompulsory = false;
+    const chosen = await prepare(f, body);
+    assert.equal(chosen.preview.canApply, true);
+    assertApplied(data(await commitOf(f, {...body, ...chosen.commit})));
+    const rule = await prisma.administrativeClassSubject.findFirstOrThrow({where: {administrativeClassId: f.class8.id, subjectId: f.math.id}});
+    assert.equal(rule.isCompulsory, false);
+});
+
 function changeKeys(preview, action) {
     return preview.changes.filter((row) => row.action === action).map((row) => row.key);
 }

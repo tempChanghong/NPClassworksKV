@@ -35,7 +35,8 @@ export function getSchoolOrganizationImport({managerAccountId, schoolId, termId,
             selected ? tx.workspace.findMany({where: {termId: selected, type: "ADMIN_CLASS", isActive: true},
                 select: {id: true, code: true, name: true, gradeId: true}, orderBy: {code: "asc"}}) : [],
         ]);
-        return {school, terms, termId: selected, grades, subjects, administrativeClasses};
+        const knownTerms = archivedCorrection ? terms : await termsFor(tx, schoolId, true);
+        return {school, terms, knownTerms, termId: selected, grades, subjects, administrativeClasses};
     }, reads);
 }
 

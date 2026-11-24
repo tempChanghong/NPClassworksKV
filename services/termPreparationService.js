@@ -44,7 +44,7 @@ export function getTermPreparation({accountId, schoolId}) {
                 ORDER BY "createdAt" DESC, "requestId" DESC`,
         ]);
         const adminUrl = schoolManagementAdminUrl();
-        return {schoolId, activeTerm, terms, drafts: terms.filter(term => term.status === "DRAFT"),
+        return {schoolId, activeTerm, terms, detailsSupported: true, drafts: terms.filter(term => term.status === "DRAFT"),
             hasAnyTerm: terms.length > 0, latestActivationRequestId: latestActivation?.requestId ?? null,
             latestStatusRequestId: statusHistory[0]?.requestId ?? null, statusHistory,
             adminUrl, setupUrl: adminUrl ? new URL("setup", adminUrl).href : null};

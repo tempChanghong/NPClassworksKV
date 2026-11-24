@@ -120,6 +120,7 @@ router.post("/desktop-complete", setupTokenAuth, jwtAuth, errors.catchAsync(asyn
 }));
 
 router.post("/organization/import", setupTokenAuth, errors.catchAsync(async (req, res) => {
+    res.locals.auditMetadata = {};
     const dryRun = req.query.dryRun === "true" || req.body?.dryRun === true;
     const result = await importInstanceSetupOrganization(req.body?.organization || req.body, dryRun);
     if (!result.valid) {

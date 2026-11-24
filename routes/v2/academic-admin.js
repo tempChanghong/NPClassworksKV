@@ -40,6 +40,7 @@ import {commitTermActivation, commitTermDraft, getTermActivationReceipt, getTerm
     getTermPreparationCheck, previewTermDraft}
     from "../../services/termPreparationService.js";
 import {commitTermStatus, getTermStatusReceipt, legacyTermStatus, previewTermStatus} from "../../services/termStatusService.js";
+import {commitTermDetails, getTermDetailsReceipt, previewTermDetails} from "../../services/termDetailsService.js";
 import {getGradeTeachingPlan} from "../../services/gradeTeachingPlanReadService.js";
 import {commitSchoolOrganizationImport, getSchoolOrganizationImport, getSchoolOrganizationImportReceipt,
     previewSchoolOrganizationImport} from "../../services/schoolOrganizationImportService.js";
@@ -221,6 +222,7 @@ router.post("/schools/:schoolId/migration/export", localAuthLimiter, errors.catc
 }));
 
 router.post("/organization/import", errors.catchAsync(async (req, res) => {
+    res.locals.auditMetadata = {};
     const dryRun = req.query.dryRun === "true" || req.body?.dryRun === true;
     const document = req.body?.organization || req.body;
     const result = await importOrganization({
@@ -1150,6 +1152,9 @@ router.get(termPreparationPath, termPreparationOperation(getTermPreparation));
 router.post(termPreparationPath + "/preview", termPreparationOperation(previewTermDraft));
 router.post(termPreparationPath, termPreparationOperation(commitTermDraft));
 router.get(termPreparationPath + "/receipts/:requestId", termPreparationOperation(getTermDraftReceipt));
+router.post(termPreparationPath + "/details/preview", termPreparationOperation(previewTermDetails));
+router.post(termPreparationPath + "/details", termPreparationOperation(commitTermDetails));
+router.get(termPreparationPath + "/details/receipts/:requestId", termPreparationOperation(getTermDetailsReceipt));
 router.get(termPreparationPath + "/drafts/:termId/check", termPreparationOperation(getTermPreparationCheck));
 router.post(termPreparationPath + "/drafts/:termId/activate", termPreparationOperation(commitTermActivation));
 router.get(termPreparationPath + "/activation-receipts/:requestId", termPreparationOperation(getTermActivationReceipt));
