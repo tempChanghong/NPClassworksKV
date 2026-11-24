@@ -127,7 +127,7 @@ import {
 } from "../../services/academicTermTransitionService.js";
 import {createAuditMiddleware, listAuditLogs} from "../../services/auditLogService.js";
 import {findSchoolManagementAccountReceipt, listSchoolManagementAccounts, previewSchoolManagementAccount,
-    saveSchoolManagementAccount} from "../../services/schoolManagementAccountsService.js";
+    saveSchoolManagementAccount, verifySchoolManagementPinDelivery} from "../../services/schoolManagementAccountsService.js";
 import {issueClassroomScreenCommand} from "../../services/classroomScreenDutyService.js";
 import {
     createSchoolMigrationPackage,
@@ -759,6 +759,7 @@ router.get("/schools/:schoolId/management-overview/current", errors.catchAsync(a
         staffActions: req.query.staffActions === "1",
         staffReview: req.query.staffReview === "1",
         teacherAccountActions: req.query.teacherAccountActions === "1",
+        managementAccountActions: req.query.managementAccountActions === "1",
         courseGroupActions: req.query.courseGroupActions === "1",
         termPreparation: req.query.termPreparation === "1",
         screenPlacement: req.query.screenPlacement === "1",
@@ -923,6 +924,7 @@ function managementAccountOperation(operation, committed = false) {
 }
 router.get(managementAccountsPath,managementAccountOperation(listSchoolManagementAccounts));
 router.post(managementAccountsPath+"/preview",managementAccountOperation(previewSchoolManagementAccount));
+router.get(managementAccountsPath+"/requests/:requestId/pin-delivery",managementAccountOperation(verifySchoolManagementPinDelivery));
 router.get(managementAccountsPath+"/requests/:requestId",managementAccountOperation(findSchoolManagementAccountReceipt));
 router.post(managementAccountsPath,localAuthLimiter,managementAccountOperation(saveSchoolManagementAccount,true));
 

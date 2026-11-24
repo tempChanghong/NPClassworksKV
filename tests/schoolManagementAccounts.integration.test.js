@@ -461,6 +461,19 @@ test("学校管理账号与权限交接", async (t) => {
         assert.equal(receipt.requestId, requestId);
         failure(await call(admin.token, "GET", requestPath(school.id, requestId)), 404, "MANAGEMENT_ACCOUNT_RECEIPT_NOT_FOUND");
         failure(await call(outsider.token, "GET", requestPath(school.id, requestId)), 404, "MANAGEMENT_ACCOUNT_RECEIPT_NOT_FOUND");
+
+        const reset = {action: "RESET_PIN", accountId: target.account.id};
+        const next = data(await call(owner.token, "POST", previewPath(school.id), reset));
+        const nextId = randomUUID(), nextPath = requestPath(school.id, nextId);
+        const nextBody = {...reset, requestId: nextId, expectedFingerprint: next.fingerprint, pin: NEW_PIN, requestCredentialDelivery: true};
+        const confirmed = data(await call(owner.token, "POST", accountsPath(school.id), nextBody));
+        assertNoSecrets(confirmed);
+        assert.deepEqual(confirmed.credentialDelivery, {accountId: target.account.id, username: target.username,
+            credentialVersion: confirmed.credentialDelivery.credentialVersion});
+        assert.ok(Number.isSafeInteger(confirmed.credentialDelivery.credentialVersion));
+        assert.deepEqual(data(await call(owner.token, "GET", nextPath + "/pin-delivery")), confirmed.credentialDelivery);
+        assert.equal(data(await call(owner.token, "GET", nextPath)).credentialDelivery, undefined);
+        assert.equal(data(await call(owner.token, "POST", accountsPath(school.id), nextBody)).credentialDelivery, undefined);
     });
 
     await t.test("恢复等待在学校锁后重新核对交接，合法恢复仍能登录", async () => {

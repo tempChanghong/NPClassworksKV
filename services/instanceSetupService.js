@@ -123,7 +123,9 @@ export async function getInstanceSetupStatus() {
                 to_regclass('"SchoolTermActivation"') IS NOT NULL AND EXISTS (
                     SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('"TermScreenPlacement"')
                         AND attname = 'activationRequestId' AND NOT attisdropped AND attnum > 0
-                )) AS "termManagement"`]);
+                )) AS "termManagement",
+            (to_regclass('"SchoolManagementAccountReceipt"') IS NOT NULL AND
+                to_regclass('"SchoolManagementAuthority"') IS NOT NULL) AS "managementAccounts"`]);
     const checks = runtimeChecks();
     const steps = [
         {id: "runtime", title: "服务与密钥", complete: checks.every((item) => item.ok || item.severity !== "ERROR")},
@@ -144,6 +146,7 @@ export async function getInstanceSetupStatus() {
         supportsOrganizationRetirement: capabilities.organizationRetirement,
         supportsSchoolMigrationExport: capabilities.migrationExport,
         supportsDesktopTermManagement: capabilities.termManagement,
+        supportsDesktopManagementAccounts: capabilities.managementAccounts,
         canStart: !snapshot.completed && checks.filter((item) => item.severity === "ERROR").every((item) => item.ok),
         checks,
         counts: snapshot.counts,

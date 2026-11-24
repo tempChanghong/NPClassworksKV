@@ -229,7 +229,8 @@ export async function getSchoolManagementOverview({managerAccountId, schoolId, t
 }
 
 export async function getCurrentSchoolManagementOverview({managerAccountId, schoolId, staffActions = false, staffReview = false,
-    teacherAccountActions = false, courseGroupActions = false, termPreparation = false, screenPlacement = false, screenDuty = false, deployment = readDeployment}) {
+    teacherAccountActions = false, managementAccountActions = false, courseGroupActions = false, termPreparation = false,
+    screenPlacement = false, screenDuty = false, deployment = readDeployment}) {
     return prisma.$transaction(async client => {
         await assertSchoolManager(managerAccountId, schoolId, client);
         const [school, term] = await Promise.all([
@@ -243,7 +244,7 @@ export async function getCurrentSchoolManagementOverview({managerAccountId, scho
                 {targetTab: "terms", action: termPreparation ? "OPEN_TERM_PREPARATION" : "OPEN_WEB"})], generatedAt, adminUrl};
         const result = await readTerm(client, {managerAccountId, schoolId}, term, deployment, generatedAt, true);
         const {grades, administrativeClasses, screens} = result.summary;
-        const tasks = await overviewTasks(client, result, {staffActions, staffReview, teacherAccountActions, courseGroupActions, screenDuty});
+        const tasks = await overviewTasks(client, result, {staffActions, staffReview, teacherAccountActions, managementAccountActions, courseGroupActions, screenDuty});
         if (screenDuty) for (const screen of result.screens.filter(row => row.browser.state === "NOT_APPLICABLE")) {
             const {classId, className, screenId, screenName} = screen;
             tasks.push(diagnostic("SCREEN", "WARNING", "SCREEN_WEB_ACCOUNT_REQUIRED",
@@ -311,6 +312,7 @@ function taskAction(item, options, group, managedIds) {
     if (options.courseGroupActions && group && ["COURSE_GROUP_WITHOUT_TEACHER", "MULTIPLE_PRIMARY_TEACHERS"].includes(item.code))
         return "OPEN_COURSE_GROUP_TEACHING";
     if (item.source === "ACCOUNT" && managedIds.has(item.accountId)) return "OPEN_TEACHER_ACCOUNT";
+    if (options.managementAccountActions && item.source === "ACCOUNT" && item.accountId) return "OPEN_MANAGEMENT_ACCOUNT";
     if (options.staffReview && item.source === "RESPONSIBILITY") return "OPEN_STAFF_REVIEW";
     if (options.staffActions && item.source === "RESPONSIBILITY" && item.administrativeClassId) return "OPEN_CLASS_RESPONSIBILITY";
     if (options.staffActions && item.source === "RESPONSIBILITY" && item.gradeId) return "OPEN_GRADE_RESPONSIBILITY";

@@ -21,7 +21,7 @@ const roleName = {OWNER:"学校所有者", ADMIN:"学校管理员", MANAGER:"学
 function normalize(input, commit) {
     const action = input?.action;
     const base = action === "CREATE" ? ["action","username","name","role"] : action === "ROLE" ? ["action","accountId","role"] : ["action","accountId"];
-    const accepted = [...base, ...(commit ? ["requestId","expectedFingerprint","pin"] : [])];
+    const accepted = [...base, ...(commit ? ["requestId","expectedFingerprint","pin","requestCredentialDelivery"] : [])];
     if (!supported.includes(action) || Object.keys(input).some(key => !accepted.includes(key)))
         fail("请选择有效的账号操作", "INVALID_MANAGEMENT_ACCOUNT_ACTION", 400);
     if (commit && (typeof input.requestId !== "string" || !uuid.test(input.requestId) ||
@@ -66,7 +66,7 @@ export async function listSchoolManagementAccounts({managerAccountId, schoolId})
             managementLoginEvidence(tx, schoolId),
         ]);
         const evidence = new Map(confirmed.map(row => [row.accountId,row]));
-        return {schoolId, actorId: managerAccountId, actorRole: manager.role,
+        return {schoolId, schoolCode: school.code, actorId: managerAccountId, actorRole: manager.role,
             accounts: rows.filter(row => row.provider !== "school-local" || isSchoolLocalAccount(row,school))
                 .map(row => accountSummary(row, evidence.get(row.id),school))};
     });
@@ -175,13 +175,35 @@ async function findReceipt(tx,schoolId,requestId) {
     return receipt;
 }
 
+function publicReceipt({requestId,accountId,action,role}) { return {requestId,accountId,action,role}; }
+
 export async function findSchoolManagementAccountReceipt({managerAccountId,schoolId,requestId}) {
     if (!uuid.test(requestId ?? "")) fail("操作编号无效","INVALID_MANAGEMENT_ACCOUNT_REQUEST",400);
     return prisma.$transaction(async tx => {
         await assertManagementWriteSession(tx,managerAccountId);
         const receipt = await findReceipt(tx,schoolId,requestId);
         if (receipt?.actorId !== managerAccountId) fail("暂未找到本人操作回执","MANAGEMENT_ACCOUNT_RECEIPT_NOT_FOUND",404);
-        return receipt.result;
+        return publicReceipt(receipt.result);
+    });
+}
+
+export async function verifySchoolManagementPinDelivery({managerAccountId,schoolId,requestId}) {
+    if (!uuid.test(requestId ?? "")) fail("操作编号无效","INVALID_MANAGEMENT_ACCOUNT_REQUEST",400);
+    return prisma.$transaction(async tx => {
+        const manager = await lockSchoolManagement(tx,managerAccountId,schoolId);
+        await assertManagementWriteSession(tx,managerAccountId);
+        const receipt = await findReceipt(tx,schoolId,requestId);
+        const proof = receipt?.actorId === managerAccountId ? receipt.result.credentialDelivery : null;
+        if (!proof) fail("没有可核对的本次 PIN 交付","MANAGEMENT_PIN_DELIVERY_CHANGED",409);
+        const school = await tx.school.findUniqueOrThrow({where:{id:schoolId},select:{code:true}});
+        const target = await tx.account.findUnique({where:{id:proof.accountId},include:{schoolMemberships:{where:{schoolId}}}});
+        const role = target?.schoolMemberships[0]?.role ?? null;
+        if (isSchoolManagementRole(role) && manager.role !== "OWNER")
+            fail("当前角色不能交付管理账号的 PIN","SCHOOL_OWNER_REQUIRED",403);
+        if (!target || !isSchoolLocalAccount(target,school) || target.localDisabled || !target.localPasswordHash ||
+            target.localUsername !== proof.username || target.tokenVersion !== proof.credentialVersion || role !== receipt.result.role)
+            fail("目标账号或凭据已变更","MANAGEMENT_PIN_DELIVERY_CHANGED",409);
+        return proof;
     });
 }
 
@@ -202,7 +224,7 @@ export async function saveSchoolManagementAccount({managerAccountId,schoolId,inp
         if (saved) {
             if (saved.actorId !== managerAccountId || saved.digest !== evidence)
                 fail("此编号已经用于另一操作","MANAGEMENT_ACCOUNT_REQUEST_CONFLICT");
-            return {...saved.result, replayed: true};
+            return {...publicReceipt(saved.result), replayed: true};
         }
         const draft = await prepare(tx,manager,schoolId,operation);
         if (draft.blocked) fail(draft.blocked.message,draft.blocked.code);
@@ -238,6 +260,11 @@ export async function saveSchoolManagementAccount({managerAccountId,schoolId,inp
             if (action === "RESET_PIN" || action === "DISABLE") await revokeReplacedCredentialSessions(tx,accountId);
         }
         const result = {requestId,accountId,action,role};
+        if (hashedPin && input.requestCredentialDelivery === true) {
+            const target = await tx.account.findUniqueOrThrow({where:{id:accountId},
+                select:{localUsername:true,tokenVersion:true,localDisabled:true}});
+            if (!target.localDisabled) result.credentialDelivery = {accountId,username:target.localUsername,credentialVersion:target.tokenVersion};
+        }
         await tx.$executeRaw`INSERT INTO "SchoolManagementAccountReceipt" ("schoolId","requestId","actorId",digest,result)
             VALUES (${schoolId},${requestId}::uuid,${managerAccountId},${evidence},${JSON.stringify(result)}::jsonb)`;
         await writeAuditLog({actorType:"ACCOUNT",actorAccountId:managerAccountId,schoolId,action:"SCHOOL_MANAGEMENT_ACCOUNT_CHANGED",
