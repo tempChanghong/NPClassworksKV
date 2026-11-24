@@ -12,17 +12,19 @@ import {planTeacherAllocation} from "./schoolTeacherAllocationPlan.js";
 const fail = (code, message, status = 409) => authorizationError(message, "TEACHER_ALLOCATION_" + code, status);
 const readOptions = {isolationLevel: "RepeatableRead", timeout: 20000};
 
-export function getTeacherAllocation({managerAccountId, schoolId, termId, gradeId, accountsOnly, archivedCorrection}) {
+export function getTeacherAllocation({managerAccountId, schoolId, termId, gradeId, accountsOnly, archivedCorrection, targetedAccess}) {
     return prisma.$transaction(async tx => {
         await assertSchoolManager(managerAccountId, schoolId, tx);
         const context = await authorizationCatalog(tx, schoolId, termId, gradeId, fail, {catalog: true, accountsOnly, archivedCorrection});
-        const {accounts} = await lookupAllocationAccounts(tx, context);
+        const {accounts} = await lookupAllocationAccounts(tx, context, null, targetedAccess);
         const {school, terms, term, grade, grades, workspaces} = context;
         const relations = await readAllocationRelations(tx, context);
         return {schoolId, schoolCode: school.code, mode: school.teacherAuthMode, terms, termId: term?.id ?? null, gradeId: grade?.id ?? null, grades,
             ...(archivedCorrection ? {canRevokeArchivedInvitations: true} : {}),
+            ...(targetedAccess ? {canManageTargetedAccess: true} : {}),
             accounts: accounts.map(row => ({...publicAllocationAccount(row), credentialVersion: row.tokenVersion, manageable: archivedCorrection ? archivedAllocationAccount(row, school) :
-                !privilegedAllocationAccount(row, school) && (school.teacherAuthMode === "OAUTH_EMAIL" || localAllocationAccount(row, school))})),
+                !privilegedAllocationAccount(row, school) && (school.teacherAuthMode === "OAUTH_EMAIL" ? row.provider !== "school-local" : localAllocationAccount(row, school)),
+            ...(targetedAccess ? {canRemoveDirectAccess: archivedAllocationAccount(row, school)} : {})})),
             workspaces: workspaces.map(row => ({...row, subjectName: row.subject?.name ?? null})), ...relations};
     }, readOptions);
 }
@@ -77,7 +79,8 @@ export function getTeacherAllocationReceipt({managerAccountId, schoolId, request
     return prisma.$transaction(async tx => {
         await assertSchoolManager(managerAccountId, schoolId, tx);
         const row = organizationRequestId(requestId) ? await findReceipt(tx, schoolId, requestId) : null;
-        if (row?.actorId !== managerAccountId) throw fail("RECEIPT_NOT_FOUND", "暂未找到本次分配回执。", 404);
+        if (row?.actorId !== managerAccountId || row.result?.kind === "TARGETED_ACCESS")
+            throw fail("RECEIPT_NOT_FOUND", "暂未找到本次分配回执。", 404);
         return row.result;
     }, readOptions);
 }

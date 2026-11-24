@@ -230,7 +230,7 @@ export async function getSchoolManagementOverview({managerAccountId, schoolId, t
 
 export async function getCurrentSchoolManagementOverview({managerAccountId, schoolId, staffActions = false, staffReview = false,
     teacherAccountActions = false, managementAccountActions = false, courseGroupActions = false, termPreparation = false,
-    screenPlacement = false, screenDuty = false, structureActions = false, deployment = readDeployment}) {
+    screenPlacement = false, screenDuty = false, structureActions = false, teacherAccessActions = false, deployment = readDeployment}) {
     return prisma.$transaction(async client => {
         await assertSchoolManager(managerAccountId, schoolId, client);
         const [school, term] = await Promise.all([
@@ -245,7 +245,7 @@ export async function getCurrentSchoolManagementOverview({managerAccountId, scho
         const result = await readTerm(client, {managerAccountId, schoolId}, term, deployment, generatedAt, true);
         const {grades, administrativeClasses, screens} = result.summary;
         const tasks = await overviewTasks(client, result, {staffActions, staffReview, teacherAccountActions, managementAccountActions,
-            courseGroupActions, screenDuty, structureActions});
+            courseGroupActions, screenDuty, structureActions, teacherAccessActions});
         if (screenDuty) for (const screen of result.screens.filter(row => row.browser.state === "NOT_APPLICABLE")) {
             const {classId, className, screenId, screenName} = screen;
             tasks.push(diagnostic("SCREEN", "WARNING", "SCREEN_WEB_ACCOUNT_REQUIRED",
@@ -306,6 +306,8 @@ async function overviewTasks(client, result, options) {
 
 function taskAction(item, options, group, managedIds, gradeId) {
     if (options.scoped && item.source === "SCREEN") return "INSPECT";
+    if (options.teacherAccessActions && (options.courseGroupActions || !group) && item.code === "TEACHER_ACCESS_MISSING" &&
+        item.workspaceId && item.subjectId && item.accountId) return "OPEN_TEACHER_ACCESS";
     if (options.structureActions && gradeId && (options.courseGroupActions || !group) && item.workspaceId && item.subjectId &&
         ["TEACHING_ASSIGNMENT_SUBJECT_CONFLICT", "MULTIPLE_PRIMARY_TEACHERS", "DISABLED_TEACHER_ASSIGNED"].includes(item.code))
         return "OPEN_TERM_TEACHING";

@@ -56,7 +56,7 @@ export function archivedAllocationAccount(row, school) {
         (row.provider !== "school-local" || localAllocationAccount(row, school));
 }
 
-export async function lookupAllocationAccounts(tx, context, draft = null) {
+export async function lookupAllocationAccounts(tx, context, draft = null, targetedAccess = false) {
     const {school} = context;
     const local = school.teacherAuthMode !== "OAUTH_EMAIL";
     const localPrefix = {startsWith: normalizeSchoolCode(school.code) + ":"};
@@ -69,7 +69,7 @@ export async function lookupAllocationAccounts(tx, context, draft = null) {
     ]};
     const localScope = {provider: "school-local", providerId: localPrefix};
     const oauthScope = {provider: {not: "school-local"}, ...related};
-    const where = context.archivedCorrection ? {OR: [localScope, oauthScope]} : local ? localScope : oauthScope;
+    const where = context.archivedCorrection || targetedAccess ? {OR: [localScope, oauthScope]} : local ? localScope : oauthScope;
     const accounts = await tx.account.findMany({where, select: {...allocationAccountSelect, workspaceMemberships: {
         where: {workspace: {term: {schoolId: school.id}}}, take: 1, select: {workspaceId: true}}},
     orderBy: [{name: "asc"}, {id: "asc"}]});

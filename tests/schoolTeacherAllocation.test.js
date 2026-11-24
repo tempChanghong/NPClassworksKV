@@ -108,6 +108,90 @@ const removeInvitePath = (workspaceId, invitationId) =>
     `/api/v2/admin/workspaces/${workspaceId}/invitations/${invitationId}`;
 const myWorkspacesPath = "/api/v2/me/workspaces";
 
+const exactAccess = (fixture, action) => ({
+    path: allocationPath(fixture.school.id) + "/targeted-access",
+    preview: async target => data(await call(fixture.admin.token, "POST", allocationPath(fixture.school.id) + "/targeted-access/preview",
+        {termId: fixture.term.id, workspaceId: fixture.first.id, action, ...target})),
+    commit: async (review, requestId = randomUUID()) => data(await call(fixture.admin.token, "POST",
+        allocationPath(fixture.school.id) + "/targeted-access", {action, termId: review.termId, workspaceId: review.workspaceId,
+            accountId: review.accountId, subjectId: review.subjectId, invitationId: review.invitationId, expectedVersion: review.version, requestId})),
+});
+
+test("exact withdrawal after a login-mode switch affects only the specified invitation", {skip}, async () => {
+    const school = await makeSchool({suffix: "TARGETINV", mode: "OAUTH_EMAIL"});
+    const f = await seedGrade(school, {suffix: "TARGETINV"});
+    const identity = await makeOAuthAccount(school, {email: randomUUID() + "@example.test"});
+    const chosen = await makeInvite(f.first, {email: identity.email, invitedBy: f.admin.account.id});
+    const peer = await makeInvite(f.second, {email: identity.email, invitedBy: f.admin.account.id});
+    const action = exactAccess(f, "REVOKE");
+    const old = await action.preview({invitationId: chosen.id});
+    await prisma.school.update({where: {id: school.id}, data: {teacherAuthMode: "LOCAL_PIN"}});
+    assert.equal((await action.commit(old)).state, "STALE");
+    const fresh = await action.preview({invitationId: chosen.id});
+    assert.equal(fresh.canApply, true);
+    const request = randomUUID();
+    const {receipt} = await action.commit(fresh, request);
+    assert.equal(receipt.invitationId, chosen.id);
+    assert.deepEqual(data(await call(f.admin.token, "GET", action.path + "/receipts/" + request)), receipt);
+    failure(await call(f.admin.token, "GET", receiptPath(school.id, request)), 404, "TEACHER_ALLOCATION_RECEIPT_NOT_FOUND");
+    const otherAdmin = await makeAdmin(school);
+    failure(await call(otherAdmin.token, "GET", action.path + "/receipts/" + request), 404, "TEACHER_ACCESS_RECEIPT_NOT_FOUND");
+    await prisma.school.update({where: {id: school.id}, data: {teacherAuthMode: "OAUTH_EMAIL"}});
+    await claimWorkspaceInvitations({accountId: identity.account.id, email: identity.email});
+    assert.equal(await prisma.workspaceMember.count({where: {workspaceId: f.first.id, accountId: identity.account.id}}), 0);
+    assert.equal(await prisma.workspaceMember.count({where: {workspaceId: f.second.id, accountId: identity.account.id}}), 1);
+    assert.ok((await prisma.workspaceMemberInvite.findUniqueOrThrow({where: {id: peer.id}})).claimedAt);
+});
+
+test("targeted access rejects claimed invitations and stale roles and preserves a disabled teacher's duties", {skip}, async () => {
+    const school = await makeSchool({suffix: "TARGETRM", mode: "OAUTH_EMAIL"});
+    const f = await seedGrade(school, {suffix: "TARGETRM"});
+    const oauth = await makeOAuthAccount(school, {email: randomUUID() + "@example.test"});
+    const changed = await makeInvite(f.second, {email: oauth.email, invitedBy: f.admin.account.id});
+    const inviteAction = exactAccess(f, "REVOKE");
+    const preview = await inviteAction.preview({workspaceId: f.second.id, invitationId: changed.id});
+    await claimWorkspaceInvitations({accountId: oauth.account.id, email: oauth.email});
+    assert.equal((await inviteAction.commit(preview)).state, "STALE");
+    const teacher = await makeTeacher(school, {username: "disabled-direct", disabled: true, email: oauth.email});
+    const unrelated = await makeInvite(f.first, {email: oauth.email, invitedBy: f.admin.account.id});
+    await makeMember(f.first, teacher.account);
+    await makeDuty(f.grade, teacher);
+    const teaching = await makeAssignment(f.first, f.subject, teacher.account);
+    const action = exactAccess(f, "REMOVE");
+    const before = await action.preview({accountId: teacher.account.id});
+    assert.equal(before.canApply, true);
+    assert.equal(before.dutyRole, "TEACHER");
+    await makeMember(f.first, teacher.account, "VIEWER");
+    assert.equal((await action.commit(before)).state, "STALE");
+    const actual = await action.preview({accountId: teacher.account.id});
+    assert.equal((await action.commit(actual)).state, "APPLIED");
+    assert.equal(await prisma.workspaceMember.count({where: {workspaceId: f.first.id, accountId: teacher.account.id}}), 0);
+    assert.equal(await prisma.teachingAssignment.count({where: {id: teaching.id, isActive: true}}), 1);
+    assert.equal(await prisma.gradeLeadership.count({where: {gradeId: f.grade.id, accountId: teacher.account.id, isActive: true}}), 1);
+    assert.equal((await prisma.workspaceMemberInvite.findUniqueOrThrow({where: {id: unrelated.id}})).claimedAt, null);
+    assert.equal((await prisma.account.findUniqueOrThrow({where: {id: teacher.account.id}})).localDisabled, true);
+});
+
+test("the exact missing-access task grants the matching role without rewriting teaching", {skip}, async () => {
+    const school = await makeSchool({suffix: "TARGETFIX"});
+    const f = await seedGrade(school, {suffix: "TARGETFIX"});
+    const teacher = await makeTeacher(school, {username: "exact-access"});
+    await prisma.administrativeClassSubject.create({data: {administrativeClassId: f.first.id, subjectId: f.subject.id,
+        deliveryMode: "ADMIN_CLASS", isCompulsory: true}});
+    const teaching = await makeAssignment(f.first, f.subject, teacher.account, "CO_TEACHER");
+    const query = schoolBase(school.id) + "/management-overview/current?courseGroupActions=1&teacherAccessActions=1";
+    const overview = async () => (data(await call(f.admin.token, "GET", query))).tasks.find(row => row.code === "TEACHER_ACCESS_MISSING");
+    const task = await overview();
+    assert.deepEqual([task.action, task.accountId, task.classId, task.subjectId], ["OPEN_TEACHER_ACCESS", teacher.account.id, f.first.id, f.subject.id]);
+    const action = exactAccess(f, "REPAIR");
+    const review = await action.preview({accountId: task.accountId, subjectId: task.subjectId});
+    assert.equal(review.newRole, "ASSISTANT");
+    assert.equal((await action.commit(review)).state, "APPLIED");
+    assert.equal(await overview(), undefined);
+    assert.equal(await prisma.teachingAssignment.count({where: {id: teaching.id, isActive: true}}), 1);
+    assert.equal(await prisma.workspaceMember.count({where: {workspaceId: f.second.id, accountId: teacher.account.id}}), 0);
+});
+
 const normalizeEmail = (value) => String(value ?? "").trim().toLowerCase();
 
 /* --------------------------------------------------------------- fixtures */

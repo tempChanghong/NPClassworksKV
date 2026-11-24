@@ -46,6 +46,8 @@ import {commitSchoolOrganizationImport, getSchoolOrganizationImport, getSchoolOr
     previewSchoolOrganizationImport} from "../../services/schoolOrganizationImportService.js";
 import {commitTeacherAllocation, getTeacherAllocation, getTeacherAllocationReceipt,
     previewTeacherAllocation} from "../../services/schoolTeacherAllocationService.js";
+import {commitSchoolTeacherAccess, getSchoolTeacherAccessReceipt, previewSchoolTeacherAccess}
+    from "../../services/schoolTeacherAccessService.js";
 import {commitScreenDuty, getScreenDuty, getScreenDutyReceipt, previewScreenDuty} from "../../services/classroomScreenManagementService.js";
 import {commitGradeTeachingPlan, getGradeTeachingPlanReceipt, previewGradeTeachingPlan} from "../../services/gradeTeachingPlanService.js";
 import {commitCurrentCourseGroup, getCurrentCourseGroupReceipt, getCurrentCourseGroups, previewCurrentCourseGroup}
@@ -682,6 +684,7 @@ function teacherAllocationOperation(operation) {
         const result = await operation({schoolId: req.params.schoolId, managerAccountId: res.locals.account.id,
             termId: req.query.termId, gradeId: req.query.gradeId, accountsOnly: req.query.accountsOnly === "true",
             archivedCorrection: req.query.archivedCorrection === "true",
+            targetedAccess: req.query.targetedAccess === "true",
             requestId: req.params.requestId, actorToken: termActorToken(res), input: req.body});
         if (result.receipt) {
             const {requestId, termId, gradeId, teachers} = result.receipt;
@@ -696,6 +699,27 @@ router.get(allocationPath, teacherAllocationOperation(getTeacherAllocation));
 router.post(allocationPath + "/preview", teacherAllocationOperation(previewTeacherAllocation));
 router.get(allocationPath + "/receipts/:requestId", teacherAllocationOperation(getTeacherAllocationReceipt));
 router.post(allocationPath, teacherAllocationOperation(commitTeacherAllocation));
+
+function schoolTeacherAccessOperation(operation) {
+    return errors.catchAsync(async (req, res) => {
+        const {schoolId, requestId} = req.params;
+        res.set("Cache-Control", "private, no-store");
+        res.vary("Authorization");
+        res.locals.auditMetadata = {};
+        const result = await operation({schoolId, requestId, managerAccountId: res.locals.account.id,
+            actorToken: termActorToken(res), input: req.body});
+        if (result.receipt) {
+            const {workspaceId, termId, action, requestId: operationId} = result.receipt;
+            res.locals.auditEntity = {schoolId, entityType: "WORKSPACE", entityId: workspaceId};
+            res.locals.auditMetadata = {termId, action, requestId: operationId};
+        }
+        if (result.state === "STALE") res.locals.auditSuccess = false;
+        return res.json(errors.createSuccessResponse(result));
+    });
+}
+router.post(allocationPath + "/targeted-access/preview", schoolTeacherAccessOperation(previewSchoolTeacherAccess));
+router.post(allocationPath + "/targeted-access", schoolTeacherAccessOperation(commitSchoolTeacherAccess));
+router.get(allocationPath + "/targeted-access/receipts/:requestId", schoolTeacherAccessOperation(getSchoolTeacherAccessReceipt));
 
 router.delete(allocationPath + "/archived/:termId/grades/:gradeId/workspaces/:workspaceId/invitations/:invitationId",
     errors.catchAsync(async (req, res) => {
@@ -760,6 +784,7 @@ router.get("/schools/:schoolId/management-overview/current", errors.catchAsync(a
         staffReview: req.query.staffReview === "1",
         teacherAccountActions: req.query.teacherAccountActions === "1",
         managementAccountActions: req.query.managementAccountActions === "1",
+        teacherAccessActions: req.query.teacherAccessActions === "1",
         structureActions: req.query.structureActions === "1",
         courseGroupActions: req.query.courseGroupActions === "1",
         termPreparation: req.query.termPreparation === "1",

@@ -127,7 +127,9 @@ export async function getInstanceSetupStatus() {
             (to_regclass('"SchoolManagementAccountReceipt"') IS NOT NULL AND
                 to_regclass('"SchoolManagementAuthority"') IS NOT NULL) AS "managementAccounts",
             (to_regclass('"GradeTeachingPlanReceipt"') IS NOT NULL AND to_regclass('"ClassSubjectRuleReceipt"') IS NOT NULL)
-                AS "desktopStructure"`]);
+                AS "desktopStructure",
+            (to_regclass('"SchoolTeacherAllocationReceipt"') IS NOT NULL AND to_regclass('"SchoolHomeworkSettingsReceipt"') IS NOT NULL)
+                AS "desktopTeachers"`]);
     const checks = runtimeChecks();
     const steps = [
         {id: "runtime", title: "服务与密钥", complete: checks.every((item) => item.ok || item.severity !== "ERROR")},
@@ -150,6 +152,7 @@ export async function getInstanceSetupStatus() {
         supportsDesktopTermManagement: capabilities.termManagement,
         supportsDesktopManagementAccounts: capabilities.managementAccounts,
         supportsDesktopStructure: capabilities.desktopStructure,
+        supportsDesktopTeacherAllocation: capabilities.desktopTeachers,
         canStart: !snapshot.completed && checks.filter((item) => item.severity === "ERROR").every((item) => item.ok),
         checks,
         counts: snapshot.counts,
