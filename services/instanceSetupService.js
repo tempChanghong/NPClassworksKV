@@ -116,7 +116,14 @@ export async function getInstanceSetupStatus() {
     const [snapshot, [capabilities]] = await Promise.all([loadSetupSnapshot(),
         prisma.$queryRaw`SELECT to_regclass('"TermDetailsReceipt"') IS NOT NULL AS "organizationRetirement",
             (to_regclass('"InstanceSchoolTransfer"') IS NOT NULL AND
-                to_regclass('"SchoolManagementAuthority"') IS NOT NULL) AS "migrationExport"`]);
+                to_regclass('"SchoolManagementAuthority"') IS NOT NULL) AS "migrationExport",
+            (to_regclass('"TermPreparationReceipt"') IS NOT NULL AND
+                to_regclass('"TermDetailsReceipt"') IS NOT NULL AND
+                to_regclass('"TermActivationReceipt"') IS NOT NULL AND
+                to_regclass('"SchoolTermActivation"') IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('"TermScreenPlacement"')
+                        AND attname = 'activationRequestId' AND NOT attisdropped AND attnum > 0
+                )) AS "termManagement"`]);
     const checks = runtimeChecks();
     const steps = [
         {id: "runtime", title: "服务与密钥", complete: checks.every((item) => item.ok || item.severity !== "ERROR")},
@@ -136,6 +143,7 @@ export async function getInstanceSetupStatus() {
         supportsDesktopSetup: true,
         supportsOrganizationRetirement: capabilities.organizationRetirement,
         supportsSchoolMigrationExport: capabilities.migrationExport,
+        supportsDesktopTermManagement: capabilities.termManagement,
         canStart: !snapshot.completed && checks.filter((item) => item.severity === "ERROR").every((item) => item.ok),
         checks,
         counts: snapshot.counts,
