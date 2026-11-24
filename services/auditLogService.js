@@ -26,6 +26,8 @@ function actionFor(method, routePath) {
         [/screen-duty\/preview$/, "SCREEN_DUTY_PREVIEW"],
         [/screen-duty$/, "SCREEN_DUTY_CHANGED"],
         [/migration\/export/, "SCHOOL_MIGRATION_EXPORT_CREATED"],
+        [/\/term-preparation\/details\/preview$/, "TERM_DETAILS_PREVIEW"],
+        [/\/term-preparation\/details$/, "TERM_DETAILS_CHANGED"],
         [/transition\/preview|\/term-preparation\/preview$/, "TERM_TRANSITION_PREVIEW"],
         [/transition-readiness|\/term-preparation\/drafts\/[^/]+\/check$/, "TERM_ACTIVATION_PREVIEW"],
         [/\/activate$/, "TERM_ACTIVATED"],
@@ -36,13 +38,15 @@ function actionFor(method, routePath) {
         [/reset-device/, "SCREEN_DEVICE_RESET"],
         [/classroom-screen-accounts/, "SCREEN_ACCOUNT_CREATED"],
         [/classroom-screens/, method === "POST" ? "SCREEN_BOUND" : "SCREEN_ACCOUNT_UPDATED"],
+        [/\/teaching-assignments\/preview$/, "TEACHING_ASSIGNMENT_PREVIEW"],
         [/teaching-assignments/, "TEACHING_ASSIGNMENT_CHANGED"],
         [/grade-leaderships/, "GRADE_LEADERSHIP_CHANGED"],
         [/class-leaderships/, "CLASS_LEADERSHIP_CHANGED"],
         [/local-(?:teachers|admins)/, "LOCAL_ACCOUNT_PROVISIONED"],
         [/teacher-accounts/, method === "POST" ? "TEACHER_ACCOUNT_CREATED" : "LOCAL_ACCOUNT_CHANGED"],
         [/local-accounts/, "LOCAL_ACCOUNT_CHANGED"],
-        [/management-accounts(?:\/preview)?$/, "SCHOOL_MANAGEMENT_ACCOUNT_CHANGED"],
+        [/\/management-accounts\/preview$/, "SCHOOL_MANAGEMENT_ACCOUNT_PREVIEW"],
+        [/\/management-accounts$/, "SCHOOL_MANAGEMENT_ACCOUNT_CHANGED"],
         [/workspace-memberships/, "WORKSPACE_MEMBERSHIP_CHANGED"],
         [/homework-settings/, "HOMEWORK_SETTINGS_CHANGED"],
         [/subject-rules/, "SUBJECT_RULES_CHANGED"],
@@ -82,6 +86,8 @@ const ACTION_SUMMARIES = {
     ARCHIVED_WORKSPACE_INVITATION_REVOKED: "撤回归档学期的教师邀请",
     SCHOOL_MIGRATION_EXPORT_CREATED: "生成整校迁移包",
     TERM_TRANSITION_PREVIEW: "预览学期切换影响",
+    TERM_DETAILS_PREVIEW: "预览学期资料",
+    TERM_DETAILS_CHANGED: "保存学期资料",
     TERM_ACTIVATION_PREVIEW: "检查学期启用条件",
     TERM_ACTIVATED: "启用新学期",
     TERM_SCREEN_PLACEMENT: "核对或安排新学期大屏",
@@ -95,11 +101,13 @@ const ACTION_SUMMARIES = {
     SCREEN_DUTY_CHANGED: "办理大屏账号或值守",
     SCREEN_BOUND: "绑定班级大屏",
     TEACHING_ASSIGNMENT_CHANGED: "修改教师任课关系",
+    TEACHING_ASSIGNMENT_PREVIEW: "预览教师任课关系",
     GRADE_LEADERSHIP_CHANGED: "修改年级组长职责",
     CLASS_LEADERSHIP_CHANGED: "修改班主任职责",
     LOCAL_ACCOUNT_PROVISIONED: "批量创建校内账号",
     LOCAL_ACCOUNT_CHANGED: "修改校内账号",
     SCHOOL_MANAGEMENT_ACCOUNT_CHANGED: "办理学校管理账号或权限",
+    SCHOOL_MANAGEMENT_ACCOUNT_PREVIEW: "预览学校账号操作",
     TEACHER_ACCOUNT_CREATED: "创建教师账号",
     WORKSPACE_MEMBERSHIP_CHANGED: "修改教学空间成员",
     HOMEWORK_SETTINGS_CHANGED: "修改学校作业设置",
@@ -117,14 +125,16 @@ function requestTarget(body) {
     return `“${label.trim().slice(0, 80)}”`;
 }
 
-function summaryFor(action, req, statusCode) {
+function summaryFor(action, req, success, reviewState) {
     let summary = ACTION_SUMMARIES[action] || "执行学校管理操作";
     const target = requestTarget(req.body);
     if (target) summary += target;
     if (action === "ADMIN_CLASSES_BATCH_CREATED" && Array.isArray(req.body?.classes)) {
         summary += `（${req.body.classes.length} 个班级）`;
     }
-    if (statusCode >= 400) summary = `操作未成功：${summary}`;
+    if (reviewState === "STALE") return `预览已过期，未保存：${summary}`;
+    if (reviewState === "BLOCKED") return `未满足办理条件，未保存：${summary}`;
+    if (!success) return `操作未成功：${summary}`;
     return summary;
 }
 
@@ -197,6 +207,7 @@ export function createAuditMiddleware({actorType, actorResolver}) {
             const routePath = req.route?.path || req.path;
             const entity = res.locals.auditEntity ?? entityFromRequest(req);
             const action = actionFor(req.method, routePath);
+            const success = res.locals.auditSuccess ?? res.statusCode < 400;
             void resolveSchoolId(req, actor.schoolId)
                 .then((schoolId) => writeAuditLog({
                     schoolId,
@@ -208,8 +219,8 @@ export function createAuditMiddleware({actorType, actorResolver}) {
                     requestMethod: req.method,
                     requestPath: req.originalUrl,
                     statusCode: res.statusCode,
-                    success: res.locals.auditSuccess ?? res.statusCode < 400,
-                    summary: summaryFor(action, res.locals.auditMetadata ? {body: null} : req, res.statusCode),
+                    success,
+                    summary: summaryFor(action, res.locals.auditMetadata ? {body: null} : req, success, res.locals.auditReviewState),
                     metadata: res.locals.auditMetadata ?? {body: req.body, query: req.query},
                     clientIp: req.ip,
                     userAgent: req.get("user-agent"),

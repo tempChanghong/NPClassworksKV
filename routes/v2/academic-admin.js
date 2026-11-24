@@ -580,13 +580,22 @@ router.get("/schools/:schoolId/staff-responsibilities", errors.catchAsync(async 
     return res.json(errors.createSuccessResponse(overview));
 }));
 
+// A completed check can return HTTP 200 with a refusal to apply an outdated or blocked plan.
+function sendReviewedResult(res, result) {
+    if (result?.state === "STALE" || result?.state === "BLOCKED") {
+        res.locals.auditSuccess = false;
+        res.locals.auditReviewState = result.state;
+    }
+    return res.json(errors.createSuccessResponse(result));
+}
+
 const currentStaffPath = "/schools/:schoolId/current-term/staff-responsibilities/:kind/:targetId";
 function currentStaffOperation(operation) {
     return errors.catchAsync(async (req, res) => {
         res.set("Cache-Control", "private, no-store");
         res.vary("Authorization");
         const result = await operation({managerAccountId: res.locals.account.id, ...req.params, termId: req.query.termId, input: req.body});
-        return res.json(errors.createSuccessResponse(result));
+        return sendReviewedResult(res, result);
     });
 }
 router.get(currentStaffPath, currentStaffOperation(getCurrentStaffResponsibilities));
@@ -600,7 +609,7 @@ function currentCourseGroupOperation(operation) {
         res.vary("Authorization");
         const result = await operation({managerAccountId: res.locals.account.id, schoolId: req.params.schoolId,
             requestId: req.params.requestId, termId: req.query.termId, input: req.body});
-        return res.json(errors.createSuccessResponse(result));
+        return sendReviewedResult(res, result);
     });
 }
 router.get(currentCourseGroupsPath, currentCourseGroupOperation(getCurrentCourseGroups));
@@ -616,7 +625,7 @@ function gradeTeachingPlanOperation(operation) {
         const result = await operation({schoolId: req.params.schoolId, managerAccountId: res.locals.account.id,
             termId: req.query.termId, gradeId: req.query.gradeId, subjectId: req.query.subjectId, requestId: req.params.requestId,
             actorToken: termActorToken(res), input: req.body});
-        return res.json(errors.createSuccessResponse(result));
+        return sendReviewedResult(res, result);
     });
 }
 router.get(gradeTeachingPlanPath, gradeTeachingPlanOperation(getGradeTeachingPlan));
@@ -761,7 +770,8 @@ function currentClassOperation(operation, courseGroup = false) {
         res.vary("Authorization");
         const result = await operation({managerAccountId: res.locals.account.id,
             schoolId: req.params.schoolId, classId: req.params.classId, termId: req.query.termId, input: req.body, courseGroup});
-        return res.json(errors.createSuccessResponse(result));
+        res.locals.auditEntity = {entityType: "WORKSPACE", entityId: req.params.classId};
+        return sendReviewedResult(res, result);
     });
 }
 router.get(currentTeachingPath, currentClassOperation(getCurrentTeachingAssignments));
@@ -850,7 +860,7 @@ function staffPolicyOperation(operation) {
         res.vary("Authorization");
         const result = await operation({managerAccountId: res.locals.account.id, schoolId: req.params.schoolId,
             actorToken: termActorToken(res), input: req.body, termId: req.query.termId, requestId: req.params.requestId});
-        return res.json(errors.createSuccessResponse(result));
+        return sendReviewedResult(res, result);
     });
 }
 router.get(staffPolicyPath, staffPolicyOperation(getStaffResponsibilityPolicy));
@@ -945,6 +955,8 @@ function managementAccountOperation(operation, committed = false) {
         res.set("Cache-Control","private, no-store");
         res.vary("Authorization");
         const data = await operation({managerAccountId:res.locals.account.id,...req.params,input:req.body});
+        if (operation === previewSchoolManagementAccount && req.body.accountId)
+            res.locals.auditEntity = {entityType: "ACCOUNT", entityId: req.body.accountId};
         if (committed) res.locals.auditRecorded = true;
         return res.json(errors.createSuccessResponse(data));
     });
@@ -1174,7 +1186,11 @@ function termPreparationOperation(operation) {
             termId: req.params.termId ?? req.query.termId, bindingId: req.params.bindingId, requestId: req.params.requestId,
             activationRequestId: req.query.activationRequestId,
             input: req.body, actorToken: termActorToken(res)});
-        return res.json(errors.createSuccessResponse(value));
+        if (operation === previewTermDetails || operation === commitTermDetails) {
+            const termId = value.receipt?.term.id ?? value.preview?.before?.id ?? value.before?.id;
+            if (termId) res.locals.auditEntity = {entityType: "TERM", entityId: termId};
+        }
+        return sendReviewedResult(res, value);
     });
 }
 router.get(termPreparationPath, termPreparationOperation(getTermPreparation));
