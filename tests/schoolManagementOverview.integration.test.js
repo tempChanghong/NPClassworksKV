@@ -4,6 +4,7 @@ import {randomUUID, randomBytes} from "node:crypto";
 import {prisma} from "../utils/prisma.js";
 import {
     getCurrentSchoolManagementOverview,
+    getScopedSchoolManagementOverview,
     getSchoolManagementOverview,
 } from "../services/schoolManagementOverviewService.js";
 import {readDeployment} from "../domain/npep/deployment.js";
@@ -242,6 +243,7 @@ test("school management overview reflects real PostgreSQL state without false po
         const bare = await makeSchool();
         const noTerm = await current(bare);
         assert.equal(noTerm.term, null);
+        assert.equal(noTerm.metrics, undefined);
         assert.deepEqual(noTerm.counts, {grades: 0, administrativeClasses: 0, screens: 0});
         assert.deepEqual(noTerm.screens, []);
         assert.deepEqual(codes(noTerm), ["NO_ACTIVE_TERM"]);
@@ -564,6 +566,23 @@ test("school management overview reflects real PostgreSQL state without false po
         const activeGrade = await makeGrade(activeTerm);
         const activeClass = await makeClass(activeTerm, activeGrade, {code: "C1", name: "当前班"});
         await makeScreen(f, activeClass, {name: "当前大屏"});
+        const subject = await prisma.subject.create({data: {schoolId: f.school.id, code: "PHY", name: "物理"}});
+        const activeGroup = await prisma.workspace.create({data: {termId: activeTerm.id, gradeId: activeGrade.id,
+            type: "COURSE_GROUP", subjectId: subject.id, code: "A1", name: "物理 A1"}});
+        const stoppedGroup = await prisma.workspace.create({data: {termId: activeTerm.id, gradeId: activeGrade.id,
+            type: "COURSE_GROUP", subjectId: subject.id, code: "A2", name: "停用 A2", isActive: false}});
+        const otherTeacher = await prisma.account.create({data: {provider: "test", providerId: randomUUID(), name: "仅任课于停用组"}});
+        await prisma.teachingAssignment.createMany({data: [
+            {workspaceId: activeClass.id, subjectId: subject.id, accountId: f.account.id},
+            {workspaceId: activeGroup.id, subjectId: subject.id, accountId: f.account.id},
+            {workspaceId: stoppedGroup.id, subjectId: subject.id, accountId: otherTeacher.id},
+        ]});
+        const recent = new Date(Date.now() - 1000);
+        const online = await makeScreen(f, activeClass, {name: "网页在线", loginCode: "online", activatedAt: recent, lastHeartbeatAt: recent});
+        await prisma.classroomScreenBinding.update({where: {id: online.id}, data: {
+            webLoginCredentialVersion: 1, runtimeStatus: {online: true, realtimeConnected: true, pendingUploads: 0},
+        }});
+        await makeScreen(f, activeClass, {name: "等待首次登录", loginCode: "await"});
 
         const historical = await getSchoolManagementOverview({
             managerAccountId: f.account.id, schoolId: f.school.id, termId: oldTerm.id, deployment,
@@ -587,6 +606,20 @@ test("school management overview reflects real PostgreSQL state without false po
             managerAccountId: f.account.id, schoolId: f.school.id, deployment,
         });
         assert.equal(implicit.term.id, activeTerm.id, "no termId still means the ACTIVE term");
+        const metricsFrom = ({courseGroups, teachers, onlineScreens, browserScreens, errors, warnings}) =>
+            ({courseGroups, teachers, onlineScreens, browserScreens, errors, warnings});
+        const active = await getCurrentSchoolManagementOverview({managerAccountId: f.account.id, schoolId: f.school.id,
+            deployment, screenDuty: true});
+        assert.deepEqual(active.metrics, metricsFrom(implicit.summary));
+        assert.deepEqual([active.metrics.courseGroups, active.metrics.teachers, active.metrics.onlineScreens, active.metrics.browserScreens],
+            [1, 1, 1, 2], "only active spaces count, shared teacher counts once, and native-only screens do not count as browser duty");
+        assert.ok(active.tasks.some(task => task.code === "SCREEN_WEB_ACCOUNT_REQUIRED"));
+        const scoped = await getScopedSchoolManagementOverview({managerAccountId: f.account.id, schoolId: f.school.id,
+            termId: oldTerm.id, deployment});
+        assert.equal(scoped.term.id, oldTerm.id);
+        assert.equal(scoped.activeTerm.id, activeTerm.id);
+        assert.deepEqual(scoped.metrics, metricsFrom(historical.summary));
+        assert.deepEqual([scoped.metrics.courseGroups, scoped.metrics.teachers, scoped.metrics.browserScreens], [0, 0, 0]);
 
         const foreign = await makeSchool("别校");
         await assert.rejects(getSchoolManagementOverview({

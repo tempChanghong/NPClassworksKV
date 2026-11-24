@@ -261,6 +261,7 @@ export async function getCurrentSchoolManagementOverview({managerAccountId, scho
             }
         }
         return {school, term: {id: term.id, name: term.name}, counts: {grades, administrativeClasses, screens},
+            metrics: overviewMetrics(result.summary),
             screens: result.screens, tasks, generatedAt, adminUrl};
     }, {isolationLevel: "RepeatableRead", timeout: 15000});
 }
@@ -279,8 +280,13 @@ export async function getScopedSchoolManagementOverview({managerAccountId, schoo
         const {grades, administrativeClasses, screens} = result.summary;
         const tasks = await overviewTasks(client, result, {staffReview: true, teacherAccountActions: true, courseGroupActions: true, scoped: true});
         return {school: {id: result.school.id, name: result.school.name}, term, activeTerm, counts: {grades, administrativeClasses, screens},
+            metrics: overviewMetrics(result.summary),
             tasks, screens: result.screens, generatedAt, adminUrl: schoolManagementAdminUrl(), scoped: true};
     }, {isolationLevel: "RepeatableRead", timeout: 15000});
+}
+
+function overviewMetrics({courseGroups, teachers, onlineScreens, browserScreens, errors, warnings}) {
+    return {courseGroups, teachers, onlineScreens, browserScreens, errors, warnings};
 }
 
 async function overviewTasks(client, result, options) {

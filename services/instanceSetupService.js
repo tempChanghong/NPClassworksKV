@@ -147,7 +147,27 @@ export async function getInstanceSetupStatus() {
                 EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('"ClassroomScreenBinding"')
                     AND attname = 'npepPairingRevision' AND NOT attisdropped AND attnum > 0) AND
                 EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('"NpepPairing"')
-                    AND attname = 'approvalSource' AND NOT attisdropped AND attnum > 0)) AS "desktopDeviceConnections"`]);
+                    AND attname = 'approvalSource' AND NOT attisdropped AND attnum > 0)) AS "desktopDeviceConnections",
+            NOT EXISTS (
+                SELECT 1 FROM (VALUES
+                    ('"ClassroomScreenBinding"', ARRAY['runtimeStatus', 'npepPrepared', 'npepPairingEnabled', 'npepBindingRevision',
+                        'credentialVersion', 'webLoginCredentialVersion', 'heartbeatBindingRevision', 'heartbeatCredentialVersion']),
+                    ('"NpepDevice"', ARRAY['bindingRevision', 'credentialExpiresAt', 'lastSequence', 'lastSeenAt', 'lastReportedAt',
+                        'reportHistoryComplete', 'status', 'serverInstanceId', 'deploymentEpoch']),
+                    ('"NpepDeployment"', ARRAY['id', 'serverInstanceId', 'deploymentEpoch']),
+                    ('"School"', ARRAY['gradeLeaderMustBeHomeroom', 'gradeLeaderMustTeach', 'homeroomMustTeach']),
+                    ('"GradeLeadership"', ARRAY['gradeId', 'accountId', 'position']),
+                    ('"AdministrativeClassLeadership"', ARRAY['administrativeClassId', 'accountId', 'position']),
+                    ('"SchoolManagementAuthority"', ARRAY['schoolId', 'accountId', 'adminEpoch', 'ownerEpoch']),
+                    ('"TermActivationReceipt"', ARRAY['schoolId', 'termId', 'requestId', 'result']),
+                    ('"SchoolTermActivation"', ARRAY['schoolId', 'termId', 'requestId']),
+                    ('"TermScreenPlacement"', ARRAY['schoolId', 'bindingId', 'activationRequestId', 'targetClassId', 'targetClass', 'createdAt'])
+                ) AS required(relation, columns)
+                CROSS JOIN LATERAL unnest(required.columns) AS item(column_name)
+                WHERE NOT EXISTS (SELECT 1 FROM pg_attribute
+                    WHERE attrelid = to_regclass(required.relation) AND attname = item.column_name
+                        AND NOT attisdropped AND attnum > 0)
+            ) AS "desktopOverview"`]);
     let desktopDeviceConnections = false;
     if (capabilities.desktopDeviceConnections) {
         try {
@@ -182,6 +202,7 @@ export async function getInstanceSetupStatus() {
         supportsDesktopTeacherAllocation: capabilities.desktopTeachers,
         supportsDesktopScreenDutyHistory: capabilities.desktopScreens,
         supportsDesktopDeviceConnections: desktopDeviceConnections,
+        supportsDesktopManagementOverview: capabilities.desktopOverview,
         canStart: !snapshot.completed && checks.filter((item) => item.severity === "ERROR").every((item) => item.ok),
         checks,
         counts: snapshot.counts,
