@@ -73,10 +73,10 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
         await audit(tx,schoolId,claims.accountId,'CLASS_MANAGEMENT_UPDATED',b.id);return result;
       });
     },
-    devicePolicy: auth => base.withRuntimeDevice(auth, async(tx,d) => ({
+    devicePolicy: (auth, actionSchemaVersion = 1) => base.withRuntimeDevice(auth, async(tx,d) => ({
       identity:{serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,deviceId:d.id,bindingRevision:d.bindingRevision,credentialGeneration:1},
       credential:await repo.credential(tx,d.schoolId,d.administrativeClassId), equipment:publicPolicy(await repo.equipment(tx,d.id)),
-      actionPolicy:await classroomPolicy?.devicePolicy(tx,d),
+      actionPolicy:await classroomPolicy?.devicePolicy(tx,d,actionSchemaVersion),
     })),
     equipment: (claims,schoolId,deviceId) => base.withRuntimeAdmin(claims,schoolId,deviceId,async(tx,d)=>({
       policy:publicPolicy(await repo.equipment(tx,d.id)),inventory:publicInventory(await repo.inventory(tx,d.id))})),
