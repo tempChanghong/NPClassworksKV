@@ -74,6 +74,8 @@ NPEduConsole 通过 NPEP 0.16 的 `GET /api/v2/npep/schools/:schoolId/class-mana
 
 学校有效 OWNER/ADMIN 通过 `/api/v2/npep/schools/:schoolId/classroom-action-policy` 查看启用学期目录与范围，按原学期和年级或行政班预览后发布。GET `/scope/:termId/:scopeKind/:scopeId` 取有效策略及当前设备证据，POST `/preview` 取提交证明，POST 基址提交，GET `/receipts/:receiptId` 按原账号只读查回。策略状态与回执在同一学校锁内复核并提交。部署须应用 `20261124020000_npep_classroom_action_policy`。
 
+GET `/history-usb` 按原学校列出仍有效、但原学期或范围已不能通过当前目录办理的登记。历史范围只允许按原学期、范围类型、范围 ID 和钥匙编号预览并撤销，不要求本校有启用学期。保留原学期、班级和政策状态。原设备仍沿用旧策略时，须等有效绑定同步后再核对应用状态。
+
 已认证的 `/device/school-management` 可附 `actionPolicy`。`schemaVersion` 为 `1`，`source` 为 `LEGACY`、`GRADE` 或 `CLASS`。本校发布序号为 `revision`。`policyId` 标识实际班级、策略来源、两项设置及适用钥匙集合。同一内容在恢复继承时可能重现。后台按原绑定保存最后有效策略，字段缺失时兼容旧 KV。`actions` 在 `LEGACY` 时为 `null`。其它来源包括 `stopScheduledMonitoring` 与 `exitBackground`，每项有 `mode`（`ALLOW`、`VERIFY`、`DENY`）和 `factor`（验证时为 `CLASS_PASSWORD`、`USB`、`ANY` 或 `ALL`，其它模式为 `null`）。
 
 `usbKeys` 最多 64 支，班级及年级登记范围各 32 支。下发仅含钥匙编号、实物标识摘要和随机凭证摘要。Console 物理介质根目录的 `NPEduTools.classroom-key.json` 含 `schemaVersion: 1`、`keyId` 及 32 字节随机值的无填充 base64url `secret`。数据接口仅接收摘要。撤销后原编号不可重新启用，找回时须用同校原盘凭证证明后显式换发。

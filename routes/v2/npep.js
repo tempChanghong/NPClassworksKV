@@ -84,7 +84,7 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
         req.npepVersion = '0.13'; req.studyPresentationStartedAt = performance.now();
       }
       if (/^\/(?:admission\/catalog(?:\/lookup)?|device\/school-management(?:\/receipt)?|schools\/[^/]+\/(?:class-management\/[^/]+|devices\/[^/]+\/equipment|classes\/[^/]+\/first-screen))\/?$/i.test(req.path)) req.npepVersion = '0.16';
-      if (/^\/schools\/[^/]+\/classroom-action-policy(?:\/(?:scope\/[^/]+\/[^/]+\/[^/]+|preview|receipts\/[^/]+))?\/?$/i.test(req.path)) req.npepVersion = '0.16';
+      if (/^\/schools\/[^/]+\/classroom-action-policy(?:\/(?:scope\/[^/]+\/[^/]+\/[^/]+|history-usb|preview|receipts\/[^/]+))?\/?$/i.test(req.path)) req.npepVersion = '0.16';
       if (/^\/(?:pairings\/replacement|schools\/[^/]+\/screen-bindings\/[^/]+\/replacements(?:\/[^/]+(?:\/(?:approve|reject))?)?)\/?$/i.test(req.path)) req.npepVersion = '0.16';
       if (/^\/(?:device\/software-update\/exchange|schools\/[^/]+\/devices\/[^/]+\/software-update)\/?$/i.test(req.path)) req.npepVersion = '0.18';
       if (/^\/schools\/[^/]+\/devices\/[^/]+\/field-actions(?:\/requests\/[^/]+)?\/?$/i.test(req.path)) req.npepVersion = '0.19';
@@ -171,6 +171,7 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   router.get('/schools/:schoolId/class-management/:bindingId',admin,noQuery,send(req=>schoolManagement.read(req.npepClaims,req.params.schoolId,req.params.bindingId)));
   const actionPolicyPath = '/schools/:schoolId/classroom-action-policy';
   router.get(actionPolicyPath, admin, noQuery, send(req => classroomPolicy.catalog(req.npepClaims, req.params.schoolId)));
+  router.get(`${actionPolicyPath}/history-usb`, admin, noQuery, send(req => classroomPolicy.history(req.npepClaims, req.params.schoolId)));
   router.get(`${actionPolicyPath}/scope/:termId/:scopeKind/:scopeId`, admin, noQuery, send(req => {
     const {schoolId, termId, scopeKind, scopeId} = req.params;
     return classroomPolicy.scope(req.npepClaims, schoolId, {termId, scopeKind, scopeId});

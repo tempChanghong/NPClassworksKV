@@ -197,4 +197,76 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
       assert.equal((await apply(change('GRADE', grade.id, 'SET_POLICY'), stale.version)).status, 401);
       assert.equal((await getPolicy(rear)).source, 'GRADE');
     });
+
+    await t.test('revoke original registrations for an archived term, stopped class or missing scope without reactivation', async () => {
+      const oldKey = key('上学期教室钥匙');
+      const registerOld = change('GRADE', grade.id, 'REGISTER_USB', {usbKey: oldKey});
+      await done(registerOld, admin);
+      const history = `${path}/history-usb`;
+      assert.deepEqual((await request(history, admin.token)).data.keys, []);
+      await prisma.academicTerm.update({where: {id: term.id}, data: {status: 'ARCHIVED'}});
+      const next = await prisma.academicTerm.create({data: {schoolId: school.id, name: '新学期', academicYear: 2099, semester: 2, status: 'ACTIVE'}});
+      const nextGrade = await prisma.grade.create({data: {termId: next.id, name: grade.name, code: grade.code}});
+      const nextRoom = (name, code) => prisma.workspace.create({data: {termId: next.id, gradeId: nextGrade.id, type: 'ADMIN_CLASS', name, code}});
+      const stopped = await nextRoom('原班后来停用', '07');
+      const missing = await nextRoom('原班后来删除', '08');
+      const inNewTerm = (kind, id, operation, data) => ({...change(kind, id, operation, data), termId: next.id});
+      const stoppedKey = key('已停用班级的钥匙'), missingKey = key('已删除班级的钥匙');
+      await done(inNewTerm('CLASS', stopped.id, 'REGISTER_USB', {usbKey: stoppedKey}), admin);
+      await done(inNewTerm('CLASS', missing.id, 'REGISTER_USB', {usbKey: missingKey}), admin);
+      await prisma.workspace.update({where: {id: stopped.id}, data: {isActive: false}});
+      await prisma.workspace.delete({where: {id: missing.id}});
+      const listing = (await request(history, admin.token)).data;
+      const find = key => listing.keys.find(row => row.keyId === key.keyId);
+      assert.deepEqual(find(oldKey), {keyId: oldKey.keyId, label: oldKey.label,
+        term: {id: term.id, name: term.name, status: 'ARCHIVED'}, scopeKind: 'GRADE', scopeId: grade.id, scopeState: 'PRESENT', scopeName: grade.name});
+      assert.equal(find(stoppedKey).term.status, 'ACTIVE');
+      assert.equal(find(stoppedKey).scopeState, 'INACTIVE');
+      assert.equal(find(missingKey).scopeState, 'MISSING');
+      assert.equal((await request(history, otherAdmin.token)).status, 403);
+      assert.equal((await request(history, teacher.token)).status, 403);
+      assert.equal((await preview(registerOld, admin)).error.code, 'ACTION_POLICY_TERM_CHANGED');
+      assert.equal((await preview(change('GRADE', grade.id, 'SET_POLICY'), admin)).error.code, 'ACTION_POLICY_TERM_CHANGED');
+      assert.equal((await preview(inNewTerm('CLASS', stopped.id, 'SET_POLICY', {actions: rules(choice('DENY'), choice('DENY'))}), admin)).error.code,
+        'ACTION_POLICY_SCOPE_NOT_FOUND');
+      assert.equal((await preview(inNewTerm('GRADE', nextGrade.id, 'REVOKE_USB', {keyId: oldKey.keyId}), admin)).error.code, 'ACTION_POLICY_USB_CHANGED');
+      const sameMedia = key('旧盘的新钥匙', oldKey.mediaHash);
+      const newRegistration = inNewTerm('GRADE', nextGrade.id, 'REGISTER_USB', {usbKey: {...sameMedia,
+        replaces: {keyId: oldKey.keyId, mediaHash: oldKey.mediaHash, secretHash: oldKey.secretHash}}});
+      assert.equal((await preview(newRegistration, admin)).error.code, 'ACTION_POLICY_USB_REGISTERED');
+
+      const forgetStopped = inNewTerm('CLASS', stopped.id, 'REVOKE_USB', {keyId: stoppedKey.keyId});
+      const obsolete = (await preview(forgetStopped, admin)).data;
+      assert.equal(obsolete.historicalTerm.status, 'ACTIVE');
+      assert.equal(obsolete.historicalScopeState, 'INACTIVE');
+      await prisma.workspace.update({where: {id: stopped.id}, data: {isActive: true}});
+      assert.equal((await apply(forgetStopped, obsolete.version, admin)).error.code, 'ACTION_POLICY_STALE');
+      await prisma.workspace.update({where: {id: stopped.id}, data: {isActive: false}});
+      assert.equal((await done(forgetStopped, admin)).receipt.keyId, stoppedKey.keyId);
+      assert.equal((await prisma.workspace.findUnique({where: {id: stopped.id}})).isActive, false);
+      const gone = await done(inNewTerm('CLASS', missing.id, 'REVOKE_USB', {keyId: missingKey.keyId}), admin);
+      assert.deepEqual(gone.preview.rooms, []);
+      assert.equal(gone.receipt.scopeId, missing.id);
+
+      const forgetOld = change('GRADE', grade.id, 'REVOKE_USB', {keyId: oldKey.keyId});
+      const originalPreview = (await preview(forgetOld, admin)).data;
+      assert.ok(originalPreview.screens.some(screen => screen.bindingId === rear.binding.id));
+      const [{data: before}] = await prisma.$queryRaw`SELECT data FROM "NpepClassroomActionState" WHERE "schoolId"=${school.id}`;
+      await prisma.academicTerm.update({where: {id: next.id}, data: {status: 'DRAFT'}});
+      assert.equal((await request(path, admin.token)).data.term, null);
+      assert.equal((await apply(forgetOld, originalPreview.version, admin)).error.code, 'ACTION_POLICY_STALE');
+      const saved = await done(forgetOld, admin);
+      assert.equal(saved.receipt.termId, term.id);
+      assert.deepEqual((await request(`${path}/receipts/${saved.receipt.requestId}`, admin.token)).data, saved.receipt);
+      assert.equal((await request(history, admin.token)).data.keys.some(row => row.keyId === oldKey.keyId), false);
+      const [{data: after}] = await prisma.$queryRaw`SELECT data FROM "NpepClassroomActionState" WHERE "schoolId"=${school.id}`;
+      assert.deepEqual(after.rules, before.rules);
+      assert.equal((await prisma.academicTerm.findUnique({where: {id: term.id}})).status, 'ARCHIVED');
+      assert.equal((await prisma.academicTerm.findUnique({where: {id: next.id}})).status, 'DRAFT');
+
+      await prisma.academicTerm.update({where: {id: next.id}, data: {status: 'ACTIVE'}});
+      assert.equal((await preview(inNewTerm('GRADE', nextGrade.id, 'REGISTER_USB', {usbKey: oldKey}), admin)).error.code, 'ACTION_POLICY_USB_REGISTERED');
+      assert.equal((await done(newRegistration, admin)).receipt.keyId, sameMedia.keyId);
+      assert.equal((await request(`${path}/scope/${next.id}/GRADE/${nextGrade.id}`, admin.token)).data.usbKeys[0].keyId, sameMedia.keyId);
+    });
   });

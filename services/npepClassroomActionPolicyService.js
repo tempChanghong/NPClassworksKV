@@ -97,23 +97,59 @@ function changeState(state, change) {
 }
 
 const nameFields = {id: true, name: true, code: true};
-async function catalog(tx, schoolId) {
-  const term = await tx.academicTerm.findFirst({where: {schoolId, status: 'ACTIVE'}, select: {id: true, name: true}});
+const activeTerm = (tx, schoolId) => tx.academicTerm.findFirst({where: {schoolId, status: 'ACTIVE'}, select: {id: true, name: true}});
+
+async function termCatalog(tx, term, historical = false) {
   if (!term) return {term: null, grades: [], rooms: []};
   const grades = await tx.grade.findMany({where: {termId: term.id}, orderBy: [{sortOrder: 'asc'}, {id: 'asc'}], select: nameFields});
-  const rooms = await tx.workspace.findMany({where: {termId: term.id, isActive: true, type: 'ADMIN_CLASS'}, orderBy: [{code: 'asc'}, {id: 'asc'}],
-    select: {...nameFields, termId: true, gradeId: true}});
+  const rooms = await tx.workspace.findMany({where: {termId: term.id, type: 'ADMIN_CLASS', ...(!historical ? {isActive: true} : {})},
+    orderBy: [{code: 'asc'}, {id: 'asc'}],
+    select: {...nameFields, termId: true, gradeId: true, isActive: true}});
   const gradeIds = new Set(grades.map(grade => grade.id));
   // A legacy malformed relation cannot inherit a policy from a different term or school.
   return {term, grades, rooms: rooms.map(room => gradeIds.has(room.gradeId) ? room : {...room, gradeId: null})};
 }
 
-function range(directory, change) {
-  if (directory.term?.id !== change.termId) fail(409, 'ACTION_POLICY_TERM_CHANGED');
+const targetAt = (directory, scope) => (scope.scopeKind === 'GRADE' ? directory.grades : directory.rooms).find(row => row.id === scope.scopeId);
+const originalScopeState = target => !target ? 'MISSING' : target.isActive === false ? 'INACTIVE' : 'PRESENT';
+
+function range(directory, change, historical = false) {
+  if (!historical && directory.term?.id !== change.termId) fail(409, 'ACTION_POLICY_TERM_CHANGED');
   const byGrade = change.scopeKind === 'GRADE';
-  const target = (byGrade ? directory.grades : directory.rooms).find(row => row.id === change.scopeId);
-  if (!target) fail(404, 'ACTION_POLICY_SCOPE_NOT_FOUND');
+  const target = targetAt(directory, change);
+  if (!target) {
+    if (!historical) fail(404, 'ACTION_POLICY_SCOPE_NOT_FOUND');
+    // The already-validated registry entry still identifies the original scope
+    // when the corresponding historical directory record is unavailable.
+    return {target: {name: '原登记范围资料已不可用'}, rooms: []};
+  }
   return {target, rooms: directory.rooms.filter(room => byGrade ? room.gradeId === target.id : room.id === target.id)};
+}
+
+function historicalTerm(id, term) {
+  return {id, name: term?.name ?? '原学期资料已不可用', status: term?.status ?? 'MISSING'};
+}
+
+async function historicalKeys(tx, schoolId, currentTerm, state) {
+  const rows = state.keys.filter(key => !key.revoked);
+  if (rows.length === 0) return [];
+  const terms = await tx.academicTerm.findMany({where: {schoolId, id: {in: [...new Set(rows.map(key => key.termId))]}},
+    select: {id: true, name: true, status: true}});
+  const termIds = terms.map(term => term.id);
+  const grades = await tx.grade.findMany({where: {termId: {in: termIds}, id: {in: rows.filter(key => key.scopeKind === 'GRADE').map(key => key.scopeId)}},
+    select: {...nameFields, termId: true}});
+  const classes = await tx.workspace.findMany({where: {termId: {in: termIds}, type: 'ADMIN_CLASS',
+    id: {in: rows.filter(key => key.scopeKind === 'CLASS').map(key => key.scopeId)}}, select: {...nameFields, termId: true, isActive: true}});
+  const byTerm = new Map(terms.map(term => [term.id, term]));
+  const byScope = new Map([...grades.map(grade => [`GRADE:${grade.id}`, grade]), ...classes.map(room => [`CLASS:${room.id}`, room])]);
+  return rows.flatMap(({keyId, label, termId, scopeKind, scopeId}) => {
+    const candidate = byScope.get(`${scopeKind}:${scopeId}`);
+    const scope = candidate?.termId === termId ? candidate : null;
+    const scopeState = originalScopeState(scope);
+    if (termId === currentTerm?.id && scopeState === 'PRESENT') return [];
+    return [{keyId, label, term: historicalTerm(termId, byTerm.get(termId)), scopeKind, scopeId, scopeState,
+      scopeName: scope?.name ?? '原登记范围资料已不可用'}];
+  }).sort((a, b) => a.term.name.localeCompare(b.term.name) || a.scopeName.localeCompare(b.scopeName) || a.label.localeCompare(b.label));
 }
 
 function publicPolicy(state, room) {
@@ -156,14 +192,13 @@ async function screenEvidence(tx, config, schoolId, rooms) {
   return screenRows;
 }
 
-async function currentScope(tx, config, schoolId, directory, state, scope, after = state) {
-  const {target, rooms} = range(directory, scope);
+async function scopeDetails(tx, config, schoolId, state, scope, {target, rooms}, after = state) {
   const classIds = rooms.map(room => room.id);
   const credentials = classIds.length ? await tx.$queryRaw`SELECT "classId" FROM "NpepClassManagement" WHERE "schoolId"=${schoolId} AND "classId"=ANY(${classIds}::varchar[])` : [];
   const configured = new Set(credentials.map(row => row.classId));
   const rows = rooms.map(room => ({id: room.id, name: room.name, code: room.code, passwordConfigured: configured.has(room.id),
     before: publicPolicy(state, room), after: publicPolicy(after, room)}));
-  return {schoolId, termId: directory.term.id, scopeKind: scope.scopeKind, scopeId: scope.scopeId, scopeName: target.name,
+  return {schoolId, termId: scope.termId, scopeKind: scope.scopeKind, scopeId: scope.scopeId, scopeName: target.name,
     savedActions: ruleAt(state, scope), rooms: rows, screens: await screenEvidence(tx, config, schoolId, rooms),
     usbKeys: state.keys.filter(key => !key.revoked && isScope(key, scope)).map(({keyId, label}) => ({keyId, label}))};
 }
@@ -182,22 +217,34 @@ function issuesFor(result) {
 }
 
 async function prepare(tx, config, schoolId, change) {
-  const directory = await catalog(tx, schoolId);
-  const {rooms} = range(directory, change);
+  const current = await activeTerm(tx, schoolId);
+  const isCurrentTerm = current?.id === change.termId;
+  if (!isCurrentTerm && change.operation !== 'REVOKE_USB') fail(409, 'ACTION_POLICY_TERM_CHANGED');
+  const currentDirectory = isCurrentTerm ? await termCatalog(tx, current) : null;
+  const historical = !isCurrentTerm || change.operation === 'REVOKE_USB' && !targetAt(currentDirectory, change);
   const state = await readState(tx, schoolId);
-  const after = changeState(state, change);
+  // For a historical revocation, validate the exact still-registered key
+  // before using the original scope. No other historical mutation is allowed.
+  const historicalAfter = historical ? changeState(state, change) : null;
+  const original = isCurrentTerm ? {...current, status: 'ACTIVE'} :
+    await tx.academicTerm.findFirst({where: {id: change.termId, schoolId}, select: {id: true, name: true, status: true}});
+  const history = historical ? historicalTerm(change.termId, original) : null;
+  const directory = historical ? await termCatalog(tx, original, true) : currentDirectory;
+  const historicalScopeState = historical ? originalScopeState(targetAt(directory, change)) : null;
+  const selection = range(directory, change, historical);
+  const after = historicalAfter ?? changeState(state, change);
   // Restoring an earlier set of rules can reproduce its digest. Require a
   // receipt from this publication when there were intervening effective rules.
-  after.effectiveRevisions = {...state.effectiveRevisions, ...Object.fromEntries(rooms
+  after.effectiveRevisions = {...state.effectiveRevisions, ...Object.fromEntries(selection.rooms
     .filter(room => effectivePolicy(state, room).policyId !== effectivePolicy(after, room).policyId)
     .map(room => [room.id, after.revision]))};
-  const scope = await currentScope(tx, config, schoolId, directory, state, change, after);
+  const scope = await scopeDetails(tx, config, schoolId, state, change, selection, after);
   const issues = issuesFor(scope);
   const canApply = issues.length === 0 || change.operation !== 'SET_POLICY' || change.actions === null;
-  const version = digest({change, revision: state.revision, rooms: scope.rooms,
+  const version = digest({change, currentTermId: current?.id ?? null, history, historicalScopeState, scopeName: scope.scopeName, revision: state.revision, rooms: scope.rooms,
     screens: scope.screens.map(({classId, bindingId, bindingName, bindingRevision, deviceId, deviceName}) =>
       ({classId, bindingId, bindingName, bindingRevision, deviceId, deviceName}))});
-  return {after, result: {...scope, version, issues, canApply}};
+  return {after, result: {...scope, historicalTerm: history, historicalScopeState, version, issues, canApply}};
 }
 
 export function createClassroomActionPolicyService(base) {
@@ -214,11 +261,14 @@ export function createClassroomActionPolicyService(base) {
       if (room.grade?.termId !== room.termId) room.gradeId = null;
       return effectivePolicy(await readState(tx, device.schoolId), room);
     },
-    catalog: (claims, schoolId) => admin(claims, schoolId, async tx => ({schoolId, ...await catalog(tx, schoolId)})),
+    catalog: (claims, schoolId) => admin(claims, schoolId, async tx => ({schoolId, ...await termCatalog(tx, await activeTerm(tx, schoolId))})),
+    history: (claims, schoolId) => admin(claims, schoolId, async tx => ({schoolId,
+      keys: await historicalKeys(tx, schoolId, await activeTerm(tx, schoolId), await readState(tx, schoolId))})),
     scope: (claims, schoolId, scope) => admin(claims, schoolId, async (tx, config) => {
       if (!exact(scope, ['termId', 'scopeKind', 'scopeId']) || !match(OPAQUE_ID, scope.termId) || !match(OPAQUE_ID, scope.scopeId) ||
           !['GRADE', 'CLASS'].includes(scope.scopeKind)) fail(400, 'INVALID_REQUEST');
-      return currentScope(tx, config, schoolId, await catalog(tx, schoolId), await readState(tx, schoolId), scope);
+      const directory = await termCatalog(tx, await activeTerm(tx, schoolId));
+      return scopeDetails(tx, config, schoolId, await readState(tx, schoolId), scope, range(directory, scope));
     }),
     preview: (claims, schoolId, body) => admin(claims, schoolId, async (tx, config) => {
       if (!exact(body, ['requestId', 'change']) || !match(UUID, body.requestId) || !changeValid(body.change)) fail(400, 'INVALID_REQUEST');
