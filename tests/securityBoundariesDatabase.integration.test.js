@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {randomUUID} from "node:crypto";
 import bcrypt from "bcrypt";
+import {withAccountRequest} from "../utils/accountRequestContext.js";
 
 test("security boundaries with real PostgreSQL", {skip: process.env.RUN_DATABASE_TESTS !== "true"}, async t => {
     const {prisma} = await import("../utils/prisma.js");
@@ -48,9 +49,14 @@ test("security boundaries with real PostgreSQL", {skip: process.env.RUN_DATABASE
     await t.test("legacy foreign references cannot leak PIN hashes through export", async () => {
         await prisma.schoolMember.create({data: {schoolId: school.id, accountId: foreign.id, role: "VIEWER"}});
         const args = {...manager, currentPin: "123456", passphrase: "security-regression-package"};
-        await assert.rejects(migration.createSchoolMigrationPackage(args), e => e.code === "MIGRATION_FOREIGN_LOCAL_ACCOUNT");
+        const {loginLocalAccount} = await import("../services/localAccountService.js");
+        const {verifyAccessToken} = await import("../utils/tokenManager.js");
+        const session = await loginLocalAccount({schoolCode: code, username: owner.localUsername, password: args.currentPin});
+        const claims = verifyAccessToken(session.accessToken);
+        const exportPackage = () => withAccountRequest(claims, () => migration.createSchoolMigrationPackage(args));
+        await assert.rejects(exportPackage(), e => e.code === "MIGRATION_FOREIGN_LOCAL_ACCOUNT");
         await prisma.schoolMember.delete({where: {schoolId_accountId: {schoolId: school.id, accountId: foreign.id}}});
-        const payload = await migration.decryptMigrationPackage((await migration.createSchoolMigrationPackage(args)).buffer, args.passphrase);
+        const payload = await migration.decryptMigrationPackage((await exportPackage()).buffer, args.passphrase);
         assert.equal(payload.data.accounts.find(a => a.id === owner.id).localPasswordHash, owner.localPasswordHash);
         assert.equal(payload.data.accounts.some(a => a.id === foreign.id), false);
     });

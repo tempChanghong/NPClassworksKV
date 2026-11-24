@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {randomUUID} from "node:crypto";
+import {withAccountRequest} from "../utils/accountRequestContext.js";
 
 test("review security boundaries use persisted credentials and final publication scopes", {skip: process.env.RUN_DATABASE_TESTS !== "true", timeout: 60000}, async t => {
     const url = new URL(process.env.DATABASE_URL);
@@ -54,7 +55,9 @@ test("review security boundaries use persisted credentials and final publication
         try {
             await assert.rejects(migration.createSchoolMigrationPackage({managerAccountId: admin.id, schoolId: school.id, confirmationSchoolCode: code, passphrase: "review-migration-password"}), e => e.code === "SCHOOL_OWNER_REQUIRED");
         } finally { await prisma.account.update({where: {id: admin.id}, data: {localPasswordHash: admin.localPasswordHash}}); }
-        const exported = await migration.createSchoolMigrationPackage({...manager, currentPin: "123456", passphrase: "review-migration-password"});
+        const login = await local.loginLocalAccount({schoolCode: code, username: owner.localUsername, password: "123456"});
+        const exported = await withAccountRequest(tokens.verifyAccessToken(login.accessToken), () =>
+            migration.createSchoolMigrationPackage({...manager, currentPin: "123456", passphrase: "review-migration-password"}));
         assert.ok(exported.buffer.length > 0);
     });
     for (const target of [teacher, admin]) await t.test(`PIN replacement revokes every prior session: ${target.localUsername}`, async () => {
