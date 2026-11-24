@@ -43,6 +43,8 @@ import {prisma} from "../utils/prisma.js";
 import {generateTokenPair} from "../utils/jwt.js";
 import {revokeRefreshToken} from "../utils/tokenManager.js";
 import {localProviderId} from "../domain/localAccount.js";
+import {saveTermOperationReceipt} from "../services/termActivationReceipts.js";
+import {getInstanceSetupStatus} from "../services/instanceSetupService.js";
 
 /* ------------------------------------------------------------------ 环境 */
 
@@ -368,6 +370,121 @@ test("classroom screen duty", {skip}, async (t) => {
         const rows = screensOf(only);
         assert.equal(rows.length, 1);
         assert.equal(rows[0].bindingId ?? rows[0].id, f.first.binding.id);
+    });
+
+    await t.test("historical opt-in keeps same-code rooms separate and changes only the original binding", async () => {
+        const archive = await makeTerm(f.school, {status: "ARCHIVED", year: 2098, name: "归档同码学期"});
+        const original = await makeClass(archive, {code: f.class1.code, name: f.class1.name});
+        const historical = await makeBinding({school: f.school, classRow: original, admin: f.admin,
+            name: "归档后屏", loginCode: `${PREFIX}-HISTORY`});
+        const bindingId = historical.binding.id;
+        const path = dutyPath(f.school.id);
+        assert.equal(screensOf(data(await call(f.adminToken, "GET", path))).some(row => row.id === bindingId), false);
+        const catalog = data(await call(f.adminToken, "GET", path + "?includeHistorical=true"));
+        assert.equal(catalog.supportsHistorical, true);
+        assert.equal(screenOf(catalog, f.first.binding.id).room.id, f.class1.id);
+        assert.equal(screenOf(catalog, bindingId).room.id, original.id);
+        assert.equal(screenOf(catalog, bindingId).room.termStatus, "ARCHIVED");
+        failure(await call(f.viewerToken, "GET", path + "?includeHistorical=true"), 403);
+
+        const source = {bindingId, sourceTermId: archive.id, sourceClassId: original.id};
+        async function preview(body) { return call(f.adminToken, "POST", path + "/preview", {...source, ...body}); }
+        failure(await preview({action: "DISABLE", sourceClassId: f.class1.id}), 409, "SCREEN_DUTY_STALE");
+        for (const action of ["CONFIGURE", "RESET_PIN", "COMMAND"])
+            failure(await preview({action, commandType: "REFRESH_DATA", loginCode: `${PREFIX}-OTHER`}), 409, "SCREEN_DUTY_CLASS_CHANGED");
+        const before = await bindingRow(bindingId), adjacent = await bindingRow(f.first.binding.id);
+        const unlink = await prepared(f, {...source, action: "UNBIND_BROWSER"});
+        assert.match(unlink.previewed.impact.browser, /归档期间无法网页登录/);
+        assert.doesNotMatch(unlink.previewed.impact.native, /继续使用/);
+        data(await apply(f, unlink));
+        const unlinked = await bindingRow(bindingId);
+        assert.equal(unlinked.credentialVersion, before.credentialVersion + 1);
+        assert.equal(unlinked.npepBindingRevision, before.npepBindingRevision);
+        assert.equal(unlinked.deviceFingerprint, null);
+        assert.deepEqual(await bindingRow(f.first.binding.id), adjacent);
+
+        const stale = await prepared(f, {...source, action: "DISABLE"});
+        const secondAdmin = await tokenFor(f.admin2);
+        data(await call(secondAdmin, "PATCH", legacyScreenPath(f.school.id, bindingId), {name: "归档后屏已更名"}));
+        failure(await apply(f, stale), 409, "SCREEN_DUTY_STALE");
+        assert.equal(await receiptRow(f.school.id, stale.requestId), null);
+        data(await apply(f, await prepared(f, {...source, action: "DISABLE"})));
+        const restore = await prepared(f, {...source, action: "ENABLE"});
+        assert.match(restore.previewed.impact.browser, /仅恢复原绑定.*归档期间无法网页登录/);
+        data(await apply(f, restore));
+        failure(await call(null, "POST", "/api/v2/classroom-screens/login", {schoolCode: f.school.code,
+            loginCode: `${PREFIX}-HISTORY`, pin: PIN, deviceFingerprint: `browser-${randomUUID()}`}), 409, "SCREEN_BINDING_INACTIVE");
+        const move = await prepared(f, {...source, action: "MOVE", classId: f.class1.id});
+        assert.equal(move.previewed.target.termId, f.term.id);
+        assert.equal(move.previewed.screen.room.termId, archive.id);
+        const applied = data(await apply(f, move));
+        assert.deepEqual(data(await call(f.adminToken, "GET", receiptPath(f.school.id, move.requestId))), applied);
+        assert.equal((await bindingRow(bindingId)).administrativeClassId, f.class1.id);
+        failure(await preview({action: "DISABLE"}), 409, "SCREEN_DUTY_STALE");
+        assert.deepEqual(await bindingRow(f.first.binding.id), adjacent);
+        await prisma.classroomScreenBinding.delete({where: {id: bindingId}});
+    });
+
+    await t.test("a retained screen can move only by the exact active term placement round", async () => {
+        const archive = await makeTerm(f.school, {status: "ARCHIVED", year: 2097, name: "原启用学期"});
+        const original = await makeClass(archive, {code: f.class2.code, name: f.class2.name});
+        const {binding} = await makeBinding({school: f.school, classRow: original, admin: f.admin,
+            name: "本轮尚待安排", loginCode: `${PREFIX}-ROUND`});
+        const round = randomUUID();
+        await prisma.$transaction(tx => saveTermOperationReceipt(tx, {schoolId: f.school.id, accountId: f.admin.id,
+            requestId: round, termId: f.term.id, digest: "0".repeat(64), activated: true,
+            receipt: {operation: "ACTIVATE", screens: [{bindingId: binding.id, name: binding.name, rebound: false,
+                fromClass: {id: original.id, name: original.name, code: original.code, termId: archive.id, termName: archive.name}}]}}));
+        const duty = dutyPath(f.school.id);
+        const entry = screenOf(data(await call(f.adminToken, "GET", `${duty}?includeHistorical=true`)), binding.id);
+        assert.equal(entry.activationRequestId, round);
+        assert.equal(entry.placementTermId, f.term.id);
+        const source = {bindingId: binding.id, sourceTermId: archive.id, sourceClassId: original.id};
+        failure(await call(f.adminToken, "POST", duty + "/preview", {...source, action: "MOVE", classId: f.class2.id}),
+            409, "SCREEN_DUTY_PLACEMENT_REQUIRED");
+        const path = `/api/v2/admin/schools/${f.school.id}/term-preparation/screen-placements/${binding.id}`;
+        const snapshot = data(await call(f.adminToken, "GET", `${path}?termId=${f.term.id}&activationRequestId=${round}`));
+        const target = snapshot.candidates.find(row => row.id === f.class2.id);
+        const placed = data(await call(f.adminToken, "POST", path, {requestId: randomUUID(), termId: f.term.id,
+            activationRequestId: round, targetClassId: target.id, targetVersion: target.version, version: snapshot.version}));
+        assert.equal(placed.receipt.activationRequestId, round);
+        assert.equal(placed.receipt.fromClassId, original.id);
+        assert.equal((await bindingRow(binding.id)).administrativeClassId, f.class2.id);
+    });
+
+    await t.test("an initialized school without an active term can still check or disable its old binding", async () => {
+        const school = await makeSchool("NOACTIVE");
+        const term = await makeTerm(school, {status: "ARCHIVED"});
+        const room = await makeClass(term, {code: f.class1.code, name: f.class1.name});
+        const admin = await makeAccount(school, {name: "归档校管理员", username: "archive-noactive", role: "ADMIN"});
+        const adminToken = await tokenFor(admin);
+        const {binding} = await makeBinding({school, classRow: room, admin, name: "未启用学期原屏"});
+        const catalog = data(await call(adminToken, "GET", dutyPath(school.id) + "?includeHistorical=true"));
+        assert.equal(catalog.termId, null);
+        assert.deepEqual(catalog.rooms, []);
+        assert.deepEqual(catalog.screens.map(row => [row.id, row.room.id]), [[binding.id, room.id]]);
+        failure(await call(f.adminToken, "GET", dutyPath(school.id) + "?includeHistorical=true"), 403);
+        data(await apply({school, adminToken}, await prepared({school, adminToken}, {action: "DISABLE", bindingId: binding.id,
+            sourceTermId: term.id, sourceClassId: room.id})));
+        assert.equal((await bindingRow(binding.id)).isActive, false);
+    });
+
+    await t.test("public retirement capabilities stay off before existing policy and placement upgrades", async () => {
+        const check = () => getInstanceSetupStatus();
+        assert.equal((await check()).supportsDesktopTeacherAllocation, true);
+        assert.equal((await check()).supportsDesktopScreenDutyHistory, true);
+        await prisma.$executeRaw`ALTER TABLE "SchoolStaffPolicyReceipt" RENAME TO "ScreenDutyTestStaffPolicyReceipt"`;
+        try {
+            const status = await check();
+            assert.equal(status.supportsDesktopTeacherAllocation, false);
+            assert.equal(status.supportsDesktopScreenDutyHistory, true);
+        } finally { await prisma.$executeRaw`ALTER TABLE "ScreenDutyTestStaffPolicyReceipt" RENAME TO "SchoolStaffPolicyReceipt"`; }
+        await prisma.$executeRaw`ALTER TABLE "TermScreenPlacement" RENAME COLUMN "activationRequestId" TO "ScreenDutyTestActivationRequestId"`;
+        try {
+            const status = await check();
+            assert.equal(status.supportsDesktopTeacherAllocation, true);
+            assert.equal(status.supportsDesktopScreenDutyHistory, false);
+        } finally { await prisma.$executeRaw`ALTER TABLE "TermScreenPlacement" RENAME COLUMN "ScreenDutyTestActivationRequestId" TO "activationRequestId"`; }
     });
 
     await t.test("create takes the PIN out of the receipt but keeps the account usable", async () => {

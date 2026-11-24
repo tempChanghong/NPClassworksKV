@@ -740,6 +740,7 @@ function screenDutyOperation(operation) {
         res.locals.auditMetadata = {};
         const result = await operation({schoolId: req.params.schoolId, managerAccountId: res.locals.account.id,
             bindingId: typeof req.query.bindingId === "string" ? req.query.bindingId : undefined,
+            includeHistorical: req.query.includeHistorical === "true",
             requestId: req.params.requestId, actorToken: termActorToken(res), input: req.body});
         if (operation === commitScreenDuty) {
             const {requestId, action, bindingId, commandId} = result;

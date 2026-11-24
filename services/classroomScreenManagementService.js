@@ -7,6 +7,7 @@ import {createClassroomScreenAccount, configureClassroomScreenAccount, resetClas
     updateClassroomScreenAccount} from "./classroomScreenService.js";
 import {classroomScreenCommandTypes, enqueueClassroomScreenCommand, observeClassroomScreenCommand} from "./classroomScreenDutyService.js";
 import {browserObservation, nativeObservation, verifiedDeployment} from "./schoolManagementOverviewService.js";
+import {currentTermActivation, retainedTermScreens} from "./termActivationReceipts.js";
 
 const actions = new Set(["CREATE", "CONFIGURE", "RENAME", "CHANGE_LOGIN", "RESET_PIN", "UNBIND_BROWSER", "MOVE", "DISABLE", "ENABLE", "COMMAND"]);
 const pinActions = new Set(["CREATE", "CONFIGURE", "RESET_PIN"]);
@@ -20,6 +21,7 @@ const readOptions = {isolationLevel: "RepeatableRead", timeout: 20000};
 const roomInclude = {grade: {select: {name: true}}, term: {select: {id: true, name: true, status: true}}};
 const roomLabel = room => ({id: room.id, name: room.name, code: room.code, gradeName: room.grade?.name ?? null,
     termId: room.termId, termName: room.term.name, active: room.isActive && room.term.status === "ACTIVE"});
+const scopedRoom = room => ({...roomLabel(room), termStatus: room.term.status, classActive: room.isActive});
 const basic = row => ({id: row.id, name: row.name, loginCode: row.loginCode, hasPin: Boolean(row.pinHash),
     active: row.isActive, browserBound: Boolean(row.deviceFingerprint), room: roomLabel(row.administrativeClass)});
 
@@ -30,6 +32,10 @@ function parse(input, commit) {
     const classId = ["CREATE", "MOVE"].includes(action) ? input.classId : null;
     if (action !== "CREATE" && !idValid(bindingId) || ["CREATE", "MOVE"].includes(action) && !idValid(classId))
         throw fail("请选择准确的大屏和目标班级。", "SCREEN_DUTY_TARGET_INVALID", 422);
+    const {sourceTermId, sourceClassId} = input;
+    const scoped = sourceTermId != null || sourceClassId != null;
+    if (scoped && (action === "CREATE" || !idValid(sourceTermId) || !idValid(sourceClassId)))
+        throw fail("请选择原学期、原班及绑定编号。", "SCREEN_DUTY_TARGET_INVALID", 422);
     const name = ["CREATE", "RENAME"].includes(action) && typeof input.name === "string" ? input.name.trim() : null;
     if (["CREATE", "RENAME"].includes(action) && (!name || name.length > 191))
         throw fail("大屏名称需为 1 至 191 个字符。", "SCREEN_NAME_INVALID", 422);
@@ -41,7 +47,7 @@ function parse(input, commit) {
         throw fail("不支持的网页值守指令。", "SCREEN_COMMAND_INVALID", 422);
     if (commit && pinActions.has(action) && !validateScreenPin(input.pin))
         throw fail("大屏 PIN 需为 4 至 8 位数字。", "SCREEN_PIN_INVALID", 422);
-    return {action, bindingId, classId, name, loginCode, commandType};
+    return {action, bindingId, classId, name, loginCode, commandType, ...(scoped ? {sourceTermId, sourceClassId} : {})};
 }
 
 async function currentTerm(tx, schoolId) {
@@ -49,28 +55,37 @@ async function currentTerm(tx, schoolId) {
     return rows.length === 1 ? rows[0] : null;
 }
 
-const bindingQuery = (schoolId, id) => ({where: {id, schoolId}, include: {administrativeClass: {include: roomInclude}}});
+const bindingQuery = (schoolId, id) => ({where: {id, schoolId, administrativeClass: {type: "ADMIN_CLASS", term: {schoolId}}},
+    include: {administrativeClass: {include: roomInclude}}});
 const versionFields = row => [basic(row), row.credentialVersion, row.npepBindingRevision, row.npepPairingRevision, row.npepPairingEnabled];
 
-function describeImpact(plan) {
-    const credentialImpact = "已配对的 NPEduTools 可继续使用。尚未完成的配对、换机或受保护操作可能需要重新发起。";
+function describeImpact(plan, binding, roomActive) {
+    const blocked = roomActive ? "绑定停用期间" : binding?.administrativeClass.term.status === "ARCHIVED" ? "原学期归档期间" :
+        binding?.administrativeClass.term.status === "DRAFT" ? "原学期为草稿期间" : "原班停用期间";
+    const webBlocked = `${blocked}无法网页登录。`;
+    const credentialImpact = "尚未完成的配对、换机或受保护操作可能需要重新发起。";
+    const credentialNative = roomActive && binding?.isActive ? `已配对的 NPEduTools 可继续使用。${credentialImpact}` :
+        `这项网页操作不恢复原生授权。${credentialImpact}`;
     switch (plan.action) {
     case "CREATE": return {browser: "为目标班新建一台屏及网页账号，第一次登录时绑定浏览器。", native: "这台新屏可按既有流程在现场接入。"};
     case "CONFIGURE": case "CHANGE_LOGIN": case "RESET_PIN":
-        return {browser: "网页会话立即失效，原浏览器绑定保留。请用保存后的账号和 PIN 重新登录。",
-            native: credentialImpact};
+        return {browser: "网页会话立即失效，原浏览器绑定保留。" + (binding.isActive ? "请用保存后的账号和 PIN 重新登录。" : webBlocked),
+            native: credentialNative};
     case "UNBIND_BROWSER":
-        return {browser: "原网页会话失效，浏览器占用解除。可用原账号与 PIN 在目标浏览器重新登录。",
-            native: credentialImpact};
+        return {browser: "浏览器绑定会解除，原网页会话失效。" + (roomActive && binding.isActive ?
+            binding.loginCode && binding.pinHash ? "可用原账号与 PIN 在目标浏览器重新登录。" : "可按原网页登录方式重新绑定。" : webBlocked),
+            native: credentialNative};
     case "MOVE":
         return {browser: "旧网页会话立即失效。账号、PIN 与浏览器绑定保留，请重新登录后核对新班。",
             native: "若已有原生配对，授权会失效。请在教室按新班和同一大屏编号重新配对。"};
     case "DISABLE":
-        return {browser: "停用期间网页不能值守。账号、PIN 和浏览器绑定保留，恢复后原网页凭据仍可用。",
+        return {browser: roomActive ? "停用期间网页不能值守。账号、PIN 和浏览器绑定保留，恢复后可用原账号与 PIN 登录。" :
+            `将原绑定设为停用，保留网页账号、PIN 与浏览器绑定。${webBlocked}`,
             native: "若已有原生配对，授权会失效。恢复后需到教室重新配对。"};
     case "ENABLE":
-        return {browser: "按原账号与浏览器绑定恢复网页值守。若网页已退出，请重新登录。",
-            native: "先前已失效的原生授权需按原流程现场重新配对。"};
+        return {browser: roomActive ? "按原账号与浏览器绑定恢复网页值守。若网页已退出，请重新登录。" :
+            `仅恢复原绑定的启用状态。${webBlocked}`,
+            native: "先前已失效的原生授权仍然失效。具备接入条件后需按原流程现场重新配对。"};
     case "RENAME": return {browser: "网页账号、PIN、浏览器绑定和会话继续有效。", native: "原有 NPEduTools 配对可继续使用。"};
     default: return {browser: plan.commandType === "REFRESH_DATA" ? "收到网页实际刷新数据的回执后才显示已刷新。" :
         "网页空闲时接收重载指令。接收回执不证明页面已重载。", native: "此指令只发给该屏的网页值守。"};
@@ -85,19 +100,28 @@ async function buildPreview(tx, schoolId, plan) {
         isActive: true, type: "ADMIN_CLASS"}, include: roomInclude}) : null;
     if (plan.classId && !target)
         throw fail("目标班级不属于本校启用学期，或已停用。", "SCREEN_DUTY_CLASS_CHANGED");
-    if (binding && (!term || binding.administrativeClass.termId !== term.id || !binding.administrativeClass.isActive))
+    const room = binding?.administrativeClass;
+    const roomActive = Boolean(room && room.termId === term?.id && room.isActive);
+    if (plan.sourceTermId && (room?.termId !== plan.sourceTermId || room.id !== plan.sourceClassId)) throw stale();
+    if (binding && !roomActive && (!plan.sourceTermId || !["ENABLE", "DISABLE", "UNBIND_BROWSER", "MOVE"].includes(plan.action)))
         throw fail("原大屏不在当前启用班级。学期启用后的待安排大屏请走原安排入口。", "SCREEN_DUTY_CLASS_CHANGED");
-    if (binding && !binding.isActive && !["ENABLE", "RENAME"].includes(plan.action))
+    if (binding && !binding.isActive && (plan.sourceTermId ? ["COMMAND", "DISABLE", "MOVE"].includes(plan.action) :
+        !["ENABLE", "RENAME"].includes(plan.action)))
         throw fail("大屏已停用，请先核对是否恢复。", "SCREEN_DUTY_INACTIVE");
     if (plan.action === "CONFIGURE" && binding.loginCode && binding.pinHash)
         throw fail("网页账号已配置，可修改账号或单独重置 PIN。", "SCREEN_DUTY_ACCOUNT_EXISTS");
     if (["CHANGE_LOGIN", "RESET_PIN", "UNBIND_BROWSER", "COMMAND"].includes(plan.action) && (!binding.loginCode || !binding.pinHash)
-        && !(plan.action === "COMMAND" && binding.deviceFingerprint))
+        && !(binding.deviceFingerprint && (plan.action === "COMMAND" || plan.sourceTermId && plan.action === "UNBIND_BROWSER")))
         throw fail("请先为这台屏配置网页账号。", "SCREEN_DUTY_ACCOUNT_REQUIRED");
+    if (plan.sourceTermId && plan.action === "UNBIND_BROWSER" && !binding.deviceFingerprint)
+        throw fail("这台屏没有待解除的浏览器绑定。", "SCREEN_DUTY_BROWSER_NOT_BOUND");
     if (plan.action === "CHANGE_LOGIN" && plan.loginCode === normalizeScreenLoginCode(binding.loginCode))
         throw fail("短账号未变，无需保存。", unchangedLoginCode, 422);
     if (plan.action === "MOVE" && binding.administrativeClassId === target.id)
         throw fail("请选择与原班不同的目标班。", "SCREEN_DUTY_TARGET_INVALID", 422);
+    const round = plan.sourceTermId && plan.action === "MOVE" ? await currentTermActivation(tx, schoolId, term?.id) : null;
+    if (!roomActive && round && (await retainedTermScreens(tx, schoolId, term.id, round)).some(row => row.bindingId === binding.id))
+        throw fail("这台屏仍在本次启用的待安排清单中，请使用原启用轮次办理。", "SCREEN_DUTY_PLACEMENT_REQUIRED");
     if (plan.action === "ENABLE" && binding.isActive)
         throw fail("大屏已处于启用状态，请刷新核对。", "SCREEN_DUTY_ALREADY_ACTIVE");
     if (plan.loginCode) {
@@ -112,11 +136,12 @@ async function buildPreview(tx, schoolId, plan) {
         select: {id: true, bindingRevision: true}, orderBy: {id: "asc"},
     }) : [];
     const version = activationHash([plan, term, binding ? versionFields(binding) : null, target ? roomLabel(target) : null,
-        otherScreens, pairedDevices]);
-    return {binding, preview: {version, action: plan.action, screen: binding ? basic(binding) : null,
+        otherScreens, pairedDevices, ...(plan.sourceTermId ? [scopedRoom(room), round?.requestId ?? null] : [])]);
+    return {binding, preview: {version, action: plan.action, screen: binding ? {...basic(binding),
+        ...(plan.sourceTermId ? {room: scopedRoom(room)} : {})} : null,
         target: target ? roomLabel(target) : null,
         targetScreens: otherScreens.map(row => ({id: row.id, name: row.name, active: row.isActive})),
-        impact: describeImpact(plan)}};
+        impact: describeImpact(plan, binding, roomActive)}};
 }
 
 export function previewScreenDuty({managerAccountId, schoolId, input}) {
@@ -219,15 +244,16 @@ const deviceSelect = {screenBindingId: true, administrativeClassId: true, server
 const commandSelect = {id: true, type: true, status: true, deliveredAt: true, acknowledgedAt: true,
     expiresAt: true, createdAt: true, bindingRevision: true, credentialVersion: true, result: true};
 
-export function getScreenDuty({managerAccountId, schoolId, bindingId, deployment = readDeployment}) {
+export function getScreenDuty({managerAccountId, schoolId, bindingId, includeHistorical = false, deployment = readDeployment}) {
     return prisma.$transaction(async tx => {
         await assertSchoolManager(managerAccountId, schoolId, tx);
         const term = await currentTerm(tx, schoolId), now = new Date();
         const [rooms, bindings] = await Promise.all([
             term ? tx.workspace.findMany({where: {termId: term.id, type: "ADMIN_CLASS", isActive: true},
                 include: roomInclude, orderBy: [{code: "asc"}, {id: "asc"}]}) : [],
-            tx.classroomScreenBinding.findMany({where: {schoolId, ...(bindingId ? {id: bindingId} :
-                {administrativeClass: {termId: term?.id ?? "", type: "ADMIN_CLASS", isActive: true}})},
+            tx.classroomScreenBinding.findMany({where: {schoolId, ...(bindingId ? {id: bindingId} : {}),
+                administrativeClass: {type: "ADMIN_CLASS", term: {schoolId},
+                    ...(!bindingId && !includeHistorical ? {termId: term?.id ?? "", isActive: true} : {})}},
                 include: {administrativeClass: {include: roomInclude}, commands: {select: commandSelect, take: 8,
                     orderBy: [{createdAt: "desc"}, {id: "desc"}]}}, orderBy: [{name: "asc"}, {id: "asc"}]}),
         ]);
@@ -237,18 +263,23 @@ export function getScreenDuty({managerAccountId, schoolId, bindingId, deployment
         const config = devices.length || bindings.some(row => row.npepPrepared || row.npepPairingEnabled) ?
             await verifiedDeployment(tx, deployment) : null;
         const byScreen = Map.groupBy(devices, row => row.screenBindingId);
+        const round = includeHistorical ? await currentTermActivation(tx, schoolId, term?.id) : null;
+        const awaitingPlacement = new Set(round ? (await retainedTermScreens(tx, schoolId, term.id, round)).map(row => row.bindingId) : []);
         const screens = bindings.map(row => {
             const browser = browserObservation(row, now);
-            const heartbeatAt = browser.lastReportedAt;
-            const browserState = !row.isActive || !roomLabel(row.administrativeClass).active ? "DISABLED" :
+            const enabled = row.isActive && roomLabel(row.administrativeClass).active;
+            const heartbeatAt = enabled ? browser.lastReportedAt : null;
+            const browserState = !enabled ? "DISABLED" :
                 browser.state === "NOT_APPLICABLE" ? "NEEDS_ACCOUNT" : browser.state;
             const nativeDevices = byScreen.get(row.id) ?? [];
             const native = nativeObservation(row, nativeDevices, config, now);
-            const current = config && nativeDevices.find(device => device.state === "ACTIVE" && device.bindingRevision === row.npepBindingRevision &&
+            const current = enabled && config && nativeDevices.find(device => device.state === "ACTIVE" && device.bindingRevision === row.npepBindingRevision &&
                 device.administrativeClassId === row.administrativeClassId && device.deploymentEpoch === config.deploymentEpoch &&
                 device.serverInstanceId === config.serverInstanceId && device.credentialExpiresAt > now);
-            return {...basic(row), credentialVersion: row.credentialVersion, browserState, firstLoginAt: row.firstWebLoginAt,
-                heartbeatAt, previousHeartbeatAt: heartbeatAt === null && row.lastHeartbeatAt <= now ? row.lastHeartbeatAt : null,
+            return {...basic(row), ...(includeHistorical ? {room: scopedRoom(row.administrativeClass),
+                ...(awaitingPlacement.has(row.id) ? {placementTermId: term.id, activationRequestId: round.requestId} : {})} : {}),
+                credentialVersion: row.credentialVersion, browserState, firstLoginAt: row.firstWebLoginAt,
+                heartbeatAt, previousHeartbeatAt: heartbeatAt === null && row.lastHeartbeatAt && row.lastHeartbeatAt <= now ? row.lastHeartbeatAt : null,
                 pendingUploads: heartbeatAt && Number.isInteger(row.runtimeStatus?.pendingUploads) ? row.runtimeStatus.pendingUploads : null,
                 syncProblem: heartbeatAt && (row.runtimeStatus?.lastError || row.runtimeStatus?.online === false ||
                     row.runtimeStatus?.realtimeConnected === false) ? true : false,
@@ -258,6 +289,7 @@ export function getScreenDuty({managerAccountId, schoolId, bindingId, deployment
                     deliveredAt: command.deliveredAt, acknowledgedAt: command.acknowledgedAt, expiresAt: command.expiresAt}))};
         });
         const school = await tx.school.findUniqueOrThrow({where: {id: schoolId}, select: {code: true}});
-        return {schoolId, schoolCode: school.code, termId: term?.id ?? null, rooms: rooms.map(roomLabel), screens};
+        return {schoolId, schoolCode: school.code, termId: term?.id ?? null, rooms: rooms.map(roomLabel), screens,
+            ...(includeHistorical ? {supportsHistorical: true} : {})};
     }, readOptions);
 }

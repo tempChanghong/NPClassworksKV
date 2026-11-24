@@ -52,8 +52,8 @@ export async function saveTermOperationReceipt(tx, {schoolId, requestId, account
 export const isUnmatchedActivationScreen = row => !row.rebound && !row.intentionallyRetained && row.fromClass && !row.targetClass &&
     row.placementNeeded !== false;
 
-export async function retainedTermScreens(tx, schoolId, termId) {
-    const record = await currentTermActivation(tx, schoolId, termId);
+export async function retainedTermScreens(tx, schoolId, termId, current) {
+    const record = current === undefined ? await currentTermActivation(tx, schoolId, termId) : current;
     const retained = record?.result.screens.filter(isUnmatchedActivationScreen) ?? [];
     if (!retained.length) return [];
     const [bindings, placed] = await Promise.all([
