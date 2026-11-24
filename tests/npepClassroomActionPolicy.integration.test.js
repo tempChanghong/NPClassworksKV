@@ -1,0 +1,200 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {randomBytes, randomUUID} from 'node:crypto';
+import express from 'express';
+import {createNpepRouter} from '../routes/v2/npep.js';
+import {generateAccessToken} from '../utils/tokenManager.js';
+import {secretHash} from '../domain/npep/wire.js';
+
+const HOUR = 3600000;
+const choice = (mode, factor = null) => ({mode, factor});
+const rules = (stopScheduledMonitoring, exitBackground) => ({stopScheduledMonitoring, exitBackground});
+const hex = () => randomBytes(32).toString('hex');
+const schoolPolicy = 'classroom-action-policy';
+
+test('classroom policies through HTTP and PostgreSQL keep original scope, keys and screen receipts independent',
+  {skip: process.env.RUN_DATABASE_TESTS !== 'true', timeout: 120000}, async t => {
+    const url = new URL(process.env.DATABASE_URL);
+    assert.ok(['127.0.0.1', 'localhost'].includes(url.hostname));
+    assert.match(url.pathname, /^\/npclassworks_test(?:_[a-z0-9_]+)?$/);
+    const {prisma} = await import('../utils/prisma.js');
+    const deployment = await prisma.npepDeployment.upsert({where: {id: 'current'}, update: {},
+      create: {id: 'current', serverInstanceId: randomUUID(), deploymentEpoch: randomUUID()}});
+    const identity = {serverInstanceId: deployment.serverInstanceId, deploymentEpoch: deployment.deploymentEpoch};
+    const app = express();
+    app.use('/api/v2/npep', createNpepRouter({client: prisma, deployment: () => identity, rateLimits: false, diagnosticLog: () => {}}));
+    const server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
+    t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await prisma.$disconnect(); });
+    async function request(path, auth, body, version = '0.16') {
+      const requestId = body?.requestId ?? randomUUID();
+      const response = await fetch(`http://127.0.0.1:${server.address().port}/api/v2/npep${path}`, {
+        method: body ? 'POST' : 'GET', headers: {'Content-Type': 'application/json', 'X-NPEP-Version': version,
+          'X-Request-Id': requestId, Authorization: `Bearer ${auth}`}, ...(body ? {body: JSON.stringify(body)} : {}), signal: AbortSignal.timeout(10000),
+      });
+      const envelope = await response.json();
+      assert.equal(envelope.requestId, requestId);
+      assert.equal(envelope.protocolVersion, version);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      return {status: response.status, ...envelope};
+    }
+    const makeSchool = name => prisma.school.create({data: {name, code: randomUUID()}});
+    async function session(schoolId, role) {
+      const account = await prisma.account.create({data: {provider: 'fixture', providerId: randomUUID()}});
+      await prisma.schoolMember.create({data: {schoolId, accountId: account.id, role}});
+      const row = await prisma.accountSession.create({data: {id: randomUUID(), accountId: account.id,
+        refreshTokenHash: hex(), expiresAt: new Date(Date.now() + HOUR)}});
+      return {account, id: row.id, token: generateAccessToken(account, row.id)};
+    }
+    const school = await makeSchool('真实隔离学校'), other = await makeSchool('同名的其他学校');
+    const owner = await session(school.id, 'OWNER'), admin = await session(school.id, 'ADMIN'), teacher = await session(school.id, 'VIEWER');
+    const otherAdmin = await session(other.id, 'ADMIN');
+    const term = await prisma.academicTerm.create({data: {schoolId: school.id, name: '当前学期', academicYear: 2099, semester: 1, status: 'ACTIVE'}});
+    const grade = await prisma.grade.create({data: {termId: term.id, name: '高二', code: 'G2'}});
+    const room = async (name, code) => prisma.workspace.create({data: {termId: term.id, gradeId: grade.id, type: 'ADMIN_CLASS', name, code}});
+    const seven = await room('七班', '07'), eight = await room('八班', '08');
+    async function device(room, title) {
+      const binding = await prisma.classroomScreenBinding.create({data: {schoolId: school.id, administrativeClassId: room.id,
+        name: title, tokenHash: hex(), createdByAccountId: owner.account.id}});
+      const secret = randomBytes(32).toString('base64url');
+      const row = await prisma.npepDevice.create({data: {...identity, id: randomUUID(), installationId: randomUUID(), credentialId: randomUUID(),
+        schoolId: school.id, administrativeClassId: room.id, screenBindingId: binding.id, bindingRevision: binding.npepBindingRevision,
+        deviceName: `${title} NPEduTools`, secretHash: secretHash(secret), credentialExpiresAt: new Date(Date.now() + HOUR)}});
+      const bearer = `npep1.${row.credentialId}.${secret}`;
+      const runId = randomUUID();
+      const opened = await request('/device/sessions', bearer, {requestId: randomUUID(), ...identity, runId, expectedStatusEpoch: 0}, '0.1');
+      assert.equal(opened.status, 201, JSON.stringify(opened.error));
+      return {row, binding, bearer, context: {identity: {...identity, deviceId: row.id, bindingRevision: row.bindingRevision, credentialGeneration: 1},
+        runId, sessionId: opened.data.sessionId, statusEpoch: opened.data.statusEpoch}};
+    }
+    const front = await device(seven, '七班前屏'), rear = await device(seven, '七班后屏'), neighbor = await device(eight, '八班前屏');
+    const path = `/schools/${school.id}/${schoolPolicy}`;
+    const scopeUrl = (kind, id) => `${path}/scope/${term.id}/${kind}/${id}`;
+    const change = (scopeKind, scopeId, operation, {actions = null, usbKey = null, keyId = null} = {}) =>
+      ({termId: term.id, scopeKind, scopeId, operation, actions, usbKey, keyId});
+    const key = (label, mediaHash = hex()) => ({keyId: randomUUID(), label, mediaHash, secretHash: hex()});
+    const preview = (draft, who = owner) => request(`${path}/preview`, who.token, {requestId: randomUUID(), change: draft});
+    const apply = (draft, expectedVersion, who = owner, requestId = randomUUID()) => request(path, who.token, {requestId, change: draft, expectedVersion});
+    const getPolicy = async d => {
+      const result = await request('/device/school-management', d.bearer);
+      assert.equal(result.status, 200, JSON.stringify(result.error));
+      assert.equal(result.data.identity.deviceId, d.row.id);
+      return result.data.actionPolicy;
+    };
+    const done = async (draft, who = owner) => {
+      const shown = await preview(draft, who);
+      assert.equal(shown.status, 200, JSON.stringify(shown.error));
+      assert.equal(shown.data.canApply, true);
+      const saved = await apply(draft, shown.data.version, who);
+      assert.equal(saved.status, 200, JSON.stringify(saved.error));
+      return {preview: shown.data, receipt: saved.data};
+    };
+    const observe = (device, sequence, actionPolicyReceipt) => request('/device/school-management/receipt', device.bearer,
+      {requestId: randomUUID(), context: device.context, sequence, microphones: [], cameras: [], unlocked: false,
+        appliedRevision: 0, credentialRevision: 0, selectedMicrophoneId: null, selectedCameraId: null, error: null,
+        ...(actionPolicyReceipt === undefined ? {} : {actionPolicyReceipt})});
+    const gradeKey = key('老师值班 U 盘');
+    const gradeRules = rules(choice('VERIFY', 'USB'), choice('VERIFY', 'ANY'));
+
+    await t.test('OWNER and ADMIN only, original school and active term paths', async () => {
+      assert.equal((await request(path, owner.token)).data.term.id, term.id);
+      assert.equal((await request(path, admin.token)).status, 200);
+      assert.equal((await request(path, teacher.token)).status, 403);
+      assert.equal((await request(path, otherAdmin.token)).status, 403);
+      assert.equal((await request(`/schools/${other.id}/${schoolPolicy}`, otherAdmin.token)).data.term, null);
+      assert.equal((await request(path, front.bearer)).status, 401);
+      assert.equal((await request(`${path}/scope/other/GRADE/${grade.id}`, owner.token)).error.code, 'ACTION_POLICY_TERM_CHANGED');
+      assert.equal((await getPolicy(front)).source, 'LEGACY');
+      assert.equal((await getPolicy(front)).actions, null);
+    });
+
+    await t.test('register by school scope, no write without factors, then inherit the grade rule on both classes', async () => {
+      const set = change('GRADE', grade.id, 'SET_POLICY', {actions: gradeRules});
+      const blocked = (await preview(set)).data;
+      assert.equal(blocked.canApply, false);
+      assert.equal(blocked.issues.length, 4);
+      assert.equal((await apply(set, blocked.version)).error.code, 'ACTION_POLICY_STALE');
+      assert.equal((await prisma.$queryRaw`SELECT 1 FROM "NpepClassroomActionState" WHERE "schoolId"=${school.id}`).length, 0);
+      const registered = await done(change('GRADE', grade.id, 'REGISTER_USB', {usbKey: gradeKey}), admin);
+      assert.equal(registered.receipt.keyId, gradeKey.keyId);
+      assert.ok(!JSON.stringify(registered).includes(gradeKey.secretHash));
+      const saved = await done(set);
+      assert.equal(saved.receipt.changedClasses, 2);
+      for (const d of [front, rear, neighbor]) {
+        const policy = await getPolicy(d);
+        assert.equal(policy.source, 'GRADE');
+        assert.deepEqual(policy.actions, gradeRules);
+        assert.deepEqual(policy.usbKeys, [{keyId: gradeKey.keyId, mediaHash: gradeKey.mediaHash, secretHash: gradeKey.secretHash}]);
+      }
+    });
+
+    await t.test('same request/actor only and a later class change invalidates the old grade preview', async () => {
+      const nextGrade = change('GRADE', grade.id, 'SET_POLICY', {actions: rules(choice('DENY'), choice('ALLOW'))});
+      const stale = (await preview(nextGrade)).data;
+      const override = change('CLASS', eight.id, 'SET_POLICY', {actions: rules(choice('ALLOW'), choice('DENY'))});
+      const seen = (await preview(override, admin)).data;
+      const original = randomUUID();
+      const saved = await apply(override, seen.version, admin, original);
+      assert.equal(saved.status, 200, JSON.stringify(saved.error));
+      assert.equal((await request(`${path}/receipts/${original}`, owner.token)).status, 404);
+      assert.deepEqual((await request(`${path}/receipts/${original}`, admin.token)).data, saved.data);
+      assert.deepEqual((await apply(override, seen.version, admin, original)).data, saved.data);
+      assert.equal((await apply(override, seen.version, owner, original)).error.code, 'IDEMPOTENCY_CONFLICT');
+      const oldVersionWrite = randomUUID();
+      assert.equal((await apply(nextGrade, stale.version, owner, oldVersionWrite)).error.code, 'ACTION_POLICY_STALE');
+      assert.equal((await request(`${path}/receipts/${oldVersionWrite}`, owner.token)).status, 404);
+      assert.equal((await getPolicy(front)).source, 'GRADE');
+      assert.equal((await getPolicy(neighbor)).source, 'CLASS');
+      assert.equal((await done(change('CLASS', eight.id, 'SET_POLICY'))).receipt.changedClasses, 1);
+      assert.equal((await getPolicy(neighbor)).source, 'GRADE');
+    });
+
+    await t.test('front and rear receipts are independent, superseded observations remain historical', async () => {
+      const applied = await getPolicy(front);
+      const actual = {schemaVersion: 1, revision: applied.revision, policyId: applied.policyId, error: null};
+      assert.equal((await observe(front, 1, actual)).status, 200);
+      assert.equal((await observe(rear, 1, undefined)).status, 200);
+      assert.equal((await observe(rear, 2, {...actual, unexpected: 'secret'})).status, 400);
+      let scope = (await request(scopeUrl('CLASS', seven.id), admin.token)).data;
+      assert.equal(scope.screens.find(screen => screen.bindingId === front.binding.id).observed.policyId, applied.policyId);
+      assert.equal(scope.screens.find(screen => screen.bindingId === rear.binding.id).observed, null);
+      await done(change('CLASS', seven.id, 'SET_POLICY', {actions: rules(choice('DENY'), choice('ALLOW'))}));
+      const restored = await done(change('CLASS', seven.id, 'SET_POLICY'));
+      scope = (await request(scopeUrl('CLASS', seven.id), admin.token)).data;
+      assert.equal(scope.rooms[0].before.policyId, applied.policyId, 'restored content has the original digest');
+      assert.equal(scope.rooms[0].before.requiredRevision, restored.receipt.revision);
+      assert.ok(scope.screens.find(screen => screen.bindingId === front.binding.id).observed.revision < scope.rooms[0].before.requiredRevision);
+      assert.equal((await observe(front, 2, undefined)).status, 200);
+      scope = (await request(scopeUrl('CLASS', seven.id), admin.token)).data;
+      const oldHost = scope.screens.find(screen => screen.bindingId === front.binding.id);
+      assert.equal(oldHost.observed, null);
+      assert.equal(oldHost.lastApplied.policyId, applied.policyId);
+      await prisma.npepDevice.update({where: {id: front.row.id}, data: {state: 'REVOKED', sessionId: null, revokedAt: new Date()}});
+      assert.equal((await request('/device/school-management', front.bearer)).status, 401);
+      assert.equal((await observe(front, 3, actual)).status, 401);
+      assert.equal((await request(scopeUrl('CLASS', seven.id), admin.token)).data.screens.find(screen => screen.bindingId === front.binding.id).lastApplied, null);
+      assert.equal((await getPolicy(neighbor)).source, 'GRADE');
+    });
+
+    await t.test('revoke the last key with an explicit warning and only reissue confirmed same-school revoked media', async () => {
+      const fresh = {...key('找回后重新登记', gradeKey.mediaHash), replaces: {keyId: gradeKey.keyId, mediaHash: gradeKey.mediaHash, secretHash: gradeKey.secretHash}};
+      const issue = usbKey => change('GRADE', grade.id, 'REGISTER_USB', {usbKey});
+      const remove = change('GRADE', grade.id, 'REVOKE_USB', {keyId: gradeKey.keyId});
+      assert.equal((await preview(issue(fresh))).error.code, 'ACTION_POLICY_USB_REGISTERED');
+      const {preview: revoked} = await done(remove);
+      assert.equal(revoked.issues.length, 4);
+      assert.deepEqual((await getPolicy(rear)).usbKeys, []);
+      assert.equal((await preview(issue(gradeKey))).error.code, 'ACTION_POLICY_USB_REGISTERED');
+      assert.equal((await preview(issue({...fresh, replaces: {...fresh.replaces, secretHash: hex()}}))).error.code, 'ACTION_POLICY_USB_REISSUE_UNAVAILABLE');
+      await done(issue(fresh), admin);
+      const material = (await getPolicy(rear)).usbKeys;
+      assert.equal(material.length, 1);
+      assert.equal(material[0].keyId, fresh.keyId);
+      assert.equal(material[0].secretHash, fresh.secretHash);
+      assert.notEqual(material[0].secretHash, gradeKey.secretHash);
+      assert.ok(!JSON.stringify(await request(scopeUrl('GRADE', grade.id), owner.token)).includes(fresh.secretHash));
+      const stale = (await preview(change('GRADE', grade.id, 'SET_POLICY'))).data;
+      await prisma.accountSession.update({where: {id: owner.id}, data: {revokedAt: new Date()}});
+      assert.equal((await apply(change('GRADE', grade.id, 'SET_POLICY'), stale.version)).status, 401);
+      assert.equal((await getPolicy(rear)).source, 'GRADE');
+    });
+  });

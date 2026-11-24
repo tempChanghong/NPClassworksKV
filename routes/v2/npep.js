@@ -31,7 +31,8 @@ import {createNpepStudySettingsService} from '../../services/npepStudySettingsSe
 import {validateStudyWrite} from '../../domain/npep/studySettings.js';
 import {createNpepStudyDeviceService} from '../../services/npepStudyDeviceService.js';
 import {validateStudyDevice} from '../../domain/npep/studyDevice.js';
-import {createSchoolManagementService} from '../../services/npepSchoolManagementService.js';
+import {createSchoolManagementService, schoolManagementRepository} from '../../services/npepSchoolManagementService.js';
+import {createClassroomActionPolicyService} from '../../services/npepClassroomActionPolicyService.js';
 import {createSoftwareUpdateService} from '../../services/npepSoftwareUpdateService.js';
 import {connectionDiagnostics} from '../../domain/npep/connectionDiagnostics.js';
 import {createNpepFieldActionService} from '../../services/npepFieldActionService.js';
@@ -41,7 +42,8 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   const router = express.Router();
   router.use(connectionDiagnostics({write: diagnosticLog, clock: diagnosticClock}));
   const service = createNpepService(client, deployment);
-  const schoolManagement = createSchoolManagementService(service);
+  const classroomPolicy = createClassroomActionPolicyService(service);
+  const schoolManagement = createSchoolManagementService(service, schoolManagementRepository, classroomPolicy);
   const softwareUpdate = createSoftwareUpdateService(service);
   const notifications = createNpepNotificationService(service);
   const runtime = createNpepRuntimeService(service);
@@ -82,6 +84,7 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
         req.npepVersion = '0.13'; req.studyPresentationStartedAt = performance.now();
       }
       if (/^\/(?:admission\/catalog(?:\/lookup)?|device\/school-management(?:\/receipt)?|schools\/[^/]+\/(?:class-management\/[^/]+|devices\/[^/]+\/equipment|classes\/[^/]+\/first-screen))\/?$/i.test(req.path)) req.npepVersion = '0.16';
+      if (/^\/schools\/[^/]+\/classroom-action-policy(?:\/(?:scope\/[^/]+\/[^/]+\/[^/]+|preview|receipts\/[^/]+))?\/?$/i.test(req.path)) req.npepVersion = '0.16';
       if (/^\/(?:pairings\/replacement|schools\/[^/]+\/screen-bindings\/[^/]+\/replacements(?:\/[^/]+(?:\/(?:approve|reject))?)?)\/?$/i.test(req.path)) req.npepVersion = '0.16';
       if (/^\/(?:device\/software-update\/exchange|schools\/[^/]+\/devices\/[^/]+\/software-update)\/?$/i.test(req.path)) req.npepVersion = '0.18';
       if (/^\/schools\/[^/]+\/devices\/[^/]+\/field-actions(?:\/requests\/[^/]+)?\/?$/i.test(req.path)) req.npepVersion = '0.19';
@@ -166,6 +169,15 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
       service.reviewReplacement(req.npepClaims, req.params.schoolId, req.params.bindingId, req.params.id, req.body, decision === 'approve')));
   }
   router.get('/schools/:schoolId/class-management/:bindingId',admin,noQuery,send(req=>schoolManagement.read(req.npepClaims,req.params.schoolId,req.params.bindingId)));
+  const actionPolicyPath = '/schools/:schoolId/classroom-action-policy';
+  router.get(actionPolicyPath, admin, noQuery, send(req => classroomPolicy.catalog(req.npepClaims, req.params.schoolId)));
+  router.get(`${actionPolicyPath}/scope/:termId/:scopeKind/:scopeId`, admin, noQuery, send(req => {
+    const {schoolId, termId, scopeKind, scopeId} = req.params;
+    return classroomPolicy.scope(req.npepClaims, schoolId, {termId, scopeKind, scopeId});
+  }));
+  router.post(`${actionPolicyPath}/preview`, admin, noQuery, send(req => classroomPolicy.preview(req.npepClaims, req.params.schoolId, req.body)));
+  router.post(actionPolicyPath, admin, noQuery, send(req => classroomPolicy.apply(req.npepClaims, req.params.schoolId, req.body)));
+  router.get(`${actionPolicyPath}/receipts/:receiptId`, admin, noQuery, send(req => classroomPolicy.receipt(req.npepClaims, req.params.schoolId, req.params.receiptId)));
   router.post('/schools/:schoolId/classes/:classId/first-screen',admin,noQuery,
     send(req=>schoolManagement.prepareFirstScreen(req.npepClaims,req.params.schoolId,req.params.classId,req.body)));
   router.post('/schools/:schoolId/class-management/:bindingId',admin,noQuery,send(req=>schoolManagement.write(req.npepClaims,req.params.schoolId,req.params.bindingId,req.body)));

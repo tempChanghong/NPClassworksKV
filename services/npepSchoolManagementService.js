@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {prepareFirstClassroomScreen} from './npepFirstClassroomScreen.js';
 import {fail, digest, UUID} from '../domain/npep/wire.js';
-import {managementVerifier, managementRequestDigest, managementWriteValid, equipmentEndpointValid, equipmentWriteValid} from '../domain/npep/schoolManagement.js';
+import {actionPolicyReceiptValid, managementVerifier, managementRequestDigest, managementWriteValid, equipmentEndpointValid, equipmentWriteValid} from '../domain/npep/schoolManagement.js';
 
 export const schoolManagementRepository = {
   async binding(tx, schoolId, id) {
@@ -28,7 +28,7 @@ export const schoolManagementRepository = {
   async saveInventory(tx, deviceId, data) { await tx.$executeRaw`INSERT INTO "NpepEquipmentInventory" ("deviceId",data) VALUES (${deviceId}::uuid,${JSON.stringify(data)}::jsonb) ON CONFLICT ("deviceId") DO UPDATE SET data=EXCLUDED.data`; },
 };
 
-export function createSchoolManagementService(base, repo=schoolManagementRepository) {
+export function createSchoolManagementService(base, repo=schoolManagementRepository, classroomPolicy=null) {
   const admissionSettings = (row, binding) => ({
     configured:!!row, revision:row?.revision ?? 0, updatedAt:row?.updatedAt ?? null,
     enabled:binding.npepPairingEnabled, screenBindingId:binding.id, classId:binding.administrativeClassId,
@@ -73,7 +73,11 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
         await audit(tx,schoolId,claims.accountId,'CLASS_MANAGEMENT_UPDATED',b.id);return result;
       });
     },
-    devicePolicy: auth => base.withRuntimeDevice(auth,async(tx,d)=>({identity:{serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,deviceId:d.id,bindingRevision:d.bindingRevision,credentialGeneration:1},credential:await repo.credential(tx,d.schoolId,d.administrativeClassId),equipment:publicPolicy(await repo.equipment(tx,d.id))})),
+    devicePolicy: auth => base.withRuntimeDevice(auth, async(tx,d) => ({
+      identity:{serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,deviceId:d.id,bindingRevision:d.bindingRevision,credentialGeneration:1},
+      credential:await repo.credential(tx,d.schoolId,d.administrativeClassId), equipment:publicPolicy(await repo.equipment(tx,d.id)),
+      actionPolicy:await classroomPolicy?.devicePolicy(tx,d),
+    })),
     equipment: (claims,schoolId,deviceId) => base.withRuntimeAdmin(claims,schoolId,deviceId,async(tx,d)=>({
       policy:publicPolicy(await repo.equipment(tx,d.id)),inventory:publicInventory(await repo.inventory(tx,d.id))})),
     setEquipment: (claims,schoolId,deviceId,body) => {
@@ -121,7 +125,7 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
       });
     },
     observe: (auth,body) => base.withRuntimeDevice(auth,async(tx,d)=>{
-      const keys=['requestId','context','sequence','microphones','cameras','unlocked','appliedRevision','credentialRevision','selectedMicrophoneId','selectedCameraId','error','supportsLocalMicrophoneChange','localMicrophoneOverride'];
+      const keys=['requestId','context','sequence','microphones','cameras','unlocked','appliedRevision','credentialRevision','selectedMicrophoneId','selectedCameraId','error','supportsLocalMicrophoneChange','localMicrophoneOverride','actionPolicyReceipt'];
       if(!body || Object.keys(body).some(k=>!keys.includes(k)) || !UUID.test(body.requestId ?? '') || !UUID.test(body.context?.sessionId ?? '') || !UUID.test(body.context?.runId ?? '') || !Number.isSafeInteger(body.context?.statusEpoch) || body.context.statusEpoch < 1 || Object.keys(body.context).some(k=>!['identity','sessionId','runId','statusEpoch'].includes(k)))fail(400,'INVALID_REQUEST');
       if(digest(body.context?.identity)!==digest({serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,deviceId:d.id,bindingRevision:d.bindingRevision,credentialGeneration:1}))fail(409,'SESSION_SUPERSEDED');
       const session=await tx.npepSessionReceipt.findUnique({where:{sessionId:body.context?.sessionId}});
@@ -133,6 +137,7 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
       if (Object.hasOwn(body,'supportsLocalMicrophoneChange') && typeof body.supportsLocalMicrophoneChange !== 'boolean') fail(400,'INVALID_REQUEST');
       if (Object.hasOwn(body,'localMicrophoneOverride') && (!equipmentEndpointValid(body.localMicrophoneOverride) ||
           (body.localMicrophoneOverride !== null && body.supportsLocalMicrophoneChange !== true))) fail(400,'INVALID_REQUEST');
+      if (Object.hasOwn(body,'actionPolicyReceipt') && !actionPolicyReceiptValid(body.actionPolicyReceipt)) fail(400,'INVALID_REQUEST');
       if(body.error!==null && (typeof body.error!=='string'||!/^[_A-Z0-9]{1,100}$/.test(body.error)))fail(400,'INVALID_REQUEST');
       const policy=await repo.equipment(tx,d.id), old=await repo.inventory(tx,d.id), same=old?.context?.sessionId===body.context.sessionId;
       if(same && body.sequence<old.sequence)fail(409,'SEQUENCE_CONFLICT');
@@ -142,7 +147,14 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
       if ((body.localMicrophoneOverride ?? null) !== (old?.localMicrophoneOverride ?? null)) {
         await audit(tx,d.schoolId,null,body.localMicrophoneOverride ? 'LOCAL_MICROPHONE_OVERRIDE_REPORTED' : 'LOCAL_MICROPHONE_OVERRIDE_CLEARED',d.id);
       }
-      await repo.saveInventory(tx,d.id,{...body,digest:digest(body),receivedAt:new Date().toISOString()});return {confirmed:true,revision:policy.revision};
+      const receivedAt = new Date().toISOString();
+      // A legacy report is still valid equipment evidence, but cannot speak
+      // for the current policy. Preserve the last positive acknowledgement as history.
+      const prior = old && digest(old.context?.identity ?? null) === digest(body.context.identity) ? old : null;
+      const lastActionPolicyObservation = body.actionPolicyReceipt?.policyId ? {receipt: body.actionPolicyReceipt, receivedAt} :
+        prior?.lastActionPolicyObservation ?? (prior?.actionPolicyReceipt?.policyId ? {receipt: prior.actionPolicyReceipt, receivedAt: prior.receivedAt} : null);
+      await repo.saveInventory(tx,d.id,{...body,digest:digest(body),receivedAt,...(lastActionPolicyObservation ? {lastActionPolicyObservation} : {})});
+      return {confirmed:true,revision:policy.revision};
     }),
   };
 }
