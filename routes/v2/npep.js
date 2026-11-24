@@ -198,6 +198,8 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
     return service.claimScreenPairing(req.body);
   }));
   router.get('/schools/:schoolId/pairing-access', admin, noQuery, send(req => service.pairingAccess(req.npepClaims, req.params.schoolId)));
+  router.get('/schools/:schoolId/management-connections', admin, noQuery, send(req =>
+    service.connectionCatalog(req.npepClaims, req.params.schoolId)));
   router.post('/schools/:schoolId/pairing-access/preview', admin, noQuery, body('previewPairingAccessBatch'),
     send(req => service.previewPairingAccessBatch(req.npepClaims, req.params.schoolId, req.body)));
   router.post('/schools/:schoolId/pairing-access/batch', admin, noQuery, body('setPairingAccessBatch'),
@@ -390,11 +392,17 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   }));
   router.post('/pairings/:id/confirm', body('confirmPairing'), send(req => service.confirm(req.params.id, pairAuth(req), req.body)));
   router.post('/pairings/:id/cancel', body('cancelPairing'), send(req => service.cancel(req.params.id, pairAuth(req))));
-  router.post('/schools/:schoolId/pairings/resolve', admin, body('resolvePairing'), send(async req => {
+  const resolvePairing = forDesktop => send(async req => {
     await rate('resolve-minute', req.npepClaims.accountId, 10, 60);
     await rate('resolve-hour', req.npepClaims.accountId, 100, 3600);
     await rate('resolve-global', 'global', 1000, 60);
-    return service.resolve(req.npepClaims, req.params.schoolId, req.body);
+    return service.resolve(req.npepClaims, req.params.schoolId, req.body, forDesktop);
+  });
+  router.post('/schools/:schoolId/pairings/resolve', admin, body('resolvePairing'), resolvePairing(false));
+  router.post('/schools/:schoolId/management-connections/resolve', admin, noQuery, body('resolvePairing'), resolvePairing(true));
+  router.get('/schools/:schoolId/management-connections/pairings/:id/approvals/:requestId', admin, noQuery, send(req => {
+    if (!UUID.test(req.params.id) || !UUID.test(req.params.requestId)) fail(400, 'INVALID_REQUEST');
+    return service.approvalResult(req.npepClaims, req.params.schoolId, req.params.id, req.params.requestId);
   }));
   router.post('/schools/:schoolId/pairings/:id/approve', admin, body('approvePairing'), send(req => service.approve(req.npepClaims, req.params.schoolId, req.params.id, req.body)));
   router.post('/schools/:schoolId/pairings/:id/cancel', admin, body('cancelPairing'), send(req => service.cancel(req.params.id, null, req.npepClaims, req.params.schoolId)));

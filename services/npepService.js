@@ -242,25 +242,67 @@ export function createNpepService(prisma, deploymentProvider) {
       await audit(tx, 'PAIRING_CREATED', pair.id);
       return {created: true, data: {pairingId: pair.id, userCode, state: 'PENDING', expiresAt: pair.expiresAt.toISOString(), pollAfterSeconds: 5}};
     }),
-    resolve: (claims, schoolId, body) => transaction(async (tx, config) => {
+    resolve: (claims, schoolId, body, forDesktop = false) => transaction(async (tx, config) => {
       await schoolLock(tx, schoolId);
       await administrator(tx, claims, schoolId);
       const pair = await tx.npepPairing.findUnique({where: {userCode: body.userCode}});
       if (!pair || pair.approvalSource === 'REPLACEMENT' || expired(pair.expiresAt) || pair.serverInstanceId !== config.serverInstanceId || pair.deploymentEpoch !== config.deploymentEpoch ||
           !['PENDING', 'APPROVED'].includes(pair.state) || (pair.schoolId && pair.schoolId !== schoolId)) fail(404, 'NOT_FOUND');
-      return {pairingId: pair.id, deviceName: pair.deviceName, appVersion: pair.appVersion, expiresAt: pair.expiresAt.toISOString(), requestedCapabilities: capabilities};
+      const result = {pairingId: pair.id, deviceName: pair.deviceName, appVersion: pair.appVersion,
+        expiresAt: pair.expiresAt.toISOString(), requestedCapabilities: capabilities};
+      if (!forDesktop) return result;
+      if (!['ADMIN', 'CLASS_APPLY'].includes(pair.approvalSource)) fail(404, 'NOT_FOUND');
+      const screenBindingId = pair.screenBindingId ?? pair.approvalSnapshot?.requestedBindingId ?? null;
+      if (pair.state === 'PENDING' && pair.approvalSource === 'CLASS_APPLY') {
+        const basis = pair.approvalSnapshot;
+        if (!Number.isSafeInteger(basis?.requestedBindingRevision)) fail(409, 'BINDING_CHANGED');
+        const current = await binding(tx, screenBindingId, schoolId, basis.requestedBindingRevision);
+        if (current.administrativeClassId !== basis.requestedClassId) fail(409, 'BINDING_CHANGED');
+      }
+      return {...result, state: pair.state, source: pair.approvalSource, screenBindingId};
+    }),
+    approvalResult: (claims, schoolId, id, requestId) => transaction(async (tx, config) => {
+      await schoolLock(tx, schoolId);
+      await administrator(tx, claims, schoolId);
+      const pair = await tx.npepPairing.findUnique({where: {id}});
+      if (!pair || !pair.approvalSnapshot || pair.schoolId !== schoolId || pair.approverId !== claims.accountId ||
+          pair.approvalRequestId !== requestId || !['ADMIN', 'CLASS_APPLY'].includes(pair.approvalSource)) fail(404, 'NOT_FOUND');
+      const {screenBindingId, administrativeClassId, bindingRevision} = pair.approvalSnapshot;
+      const [screen, native] = await Promise.all([
+        tx.classroomScreenBinding.findUnique({where: {id: screenBindingId},
+          include: {administrativeClass: {include: {term: true}}}}),
+        pair.deviceId ? tx.npepDevice.findUnique({where: {id: pair.deviceId}}) : null,
+      ]);
+      const room = screen?.administrativeClass;
+      const bindingCurrent = screen?.schoolId === schoolId && screen.isActive && room?.isActive &&
+        room.id === administrativeClassId && room.term?.status === 'ACTIVE' &&
+        screen.npepBindingRevision === bindingRevision && pair.serverInstanceId === config.serverInstanceId &&
+        pair.deploymentEpoch === config.deploymentEpoch;
+      const deviceCurrent = !!(bindingCurrent && native?.schoolId === schoolId && native.state === 'ACTIVE' &&
+        !expired(native.credentialExpiresAt) && native.screenBindingId === screenBindingId &&
+        native.administrativeClassId === administrativeClassId && native.bindingRevision === bindingRevision &&
+        native.serverInstanceId === config.serverInstanceId && native.deploymentEpoch === config.deploymentEpoch);
+      const state = pair.state === 'APPROVED' && expired(pair.expiresAt) ? 'EXPIRED' : pair.state;
+      return {pairingId: id, requestId, schoolId, screenBindingId, administrativeClassId, bindingRevision,
+        state, bindingCurrent: !!bindingCurrent, deviceCurrent, deviceId: pair.deviceId,
+        reportedAt: deviceCurrent ? native.lastReportedAt?.toISOString() ?? null : null};
     }),
     approve: (claims, schoolId, id, body) => transaction(async (tx, config) => {
       await schoolLock(tx, schoolId);
       await administrator(tx, claims, schoolId);
-      const currentBinding = await binding(tx, body.screenBindingId, schoolId);
+      const currentBinding = await binding(tx, body.screenBindingId, schoolId, body.expectedBindingRevision);
       await tx.$queryRaw`SELECT id FROM "NpepPairing" WHERE id = ${id}::uuid FOR UPDATE`;
       const pair = await tx.npepPairing.findUnique({where: {id}});
       if (!pair || (pair.schoolId && pair.schoolId !== schoolId)) fail(404, 'NOT_FOUND');
       if (pair.approvalSource === 'REPLACEMENT') fail(409, 'PAIRING_STATE_CONFLICT');
+      if (body.expectedBindingRevision !== undefined && !['ADMIN', 'CLASS_APPLY'].includes(pair.approvalSource))
+        fail(409, 'PAIRING_STATE_CONFLICT');
       pairValid(pair, config);
       if(pair.approvalSource==='CLASS_APPLY' && pair.state==='PENDING'){
         if(pair.approvalSnapshot.requestedBindingId!==currentBinding.id)fail(409,'BINDING_CHANGED');
+        if (body.expectedBindingRevision !== undefined &&
+          (pair.approvalSnapshot.requestedBindingRevision !== currentBinding.npepBindingRevision ||
+            pair.approvalSnapshot.requestedClassId !== currentBinding.administrativeClassId)) fail(409, 'BINDING_CHANGED');
         if(!await schoolManagementRepository.credential(tx,schoolId,currentBinding.administrativeClassId))fail(409,'MANAGEMENT_NOT_CONFIGURED');
       }
       if (pair.state !== 'PENDING') {

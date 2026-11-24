@@ -17,6 +17,8 @@ import {importLocalTeachers, publicLocalAccount} from "./localAccountService.js"
 import {importOrganization} from "./organizationAdminService.js";
 import {createClassroomScreenAccount} from "./classroomScreenService.js";
 import {importStaffConfiguration} from "./staffConfigurationImportService.js";
+import {assertDeployment, readDeployment} from "../domain/npep/deployment.js";
+import {NpepError} from "../domain/npep/wire.js";
 
 const SETUP_ID = "default";
 const SETUP_VERSION = 2;
@@ -137,7 +139,24 @@ export async function getInstanceSetupStatus() {
                 to_regclass('"SchoolTermActivation"') IS NOT NULL AND EXISTS (
                     SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('"TermScreenPlacement"')
                         AND attname = 'activationRequestId' AND NOT attisdropped AND attnum > 0
-                )) AS "desktopScreens"`]);
+                )) AS "desktopScreens",
+            (to_regclass('"NpepClassManagement"') IS NOT NULL AND to_regclass('"NpepManagementRequest"') IS NOT NULL AND
+                to_regclass('"NpepEquipmentPolicy"') IS NOT NULL AND to_regclass('"NpepEquipmentInventory"') IS NOT NULL AND
+                to_regclass('"NpepScreenPairingTicket"') IS NOT NULL AND to_regclass('"NpepDevice"') IS NOT NULL AND
+                to_regclass('"NpepDeployment"') IS NOT NULL AND to_regclass('"NpepFieldActionReceipt"') IS NOT NULL AND
+                EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('"ClassroomScreenBinding"')
+                    AND attname = 'npepPairingRevision' AND NOT attisdropped AND attnum > 0) AND
+                EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('"NpepPairing"')
+                    AND attname = 'approvalSource' AND NOT attisdropped AND attnum > 0)) AS "desktopDeviceConnections"`]);
+    let desktopDeviceConnections = false;
+    if (capabilities.desktopDeviceConnections) {
+        try {
+            await assertDeployment(prisma, readDeployment());
+            desktopDeviceConnections = true;
+        } catch (error) {
+            if (!(error instanceof NpepError)) throw error;
+        }
+    }
     const checks = runtimeChecks();
     const steps = [
         {id: "runtime", title: "服务与密钥", complete: checks.every((item) => item.ok || item.severity !== "ERROR")},
@@ -162,6 +181,7 @@ export async function getInstanceSetupStatus() {
         supportsDesktopStructure: capabilities.desktopStructure,
         supportsDesktopTeacherAllocation: capabilities.desktopTeachers,
         supportsDesktopScreenDutyHistory: capabilities.desktopScreens,
+        supportsDesktopDeviceConnections: desktopDeviceConnections,
         canStart: !snapshot.completed && checks.filter((item) => item.severity === "ERROR").every((item) => item.ok),
         checks,
         counts: snapshot.counts,

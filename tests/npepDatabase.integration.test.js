@@ -561,6 +561,72 @@ test('N1 real HTTP/PostgreSQL pairing, lifecycle fencing and recovery gate', {sk
   await verifyScreenPairingDatabase(t, {fixture, request, prisma, req, identity, activate, directory, origin});
   await verifyReplacementPairingDatabase(t, {fixture, request, prisma, req, identity, activate, open, sample});
   await verifyPairingBatchDatabase(t, {fixture, request, prisma, req, identity, activate});
+  await t.test('Desktop approval reads the original author and binding, with separate confirmation and reported states', async () => {
+    const f = await fixture();
+    const rear = await prisma.classroomScreenBinding.create({data: {schoolId: f.school.id,
+      administrativeClassId: f.workspace.id, name: '桌面后屏', tokenHash: hash(secret()), createdByAccountId: f.account.id}});
+    const front = await activate(f), frontSession = await open(front);
+    assert.equal((await request('/device/status', {auth: front.auth, body: sample(frontSession)})).status, 200);
+    const p = await pending(), root = `/schools/${f.school.id}`, desktop = root + '/management-connections';
+    const catalog = await request(desktop, {auth: f.admin});
+    assert.equal(catalog.status, 200);
+    assert.equal(catalog.data.term.id, f.term.id);
+    assert.equal(catalog.data.screens.find(row => row.id === rear.id).device, null);
+    assert.equal(catalog.data.screens.find(row => row.id === f.binding.id).device.id, front.deviceId);
+    const resolved = await request(desktop + '/resolve', {auth: f.admin, body: req({userCode: p.userCode})});
+    assert.equal(resolved.data.source, 'ADMIN');
+    assert.equal(resolved.data.screenBindingId, null);
+    const write = body => request(root + `/pairings/${p.pairingId}/approve`, {auth: f.admin, body});
+    const envelope = req({screenBindingId: rear.id, expectedBindingRevision: rear.npepBindingRevision, capabilities: ['device.status']});
+    assert.equal((await write({...envelope, expectedBindingRevision: rear.npepBindingRevision + 1})).error.code, 'BINDING_CHANGED');
+    const approval = await write(envelope);
+    assert.equal(approval.status, 200, approval.error?.code);
+    const resultPath = desktop + `/pairings/${p.pairingId}/approvals/${envelope.requestId}`;
+    const result = () => request(resultPath, {auth: f.admin});
+    const approved = (await result()).data;
+    assert.equal(approved.state, 'APPROVED');
+    assert.equal(approved.reportedAt, null);
+    assert.equal(approved.screenBindingId, rear.id);
+    const wrong = await fixture();
+    await prisma.schoolMember.create({data: {schoolId: f.school.id, accountId: wrong.account.id, role: 'ADMIN'}});
+    assert.equal((await request(resultPath, {auth: wrong.admin})).status, 404);
+    assert.equal((await request(resultPath.replace(envelope.requestId, randomUUID()), {auth: f.admin})).status, 404);
+    const credentials = req({...identity, approvalId: approval.data.approvalId, credentialId: randomUUID(), deviceSecret: secret()});
+    const confirmed = await request(`/pairings/${p.pairingId}/confirm`, {auth: p.auth, body: credentials});
+    assert.equal(confirmed.status, 201, confirmed.error?.code);
+    const withoutReport = (await result()).data;
+    assert.equal(withoutReport.state, 'ACTIVATED');
+    assert.equal(withoutReport.deviceId, confirmed.data.deviceId);
+    assert.equal(withoutReport.reportedAt, null, 'the front screen reported, but it is not this approval');
+    const linked = {auth: `npep1.${credentials.credentialId}.${credentials.deviceSecret}`};
+    const rearSession = await open(linked);
+    assert.equal((await request('/device/status', {auth: linked.auth, body: sample(rearSession)})).status, 200);
+    const received = (await result()).data;
+    assert.equal(received.bindingCurrent, true);
+    assert.equal(received.deviceCurrent, true);
+    assert.ok(received.reportedAt);
+    await prisma.accountSession.update({where: {id: f.session.id}, data: {revokedAt: new Date()}});
+    assert.equal((await result()).status, 401);
+  });
+  await t.test('Desktop class approval stops when the exact requested binding revision changes', async () => {
+    const f = await fixture();
+    const created = await request('/pairings/apply', {body: req({...identity, installationId: randomUUID(),
+      deviceName: '班级正常接入', appVersion: 'test', pairingSecret: secret(), requestedCapabilities: ['device.status'],
+      screenBindingId: f.binding.id})});
+    assert.equal(created.status, 201, created.error?.code);
+    const root = `/schools/${f.school.id}`;
+    const lookup = path => request(root + path, {auth: f.admin, body: req({userCode: created.data.userCode})});
+    const original = await lookup('/management-connections/resolve');
+    assert.equal(original.data.source, 'CLASS_APPLY');
+    assert.equal(original.data.screenBindingId, f.binding.id);
+    await prisma.classroomScreenBinding.update({where: {id: f.binding.id}, data: {npepBindingRevision: {increment: 1}}});
+    assert.equal((await lookup('/management-connections/resolve')).error.code, 'BINDING_CHANGED');
+    assert.equal((await lookup('/pairings/resolve')).status, 200, 'the legacy lookup contract is unchanged');
+    const write = await request(root + `/pairings/${created.data.pairingId}/approve`, {auth: f.admin,
+      body: req({screenBindingId: f.binding.id, expectedBindingRevision: f.binding.npepBindingRevision + 1, capabilities: ['device.status']})});
+    assert.equal(write.error.code, 'BINDING_CHANGED');
+    assert.equal((await prisma.npepPairing.findUniqueOrThrow({where: {id: created.data.pairingId}})).state, 'PENDING');
+  });
   await verifyNoiseScheduleRuntimeDatabase(t, {fixture,request,prisma,req,activate,open,identity,directory,origin});
   await t.test('external epoch blocks restored authorization rows and explicit recovery revokes them', async () => {
     const f = await fixture(), d = await activate(f);

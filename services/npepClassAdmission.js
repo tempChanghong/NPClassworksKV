@@ -50,7 +50,9 @@ export function createClassAdmission({transaction,schoolLock,binding,available,a
         state: direct ? 'APPROVED' : 'PENDING', approvalSource: source,
         approvalId: direct ? randomUUID() : null, preauthorizationRevision: password ? b.npepPairingRevision : null,
         screenCredentialVersion: password ? b.credentialVersion : null,
-        approvalSnapshot: password ? {...snapshot, managementRevision:credential.revision, ...target} : {requestedBindingId:b.id},
+        approvalSnapshot: password ? {...snapshot, managementRevision:credential.revision, ...target} : {
+          requestedBindingId: b.id, requestedClassId: b.administrativeClassId, requestedBindingRevision: b.npepBindingRevision,
+        },
       }});
       const action = replacement ? 'REPLACEMENT_REQUESTED' : direct ? 'CLASS_PASSWORD_PAIRING' : 'CLASS_PAIRING_REQUESTED';
       await audit(tx, action, pair.id, b.schoolId);
