@@ -25,7 +25,7 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
     app.use('/api/v2/npep', createNpepRouter({client: prisma, deployment: () => identity, rateLimits: false, diagnosticLog: () => {}}));
     const server = await new Promise(resolve => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
     t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await prisma.$disconnect(); });
-    async function request(path, auth, body, version = '0.16', actionSchema = 1) {
+    async function request(path, auth, body, version = '0.16', actionSchema = 1, website = false) {
       const requestId = body?.requestId ?? randomUUID();
       const response = await fetch(`http://127.0.0.1:${server.address().port}/api/v2/npep${path}`, {
         method: body ? 'POST' : 'GET', headers: {'Content-Type': 'application/json', 'X-NPEP-Version': version,
@@ -33,7 +33,8 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
           ...(actionSchema > 1 ? {'X-NPEP-Classroom-Action-Policy': '2'} : {}),
           ...(actionSchema >= 3 ? {'X-NPEP-Classroom-Action-Inheritance': '1'} : {}),
           ...(actionSchema >= 4 ? {'X-NPEP-Manual-Study-Policy': '1'} : {}),
-          ...(actionSchema === 5 ? {'X-NPEP-Manual-Recording-Policy': '1'} : {})},
+          ...(actionSchema === 5 ? {'X-NPEP-Manual-Recording-Policy': '1'} : {}),
+          ...(website ? {'X-NPEP-Website-Policy': '1'} : {})},
         ...(body ? {body: JSON.stringify(body)} : {}), signal: AbortSignal.timeout(10000),
       });
       const envelope = await response.json();
@@ -99,6 +100,68 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
         ...(actionPolicyReceipt === undefined ? {} : {actionPolicyReceipt})});
     const gradeKey = key('老师值班 U 盘');
     const gradeRules = rules(choice('VERIFY', 'USB'), choice('VERIFY', 'ANY'));
+
+    await t.test('website policy uses original term and binding, reports receipt without claiming Edge application', async () => {
+      const website = `/schools/${school.id}/website-policy`;
+      const scope = (scopeKind, scopeId) => ({termId: term.id, scopeKind, scopeId});
+      const classView = `${website}/scope/${term.id}/CLASS/${seven.id}`;
+      const gradeTarget = scope('GRADE', grade.id), classTarget = scope('CLASS', seven.id);
+      const preview = (target, blockedHosts, who = owner) => request(`${website}/preview`, who.token,
+        {requestId: randomUUID(), scope: target, blockedHosts});
+      const put = (target, blockedHosts, expectedVersion, requestId = randomUUID(), who = owner) => request(website, who.token,
+        {requestId, scope: target, blockedHosts, expectedVersion});
+      const get = async (screen, capable = true) => (await request('/device/school-management', screen.bearer,
+        undefined, '0.16', 1, capable)).data.websitePolicy;
+      const receive = (device, sequence, policyId, status = 'RECEIVED_NOT_APPLIED') => request('/device/school-management/receipt', device.bearer, {
+        requestId: randomUUID(), context: device.context, sequence, microphones: [], cameras: [], unlocked: false,
+        appliedRevision: 0, credentialRevision: 0, selectedMicrophoneId: null, selectedCameraId: null, error: null,
+        websitePolicyReceipt: {schemaVersion: 1, policyId, status}
+      });
+      assert.equal((await request(website, teacher.token)).status, 403);
+      assert.equal((await request(website, otherAdmin.token)).status, 403);
+      assert.equal((await request(website, owner.token)).data.term.id, term.id);
+      for (const invalid of ['*.douyin.com', 'https://douyin.com', 'douyin.com/abc', '127.0.0.1', 'localhost', 'http:']) {
+        assert.equal((await preview(gradeTarget, [invalid])).error.code, 'WEBSITE_POLICY_INVALID_HOSTS');
+      }
+      const proposal = await preview(gradeTarget, ['Douyin.com', 'douyin.com', '例子.测试']);
+      assert.equal(proposal.status, 200, JSON.stringify(proposal.error));
+      assert.deepEqual(proposal.data.afterHosts, ['douyin.com', 'xn--fsqu00a.xn--0zwm56d']);
+      const saved = await put(gradeTarget, proposal.data.afterHosts, proposal.data.version);
+      assert.equal(saved.status, 200, JSON.stringify(saved.error));
+      assert.equal(saved.data.changedClasses, 2);
+      assert.equal((await request(`${website}/receipts/${saved.data.requestId}`, admin.token)).status, 404);
+      assert.deepEqual((await request(`${website}/receipts/${saved.data.requestId}`, owner.token)).data, saved.data);
+      assert.equal(await get(front, false), undefined);
+      const before = await get(front);
+      assert.equal(before.termId, term.id);
+      assert.equal(before.classId, seven.id);
+      assert.equal(before.source, 'GRADE');
+      assert.deepEqual(before.blockedHosts, proposal.data.afterHosts);
+      assert.equal((await receive(front, 1, before.policyId, 'APPLIED')).status, 400);
+      assert.equal((await receive(front, 1, before.policyId)).status, 200);
+      let state = (await request(classView, owner.token)).data;
+      assert.equal(state.screens.find(screen => screen.bindingId === front.binding.id).status, 'RECEIVED_NOT_APPLIED');
+      assert.equal(state.screens.find(screen => screen.bindingId === rear.binding.id).status, 'AWAITING_DEVICE');
+      const old = await preview(gradeTarget, ['another.example']);
+      const disable = await preview(classTarget, []);
+      assert.equal((await put(classTarget, [], disable.data.version)).status, 200);
+      assert.equal((await put(gradeTarget, ['another.example'], old.data.version)).error.code, 'WEBSITE_POLICY_STALE');
+      assert.deepEqual((await get(front)).blockedHosts, []);
+      assert.deepEqual((await get(neighbor)).blockedHosts, before.blockedHosts);
+      const restore = await preview(classTarget, null);
+      assert.equal((await put(classTarget, null, restore.data.version)).status, 200);
+      const restored = await get(front);
+      assert.notEqual(restored.policyId, before.policyId, 'a previous receive cannot confirm the new publication');
+      assert.deepEqual(restored.blockedHosts, before.blockedHosts);
+      state = (await request(classView, owner.token)).data;
+      assert.equal(state.screens.every(screen => screen.status === 'AWAITING_DEVICE'), true);
+      await prisma.npepDevice.update({where: {id: front.row.id}, data: {bindingRevision: front.row.bindingRevision + 1}});
+      state = (await request(classView, owner.token)).data;
+      assert.equal(state.screens.find(screen => screen.bindingId === front.binding.id).status, 'NOT_PAIRED');
+      assert.equal(state.screens.find(screen => screen.bindingId === rear.binding.id).status, 'AWAITING_DEVICE');
+      await prisma.npepDevice.update({where: {id: front.row.id}, data: {bindingRevision: front.row.bindingRevision}});
+      await prisma.$executeRaw`DELETE FROM "NpepEquipmentInventory" WHERE "deviceId"=${front.row.id}::uuid`;
+    });
 
     await t.test('OWNER and ADMIN only, original school and active term paths', async () => {
       assert.equal((await request(path, owner.token)).data.term.id, term.id);

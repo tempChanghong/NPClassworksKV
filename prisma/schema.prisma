@@ -271,6 +271,14 @@ model School {
   staffPolicyReceipts SchoolStaffPolicyReceipt[]
   classSubjectRuleReceipts ClassSubjectRuleReceipt[]
   classroomActionState NpepClassroomActionState?
+  websitePolicyState   NpepWebsitePolicyState?
+}
+
+model NpepWebsitePolicyState {
+  schoolId String @id @db.VarChar(191)
+  revision BigInt
+  data     Json
+  school   School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
 }
 
 model NpepClassroomActionState {

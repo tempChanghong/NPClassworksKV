@@ -47,3 +47,8 @@ export function actionPolicyReceiptValid(row) {
   return (applied || row.revision === null && row.policyId === null) &&
     (row.error === null || typeof row.error === 'string' && /^[A-Z0-9_]{1,100}$/.test(row.error));
 }
+export function websitePolicyReceiptValid(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 3 &&
+    value.schemaVersion === 1 && typeof value.policyId === 'string' && /^[a-f0-9]{64}$/.test(value.policyId) &&
+    value.status === 'RECEIVED_NOT_APPLIED';
+}

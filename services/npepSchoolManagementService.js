@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {prepareFirstClassroomScreen} from './npepFirstClassroomScreen.js';
 import {fail, digest, UUID} from '../domain/npep/wire.js';
-import {actionPolicyReceiptValid, managementVerifier, managementRequestDigest, managementWriteValid, equipmentEndpointValid, equipmentWriteValid} from '../domain/npep/schoolManagement.js';
+import {actionPolicyReceiptValid, websitePolicyReceiptValid, managementVerifier, managementRequestDigest, managementWriteValid, equipmentEndpointValid, equipmentWriteValid} from '../domain/npep/schoolManagement.js';
 
 export const schoolManagementRepository = {
   async binding(tx, schoolId, id) {
@@ -28,7 +28,7 @@ export const schoolManagementRepository = {
   async saveInventory(tx, deviceId, data) { await tx.$executeRaw`INSERT INTO "NpepEquipmentInventory" ("deviceId",data) VALUES (${deviceId}::uuid,${JSON.stringify(data)}::jsonb) ON CONFLICT ("deviceId") DO UPDATE SET data=EXCLUDED.data`; },
 };
 
-export function createSchoolManagementService(base, repo=schoolManagementRepository, classroomPolicy=null) {
+export function createSchoolManagementService(base, repo=schoolManagementRepository, classroomPolicy=null, websitePolicy=null) {
   const admissionSettings = (row, binding) => ({
     configured:!!row, revision:row?.revision ?? 0, updatedAt:row?.updatedAt ?? null,
     enabled:binding.npepPairingEnabled, screenBindingId:binding.id, classId:binding.administrativeClassId,
@@ -73,10 +73,11 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
         await audit(tx,schoolId,claims.accountId,'CLASS_MANAGEMENT_UPDATED',b.id);return result;
       });
     },
-    devicePolicy: (auth, actionSchemaVersion = 1) => base.withRuntimeDevice(auth, async(tx,d) => ({
+    devicePolicy: (auth, actionSchemaVersion = 1, supportsWebsitePolicy = false) => base.withRuntimeDevice(auth, async(tx,d) => ({
       identity:{serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,deviceId:d.id,bindingRevision:d.bindingRevision,credentialGeneration:1},
       credential:await repo.credential(tx,d.schoolId,d.administrativeClassId), equipment:publicPolicy(await repo.equipment(tx,d.id)),
       actionPolicy:await classroomPolicy?.devicePolicy(tx,d,actionSchemaVersion),
+      ...(supportsWebsitePolicy ? {websitePolicy: await websitePolicy?.devicePolicy(tx, d)} : {}),
     })),
     equipment: (claims,schoolId,deviceId) => base.withRuntimeAdmin(claims,schoolId,deviceId,async(tx,d)=>({
       policy:publicPolicy(await repo.equipment(tx,d.id)),inventory:publicInventory(await repo.inventory(tx,d.id))})),
@@ -125,7 +126,7 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
       });
     },
     observe: (auth,body) => base.withRuntimeDevice(auth,async(tx,d)=>{
-      const keys=['requestId','context','sequence','microphones','cameras','unlocked','appliedRevision','credentialRevision','selectedMicrophoneId','selectedCameraId','error','supportsLocalMicrophoneChange','localMicrophoneOverride','actionPolicyReceipt'];
+      const keys=['requestId','context','sequence','microphones','cameras','unlocked','appliedRevision','credentialRevision','selectedMicrophoneId','selectedCameraId','error','supportsLocalMicrophoneChange','localMicrophoneOverride','actionPolicyReceipt','websitePolicyReceipt'];
       if(!body || Object.keys(body).some(k=>!keys.includes(k)) || !UUID.test(body.requestId ?? '') || !UUID.test(body.context?.sessionId ?? '') || !UUID.test(body.context?.runId ?? '') || !Number.isSafeInteger(body.context?.statusEpoch) || body.context.statusEpoch < 1 || Object.keys(body.context).some(k=>!['identity','sessionId','runId','statusEpoch'].includes(k)))fail(400,'INVALID_REQUEST');
       if(digest(body.context?.identity)!==digest({serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,deviceId:d.id,bindingRevision:d.bindingRevision,credentialGeneration:1}))fail(409,'SESSION_SUPERSEDED');
       const session=await tx.npepSessionReceipt.findUnique({where:{sessionId:body.context?.sessionId}});
@@ -138,6 +139,7 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
       if (Object.hasOwn(body,'localMicrophoneOverride') && (!equipmentEndpointValid(body.localMicrophoneOverride) ||
           (body.localMicrophoneOverride !== null && body.supportsLocalMicrophoneChange !== true))) fail(400,'INVALID_REQUEST');
       if (Object.hasOwn(body,'actionPolicyReceipt') && !actionPolicyReceiptValid(body.actionPolicyReceipt)) fail(400,'INVALID_REQUEST');
+      if (Object.hasOwn(body,'websitePolicyReceipt') && !websitePolicyReceiptValid(body.websitePolicyReceipt)) fail(400,'INVALID_REQUEST');
       if(body.error!==null && (typeof body.error!=='string'||!/^[_A-Z0-9]{1,100}$/.test(body.error)))fail(400,'INVALID_REQUEST');
       const policy=await repo.equipment(tx,d.id), old=await repo.inventory(tx,d.id), same=old?.context?.sessionId===body.context.sessionId;
       if(same && body.sequence<old.sequence)fail(409,'SEQUENCE_CONFLICT');
