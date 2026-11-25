@@ -82,10 +82,12 @@ GET `/history-usb` 按原学校列出仍有效、但原学期或范围已不能�
 
 `usbKeys` 最多 64 支，班级及年级登记范围各 32 支。下发仅含钥匙编号、实物标识摘要和随机凭证摘要。Console 物理介质根目录的 `NPEduTools.classroom-key.json` 含 `schemaVersion: 1`、`keyId` 及 32 字节随机值的无填充 base64url `secret`。数据接口仅接收摘要。撤销后原编号不可重新启用，找回时须用同校原盘凭证证明后显式换发。
 
-`/device/school-management/receipt` 可在原设备、原会话及递增的序号下附 `actionPolicyReceipt`，包含实际接收的策略 `schemaVersion`（1、2、3 或 4）、已应用的 `revision` 与 `policyId`、`error`。没有已应用版本时两个值均为 `null`。逐屏核对使用当前会话中的回执、该班最新生效修订及策略编号。明确配置的课堂模式至少需要 v2 回执，明确配置的手动自习需要 v4。设备回执确认策略已应用，具体课堂动作由教室端判定。
+`/device/school-management/receipt` 可在原设备、原会话及递增的序号下附 `actionPolicyReceipt`，包含实际接收的策略 `schemaVersion`（1 至 5）、已应用的 `revision` 与 `policyId`、`error`。没有已应用版本时两个值均为 `null`。逐屏核对使用当前会话中的回执、该班最新生效修订及策略编号。明确配置的课堂模式至少需要 v2 回执，手动自习需要 v4，手动录课需要 v5。设备回执确认策略已应用，具体课堂动作由教室端判定。
 
 班级可送 `classActionOverrides` 逐项预览并发布。需要列出该版本支持的项目，`null` 跟随年级，`{rule}` 为班级自定，支持沿用教室原行为的项目可用 `{rule:null}`。既有整套班级设置中的三项仍逐项视为本班自定。旧管理端可查看其不能编辑的范围。
 
 教室端可同时发送 `X-NPEP-Classroom-Action-Policy: 2` 和 `X-NPEP-Classroom-Action-Inheritance: 1` 协商 v3，单独发 `X-NPEP-Classroom-Action-Policy: 3` 也可。v3 的有效 `actions` 总有三项，未设规则的值为 `null`。可无损表示的 v1/v2 策略沿用原编号。旧版无法表示某一停场或退出项沿用原行为时，该项在兼容投影中暂为 `DENY`，并使用不同策略编号。完整策略的应用以满足所需版本和实际策略编号的当前回执为准，v3 回报接收的版本为 3。
 
 在原 v3 请求头之外追加 `X-NPEP-Manual-Study-Policy: 1` 协商 v4，`actions` 新增 `startManualStudy`。这是发起手动自习的规则，支持原有验证因素。以前的班级记录保留已有三项，第四项跟随年级。第四项的本班自定同样可用 `{rule:null}` 沿用教室原行为。旧 Host 继续接收原三项的策略投影和适用钥匙。第四项实际需要 U 盘时，新 Host 使用同一适用范围，旧投影的编号和钥匙列表保持。第四项沿用原行为时，v4 保留旧版可表达的策略编号。
+
+在 v4 请求头之外追加 `X-NPEP-Manual-Recording-Policy: 1` 协商 v5，`actions` 新增 `startManualRecording`。发起手动录课使用已有的验证因素。原班级记录保留各项设置，新项默认跟随年级，也可用 `{rule:null}` 固定沿用教室端原行为。v1–v4 Host 继续按自身支持范围接收策略和适用钥匙。手动录课沿用原行为时，v5 保留 v4 可表达的策略编号。

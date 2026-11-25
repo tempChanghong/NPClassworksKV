@@ -32,7 +32,8 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
           'X-Request-Id': requestId, Authorization: `Bearer ${auth}`,
           ...(actionSchema > 1 ? {'X-NPEP-Classroom-Action-Policy': '2'} : {}),
           ...(actionSchema >= 3 ? {'X-NPEP-Classroom-Action-Inheritance': '1'} : {}),
-          ...(actionSchema === 4 ? {'X-NPEP-Manual-Study-Policy': '1'} : {})},
+          ...(actionSchema >= 4 ? {'X-NPEP-Manual-Study-Policy': '1'} : {}),
+          ...(actionSchema === 5 ? {'X-NPEP-Manual-Recording-Policy': '1'} : {})},
         ...(body ? {body: JSON.stringify(body)} : {}), signal: AbortSignal.timeout(10000),
       });
       const envelope = await response.json();
@@ -331,6 +332,59 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
       assert.deepEqual((await getPolicy(rear, 4)).actions.startManualStudy, choice('DENY'));
       await publish(change('CLASS', eight.id, 'SET_POLICY'));
       await publish(gradeChange({...gradeRules, switchClassroomMode: null, startManualStudy: null}));
+    });
+
+    await t.test('grade permits manual recording, one class requires its existing password, and older receipts cannot confirm it', async () => {
+      const v5 = (route, body) => request(route, owner.token, body, '0.16', 5);
+      const recording = choice('ALLOW');
+      const oldPolicy = await getPolicy(rear, 4);
+      assert.equal((await getPolicy(rear, 5)).policyId, oldPolicy.policyId);
+      const gradeChange = rule => change('GRADE', grade.id, 'SET_POLICY',
+        {actions: {...gradeRules, switchClassroomMode: null, startManualStudy: null, startManualRecording: rule}});
+      const follow = {stopScheduledMonitoring: null, exitBackground: null, switchClassroomMode: null, startManualStudy: null, startManualRecording: null};
+      const classChange = overrides => ({...change('CLASS', seven.id, 'SET_POLICY'), classActionOverrides: overrides});
+      const verify = classChange({...follow, startManualRecording: {rule: choice('VERIFY', 'CLASS_PASSWORD')}});
+      const previewV5 = draft => v5(path + '/preview', {requestId: randomUUID(), change: draft});
+      async function publish(draft) {
+        const shown = await previewV5(draft);
+        assert.equal(shown.data?.canApply, true, JSON.stringify(shown.error ?? shown.data?.issues));
+        const applied = await v5(path, {requestId: randomUUID(), expectedVersion: shown.data.version, change: draft});
+        assert.equal(applied.status, 200, JSON.stringify(applied.error));
+      }
+      await publish(gradeChange(recording));
+      const blocked = (await previewV5(verify)).data;
+      assert.equal(blocked.canApply, false);
+      assert.deepEqual(blocked.issues.map(issue => issue.action), ['startManualRecording']);
+      const management = `/schools/${school.id}/class-management/${rear.binding.id}`;
+      const credential = (await request(management, owner.token)).data;
+      assert.equal((await request(management, owner.token, {requestId: randomUUID(), expectedRevision: credential.revision,
+        enabled: false, secret: randomBytes(24).toString('base64url')})).status, 200);
+      await publish(verify);
+      const oldHost = await getPolicy(rear, 4), newHost = await getPolicy(rear, 5), second = await getPolicy(neighbor, 5);
+      assert.equal(oldHost.policyId, oldPolicy.policyId);
+      assert.deepEqual(oldHost.usbKeys, oldPolicy.usbKeys);
+      assert.equal(Object.hasOwn(oldHost.actions, 'startManualRecording'), false);
+      assert.equal(newHost.source, 'CLASS');
+      assert.deepEqual(newHost.actions.startManualRecording, choice('VERIFY', 'CLASS_PASSWORD'));
+      assert.deepEqual(second.actions.startManualRecording, recording);
+      assert.equal(second.source, 'GRADE');
+      const ack = ({schemaVersion, revision, policyId}) => ({schemaVersion, revision, policyId, error: null});
+      assert.equal((await observe(rear, 6, ack(oldHost))).status, 200);
+      const roomPath = scopeUrl('CLASS', seven.id);
+      const screen = scope => scope.screens.find(candidate => candidate.bindingId === rear.binding.id);
+      const view = (await v5(roomPath)).data;
+      assert.equal(view.rooms[0].before.minimumReceiptSchema, 5);
+      assert.equal(view.rooms[0].before.policyId, newHost.policyId);
+      assert.notEqual(screen(view).observed.policyId, newHost.policyId);
+      assert.equal((await observe(rear, 7, ack(newHost))).status, 200);
+      assert.deepEqual(screen((await v5(roomPath)).data).observed, ack(newHost));
+      const old = (await request(roomPath, owner.token, undefined, '0.16', 4)).data;
+      assert.equal(screen(old).observed, null);
+      assert.equal((await request(path + '/preview', owner.token, {requestId: randomUUID(),
+        change: change('CLASS', seven.id, 'SET_POLICY')}, '0.16', 4)).error.code, 'ACTION_POLICY_CLIENT_UPGRADE_REQUIRED');
+      await publish(classChange(follow));
+      await publish(gradeChange(null));
+      await prisma.npepClassManagement.delete({where: {schoolId_classId: {schoolId: school.id, classId: seven.id}}});
     });
 
     await t.test('revoke the last key with an explicit warning and only reissue confirmed same-school revoked media', async () => {
