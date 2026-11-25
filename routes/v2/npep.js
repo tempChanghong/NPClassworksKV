@@ -193,9 +193,10 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   router.get(websitePolicyPath, admin, noQuery, send(req => websitePolicy.catalog(req.npepClaims, req.params.schoolId)));
   router.get(`${websitePolicyPath}/scope/:termId/:scopeKind/:scopeId`, admin, noQuery, send(req => {
     const {schoolId, termId, scopeKind, scopeId} = req.params;
-    return websitePolicy.scope(req.npepClaims, schoolId, {termId, scopeKind, scopeId});
+    return websitePolicy.scope(req.npepClaims, schoolId, {termId, scopeKind, scopeId}, req.get('X-NPEP-Website-Policy-Automation') === '1');
   }));
-  router.post(`${websitePolicyPath}/preview`, admin, noQuery, send(req => websitePolicy.preview(req.npepClaims, req.params.schoolId, req.body)));
+  router.post(`${websitePolicyPath}/preview`, admin, noQuery, send(req => websitePolicy.preview(req.npepClaims, req.params.schoolId, req.body,
+    req.get('X-NPEP-Website-Policy-Automation') === '1')));
   router.post(websitePolicyPath, admin, noQuery, send(req => websitePolicy.apply(req.npepClaims, req.params.schoolId, req.body)));
   router.get(`${websitePolicyPath}/receipts/:requestId`, admin, noQuery, send(req => websitePolicy.receipt(req.npepClaims, req.params.schoolId, req.params.requestId)));
   router.post('/schools/:schoolId/classes/:classId/first-screen',admin,noQuery,
@@ -215,7 +216,9 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   router.get('/device/school-management',noQuery,send(async req=>{
     const auth=deviceAuth(req);
     await deviceRate(auth,'school-management',30,60);
-    return schoolManagement.devicePolicy(auth, actionPolicySchema(req), req.get('X-NPEP-Website-Policy') === '1');
+    const website = req.get('X-NPEP-Website-Policy') === '1';
+    return schoolManagement.devicePolicy(auth, actionPolicySchema(req), website ?
+      req.get('X-NPEP-Website-Policy-Automation') === '1' ? 2 : 1 : 0);
   }));
   router.post('/device/school-management/receipt',noQuery,send(async req=>{const auth=deviceAuth(req);await deviceRate(auth,'school-management-receipts',30,60);return schoolManagement.observe(auth,req.body);}));
   const noiseBody = name => (req, _res, next) => next(validateNoise(name, req.body) ? undefined : new NpepError(400, 'INVALID_REQUEST'));

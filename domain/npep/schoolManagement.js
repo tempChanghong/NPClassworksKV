@@ -49,6 +49,7 @@ export function actionPolicyReceiptValid(row) {
 }
 export function websitePolicyReceiptValid(value) {
   return value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 3 &&
-    value.schemaVersion === 1 && typeof value.policyId === 'string' && /^[a-f0-9]{64}$/.test(value.policyId) &&
-    value.status === 'RECEIVED_NOT_APPLIED';
+    typeof value.policyId === 'string' && /^[a-f0-9]{64}$/.test(value.policyId) &&
+    (value.schemaVersion === 1 ? value.status === 'RECEIVED_NOT_APPLIED' : value.schemaVersion === 2 &&
+      ['RECEIVED_NOT_APPLIED', 'WRITTEN_PENDING', 'CLEARED_PENDING', 'EDGE_CONFIRMED', 'CONFLICT', 'FAILED'].includes(value.status));
 }

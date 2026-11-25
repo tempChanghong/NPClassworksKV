@@ -73,7 +73,7 @@ function projectScope(catalog, scope) {
   return {target, rooms: catalog.rooms.filter(room => (grade ? room.gradeId : room.id) === target.id)};
 }
 
-async function screenEvidence(tx, config, schoolId, classIds, currentPolicies) {
+async function screenEvidence(tx, config, schoolId, classIds, currentPolicies, includeAutomation) {
   if (!classIds.length) return [];
   const bindings = await tx.classroomScreenBinding.findMany({where: {schoolId, administrativeClassId: {in: classIds}, isActive: true},
     orderBy: [{administrativeClassId: 'asc'}, {name: 'asc'}, {id: 'asc'}],
@@ -101,18 +101,21 @@ async function screenEvidence(tx, config, schoolId, classIds, currentPolicies) {
     const identity = observed?.context?.identity;
     const age = now - Date.parse(observed?.receivedAt);
     const current = device && identity?.deviceId === device.id && identity.bindingRevision === device.bindingRevision &&
-      identity.serverInstanceId === config.serverInstanceId && identity.deploymentEpoch === config.deploymentEpoch &&
+      identity.serverInstanceId === config.serverInstanceId && identity.deploymentEpoch === config.deploymentEpoch && identity.credentialGeneration === 1 &&
       observed.context.sessionId === device.sessionId && observed.context.statusEpoch === device.statusEpoch && age >= 0 && age < 90000;
     const desired = currentPolicies.get(binding.administrativeClassId);
     const receipt = observed?.websitePolicyReceipt;
-    const received = current && websitePolicyReceiptValid(receipt) && receipt.policyId === desired?.policyId;
+    const received = current && websitePolicyReceiptValid(receipt) && receipt.policyId === desired?.policyId &&
+      (receipt.status !== 'EDGE_CONFIRMED' && receipt.status !== 'WRITTEN_PENDING' || desired.blockedHosts.length > 0) &&
+      (receipt.status !== 'CLEARED_PENDING' || desired.blockedHosts.length === 0);
     return {classId: binding.administrativeClassId, bindingId: binding.id, bindingName: binding.name,
       bindingRevision: binding.npepBindingRevision, deviceId: device?.id ?? null, deviceName: device?.deviceName ?? null,
-      status: received ? receipt.status : device ? 'AWAITING_DEVICE' : 'NOT_PAIRED', receivedAt: received ? observed.receivedAt : null};
+      status: received ? (includeAutomation ? receipt.status : 'RECEIVED_NOT_APPLIED') : device ? 'AWAITING_DEVICE' : 'NOT_PAIRED',
+      receivedAt: received ? observed.receivedAt : null};
   });
 }
 
-async function snapshot(tx, config, schoolId, scope, state, replacement) {
+async function snapshot(tx, config, schoolId, scope, state, replacement, includeAutomation = false) {
   const {target, rooms} = projectScope(await directory(tx, schoolId), scope);
   const saved = state.rules.find(rule => inScope(rule, scope));
   const beforeHosts = saved?.blockedHosts ?? null;
@@ -123,7 +126,8 @@ async function snapshot(tx, config, schoolId, scope, state, replacement) {
   const rows = rooms.map(room => ({id: room.id, name: room.name, code: room.code,
     before: effectiveWebsitePolicy(schoolId, room, state.rules, state.revision),
     after: effectiveWebsitePolicy(schoolId, room, next, canApply ? state.revision + 1 : state.revision)}));
-  const screens = await screenEvidence(tx, config, schoolId, rooms.map(room => room.id), new Map(rows.map(room => [room.id, room.before])));
+  const screens = await screenEvidence(tx, config, schoolId, rooms.map(room => room.id),
+    new Map(rows.map(room => [room.id, room.before])), includeAutomation);
   const version = digest({schoolId, scope, revision: state.revision, beforeHosts, afterHosts, rows,
     bindings: screens.map(({bindingId, bindingRevision, deviceId}) => ({bindingId, bindingRevision, deviceId}))});
   return {next, result: {schoolId, ...scope, scopeName: target.name, beforeHosts, afterHosts, rows, screens, canApply, version}};
@@ -144,11 +148,11 @@ export function createWebsitePolicyService(base) {
   });
   return {
     catalog: (claims, schoolId) => admin(claims, schoolId, async tx => ({schoolId, ...await directory(tx, schoolId)})),
-    scope: (claims, schoolId, scope) => admin(claims, schoolId, async (tx, config) =>
-      (await snapshot(tx, config, schoolId, scope, await readState(tx, schoolId))).result),
-    preview: (claims, schoolId, body) => admin(claims, schoolId, async (tx, config) => {
+    scope: (claims, schoolId, scope, includeAutomation) => admin(claims, schoolId, async (tx, config) =>
+      (await snapshot(tx, config, schoolId, scope, await readState(tx, schoolId), undefined, includeAutomation)).result),
+    preview: (claims, schoolId, body, includeAutomation) => admin(claims, schoolId, async (tx, config) => {
       const hosts = parseChange(body, false);
-      return (await snapshot(tx, config, schoolId, body.scope, await readState(tx, schoolId), hosts)).result;
+      return (await snapshot(tx, config, schoolId, body.scope, await readState(tx, schoolId), hosts, includeAutomation)).result;
     }),
     apply: (claims, schoolId, body) => admin(claims, schoolId, async (tx, config) => {
       const hosts = parseChange(body, true);
@@ -180,14 +184,14 @@ export function createWebsitePolicyService(base) {
       if (row?.kind !== kind || row.actorId !== claims.accountId) fail(404, 'WEBSITE_POLICY_RECEIPT_NOT_FOUND');
       return row.result;
     }),
-    async devicePolicy(tx, device) {
+    async devicePolicy(tx, device, schemaVersion) {
       if (!await available(tx)) return undefined;
       const room = await tx.workspace.findFirst({where: {id: device.administrativeClassId, type: 'ADMIN_CLASS', isActive: true,
         term: {schoolId: device.schoolId, status: 'ACTIVE'}}, select: {id: true, termId: true, gradeId: true, grade: {select: {termId: true}}}});
       if (!room) fail(409, 'BINDING_CHANGED');
       if (room.grade?.termId !== room.termId) room.gradeId = null;
       const state = await readState(tx, device.schoolId);
-      return effectiveWebsitePolicy(device.schoolId, room, state.rules, state.revision);
+      return {...effectiveWebsitePolicy(device.schoolId, room, state.rules, state.revision), schemaVersion};
     },
   };
 }

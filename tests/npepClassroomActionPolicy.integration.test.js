@@ -34,7 +34,8 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
           ...(actionSchema >= 3 ? {'X-NPEP-Classroom-Action-Inheritance': '1'} : {}),
           ...(actionSchema >= 4 ? {'X-NPEP-Manual-Study-Policy': '1'} : {}),
           ...(actionSchema === 5 ? {'X-NPEP-Manual-Recording-Policy': '1'} : {}),
-          ...(website ? {'X-NPEP-Website-Policy': '1'} : {})},
+          ...(website ? {'X-NPEP-Website-Policy': '1'} : {}),
+          ...(website === 2 ? {'X-NPEP-Website-Policy-Automation': '1'} : {})},
         ...(body ? {body: JSON.stringify(body)} : {}), signal: AbortSignal.timeout(10000),
       });
       const envelope = await response.json();
@@ -112,11 +113,13 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
         {requestId, scope: target, blockedHosts, expectedVersion});
       const get = async (screen, capable = true) => (await request('/device/school-management', screen.bearer,
         undefined, '0.16', 1, capable)).data.websitePolicy;
-      const receive = (device, sequence, policyId, status = 'RECEIVED_NOT_APPLIED') => request('/device/school-management/receipt', device.bearer, {
+      const receive = (device, sequence, policyId, status = 'RECEIVED_NOT_APPLIED', schemaVersion = 1) => request('/device/school-management/receipt', device.bearer, {
         requestId: randomUUID(), context: device.context, sequence, microphones: [], cameras: [], unlocked: false,
         appliedRevision: 0, credentialRevision: 0, selectedMicrophoneId: null, selectedCameraId: null, error: null,
-        websitePolicyReceipt: {schemaVersion: 1, policyId, status}
+        websitePolicyReceipt: {schemaVersion, policyId, status}
       });
+      const liveScreen = async (id, automation) => (await request(classView, owner.token, undefined, '0.16', 1, automation ? 2 : false))
+        .data.screens.find(screen => screen.bindingId === id);
       assert.equal((await request(website, teacher.token)).status, 403);
       assert.equal((await request(website, otherAdmin.token)).status, 403);
       assert.equal((await request(website, owner.token)).data.term.id, term.id);
@@ -136,17 +139,31 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
       assert.equal(before.termId, term.id);
       assert.equal(before.classId, seven.id);
       assert.equal(before.source, 'GRADE');
+      assert.equal(before.schemaVersion, 1);
+      assert.deepEqual(await get(front, 2), {...before, schemaVersion: 2});
       assert.deepEqual(before.blockedHosts, proposal.data.afterHosts);
       assert.equal((await receive(front, 1, before.policyId, 'APPLIED')).status, 400);
       assert.equal((await receive(front, 1, before.policyId)).status, 200);
       let state = (await request(classView, owner.token)).data;
       assert.equal(state.screens.find(screen => screen.bindingId === front.binding.id).status, 'RECEIVED_NOT_APPLIED');
       assert.equal(state.screens.find(screen => screen.bindingId === rear.binding.id).status, 'AWAITING_DEVICE');
+      assert.equal((await receive(front, 2, before.policyId, 'WRITTEN_PENDING', 2)).status, 200);
+      assert.equal((await liveScreen(front.binding.id, true)).status, 'WRITTEN_PENDING');
+      assert.equal((await receive(front, 3, before.policyId, 'EDGE_CONFIRMED', 2)).status, 200);
+      assert.equal((await liveScreen(front.binding.id, true)).status, 'EDGE_CONFIRMED');
+      assert.equal((await liveScreen(front.binding.id, false)).status, 'RECEIVED_NOT_APPLIED');
+      assert.equal((await liveScreen(rear.binding.id, true)).status, 'AWAITING_DEVICE');
       const old = await preview(gradeTarget, ['another.example']);
       const disable = await preview(classTarget, []);
       assert.equal((await put(classTarget, [], disable.data.version)).status, 200);
       assert.equal((await put(gradeTarget, ['another.example'], old.data.version)).error.code, 'WEBSITE_POLICY_STALE');
       assert.deepEqual((await get(front)).blockedHosts, []);
+      const cleared = await get(front, 2);
+      assert.equal((await liveScreen(front.binding.id, true)).status, 'AWAITING_DEVICE');
+      assert.equal((await receive(front, 4, cleared.policyId, 'EDGE_CONFIRMED', 2)).status, 200);
+      assert.equal((await liveScreen(front.binding.id, true)).status, 'AWAITING_DEVICE');
+      assert.equal((await receive(front, 5, cleared.policyId, 'CLEARED_PENDING', 2)).status, 200);
+      assert.equal((await liveScreen(front.binding.id, true)).status, 'CLEARED_PENDING');
       assert.deepEqual((await get(neighbor)).blockedHosts, before.blockedHosts);
       const restore = await preview(classTarget, null);
       assert.equal((await put(classTarget, null, restore.data.version)).status, 200);
