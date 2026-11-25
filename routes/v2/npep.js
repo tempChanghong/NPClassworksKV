@@ -172,7 +172,8 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   const actionPolicyPath = '/schools/:schoolId/classroom-action-policy';
   const actionPolicySchema = req => {
     const schema = req.get('X-NPEP-Classroom-Action-Policy');
-    if (schema === '3' || schema === '2' && req.get('X-NPEP-Classroom-Action-Inheritance') === '1') return 3;
+    if (schema === '3' || schema === '2' && req.get('X-NPEP-Classroom-Action-Inheritance') === '1')
+      return req.get('X-NPEP-Manual-Study-Policy') === '1' ? 4 : 3;
     return schema === '2' ? 2 : 1;
   };
   router.get(actionPolicyPath, admin, noQuery, send(req => classroomPolicy.catalog(req.npepClaims, req.params.schoolId)));
