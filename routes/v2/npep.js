@@ -190,14 +190,16 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   router.post(actionPolicyPath, admin, noQuery, send(req => classroomPolicy.apply(req.npepClaims, req.params.schoolId, req.body, actionPolicySchema(req))));
   router.get(`${actionPolicyPath}/receipts/:receiptId`, admin, noQuery, send(req => classroomPolicy.receipt(req.npepClaims, req.params.schoolId, req.params.receiptId)));
   const websitePolicyPath = '/schools/:schoolId/website-policy';
+  const websiteTiming = req => req.get('X-NPEP-Website-Policy-Timing') === '1';
   router.get(websitePolicyPath, admin, noQuery, send(req => websitePolicy.catalog(req.npepClaims, req.params.schoolId)));
   router.get(`${websitePolicyPath}/scope/:termId/:scopeKind/:scopeId`, admin, noQuery, send(req => {
     const {schoolId, termId, scopeKind, scopeId} = req.params;
-    return websitePolicy.scope(req.npepClaims, schoolId, {termId, scopeKind, scopeId}, req.get('X-NPEP-Website-Policy-Automation') === '1');
+    return websitePolicy.scope(req.npepClaims, schoolId, {termId, scopeKind, scopeId},
+      req.get('X-NPEP-Website-Policy-Automation') === '1', websiteTiming(req));
   }));
   router.post(`${websitePolicyPath}/preview`, admin, noQuery, send(req => websitePolicy.preview(req.npepClaims, req.params.schoolId, req.body,
-    req.get('X-NPEP-Website-Policy-Automation') === '1')));
-  router.post(websitePolicyPath, admin, noQuery, send(req => websitePolicy.apply(req.npepClaims, req.params.schoolId, req.body)));
+    req.get('X-NPEP-Website-Policy-Automation') === '1', websiteTiming(req))));
+  router.post(websitePolicyPath, admin, noQuery, send(req => websitePolicy.apply(req.npepClaims, req.params.schoolId, req.body, websiteTiming(req))));
   router.get(`${websitePolicyPath}/receipts/:requestId`, admin, noQuery, send(req => websitePolicy.receipt(req.npepClaims, req.params.schoolId, req.params.requestId)));
   router.post('/schools/:schoolId/classes/:classId/first-screen',admin,noQuery,
     send(req=>schoolManagement.prepareFirstScreen(req.npepClaims,req.params.schoolId,req.params.classId,req.body)));
@@ -217,8 +219,8 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
     const auth=deviceAuth(req);
     await deviceRate(auth,'school-management',30,60);
     const website = req.get('X-NPEP-Website-Policy') === '1';
-    return schoolManagement.devicePolicy(auth, actionPolicySchema(req), website ?
-      req.get('X-NPEP-Website-Policy-Automation') === '1' ? 2 : 1 : 0);
+    const automation = req.get('X-NPEP-Website-Policy-Automation') === '1';
+    return schoolManagement.devicePolicy(auth, actionPolicySchema(req), website ? automation ? websiteTiming(req) ? 3 : 2 : 1 : 0);
   }));
   router.post('/device/school-management/receipt',noQuery,send(async req=>{const auth=deviceAuth(req);await deviceRate(auth,'school-management-receipts',30,60);return schoolManagement.observe(auth,req.body);}));
   const noiseBody = name => (req, _res, next) => next(validateNoise(name, req.body) ? undefined : new NpepError(400, 'INVALID_REQUEST'));

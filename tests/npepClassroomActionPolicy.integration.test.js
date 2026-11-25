@@ -35,7 +35,8 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
           ...(actionSchema >= 4 ? {'X-NPEP-Manual-Study-Policy': '1'} : {}),
           ...(actionSchema === 5 ? {'X-NPEP-Manual-Recording-Policy': '1'} : {}),
           ...(website ? {'X-NPEP-Website-Policy': '1'} : {}),
-          ...(website === 2 ? {'X-NPEP-Website-Policy-Automation': '1'} : {})},
+          ...(website >= 2 ? {'X-NPEP-Website-Policy-Automation': '1'} : {}),
+          ...(website === 3 ? {'X-NPEP-Website-Policy-Timing': '1'} : {})},
         ...(body ? {body: JSON.stringify(body)} : {}), signal: AbortSignal.timeout(10000),
       });
       const envelope = await response.json();
@@ -177,6 +178,51 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
       assert.equal(state.screens.find(screen => screen.bindingId === front.binding.id).status, 'NOT_PAIRED');
       assert.equal(state.screens.find(screen => screen.bindingId === rear.binding.id).status, 'AWAITING_DEVICE');
       await prisma.npepDevice.update({where: {id: front.row.id}, data: {bindingRevision: front.row.bindingRevision}});
+      const timedDraft = {rules: [{host: 'Douyin.com', period: 'AFTER_SCHOOL|LESSON'}], unavailableBehavior: 'ALLOW'};
+      const timing = (url, body, who = owner) => request(url, who.token, body, '0.16', 1, 3);
+      const v3Preview = draft => timing(`${website}/preview`, {requestId: randomUUID(), scope: classTarget, draft});
+      assert.equal((await v3Preview({rules: [{host: 'douyin.com', period: 'ALWAYS|BREAK'}], unavailableBehavior: 'BLOCK'})).status, 400);
+      assert.equal((await v3Preview({rules: [{host: 'douyin.com', period: 'LESSON|LESSON'}], unavailableBehavior: 'BLOCK'})).status, 400);
+      const plan = (await v3Preview(timedDraft)).data;
+      assert.equal(plan.timingSupported, true);
+      assert.deepEqual(plan.afterDraft, {rules: [{host: 'douyin.com', period: 'LESSON|AFTER_SCHOOL'}], unavailableBehavior: 'ALLOW'});
+      const write = {requestId: randomUUID(), scope: classTarget, draft: timedDraft, expectedVersion: plan.version};
+      const timedReceipt = await timing(website, write);
+      assert.equal(timedReceipt.status, 200, JSON.stringify(timedReceipt.error));
+      assert.equal(timedReceipt.data.changedClasses, 1);
+      assert.deepEqual((await timing(website, write)).data, timedReceipt.data);
+      assert.equal((await request(classView, owner.token)).error.code, 'WEBSITE_POLICY_TIMING_UPGRADE_REQUIRED');
+      assert.equal((await put(classTarget, [], plan.version)).error.code, 'WEBSITE_POLICY_TIMING_UPGRADE_REQUIRED');
+      const schedule = await get(front, 3);
+      assert.equal(schedule.schemaVersion, 3);
+      assert.equal(schedule.revision, timedReceipt.data.revision);
+      assert.deepEqual(schedule.rules, plan.afterDraft.rules);
+      assert.deepEqual((await get(front, 2)).blockedHosts, []);
+      assert.deepEqual((await get(neighbor, 3)).blockedHosts, before.blockedHosts);
+      assert.equal((await receive(front, 6, schedule.policyId, 'CLEARED_PENDING', 2)).status, 200);
+      const timedScreen = async () => (await timing(classView)).data.screens.find(row => row.bindingId === front.binding.id);
+      assert.equal((await timedScreen()).status, 'TIMING_UPDATE_REQUIRED');
+      const observeTimed = (sequence, status, schedulePhase, phaseHeld = false) => request('/device/school-management/receipt', front.bearer, {
+        requestId: randomUUID(), context: front.context, sequence, microphones: [], cameras: [], unlocked: false,
+        appliedRevision: 0, credentialRevision: 0, selectedMicrophoneId: null, selectedCameraId: null, error: null,
+        websitePolicyReceipt: {schemaVersion: 3, policyId: schedule.policyId, status, schedulePhase, ...(phaseHeld ? {phaseHeld} : {})}
+      });
+      assert.equal((await observeTimed(7, 'EDGE_CONFIRMED', 'BREAK')).status, 200);
+      assert.equal((await timedScreen()).status, 'AWAITING_DEVICE');
+      assert.equal((await observeTimed(8, 'EDGE_CONFIRMED', 'LESSON')).status, 200);
+      assert.equal((await timedScreen()).status, 'EDGE_CONFIRMED');
+      assert.equal((await observeTimed(9, 'EDGE_CONFIRMED', 'LESSON', true)).status, 200);
+      assert.equal((await timedScreen()).phaseHeld, true);
+      assert.equal((await observeTimed(10, 'CLEARED_PENDING', 'UNAVAILABLE', true)).status, 400);
+      assert.equal((await observeTimed(10, 'CLEARED_PENDING', 'BREAK')).status, 200);
+      assert.equal((await observeTimed(9, 'EDGE_CONFIRMED', 'LESSON', true)).error.code, 'SEQUENCE_CONFLICT');
+      assert.equal((await timedScreen()).schedulePhase, 'BREAK');
+      assert.equal((await timedScreen()).phaseHeld, undefined);
+      assert.equal((await observeTimed(11, 'CLEARED_PENDING', 'NO_ACTIVE_PERIOD')).status, 200);
+      assert.equal((await timedScreen()).schedulePhase, 'NO_ACTIVE_PERIOD');
+      const inherit = (await v3Preview(null)).data;
+      assert.equal((await timing(website, {requestId: randomUUID(), scope: classTarget, draft: null, expectedVersion: inherit.version})).status, 200);
+      assert.deepEqual((await get(front, 3)).blockedHosts, before.blockedHosts);
       await prisma.$executeRaw`DELETE FROM "NpepEquipmentInventory" WHERE "deviceId"=${front.row.id}::uuid`;
     });
 

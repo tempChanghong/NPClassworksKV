@@ -48,8 +48,12 @@ export function actionPolicyReceiptValid(row) {
     (row.error === null || typeof row.error === 'string' && /^[A-Z0-9_]{1,100}$/.test(row.error));
 }
 export function websitePolicyReceiptValid(value) {
-  return value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 3 &&
-    typeof value.policyId === 'string' && /^[a-f0-9]{64}$/.test(value.policyId) &&
-    (value.schemaVersion === 1 ? value.status === 'RECEIVED_NOT_APPLIED' : value.schemaVersion === 2 &&
-      ['RECEIVED_NOT_APPLIED', 'WRITTEN_PENDING', 'CLEARED_PENDING', 'EDGE_CONFIRMED', 'CONFLICT', 'FAILED'].includes(value.status));
+  if (!value || typeof value !== 'object' || Array.isArray(value) || ![1, 2, 3].includes(value.schemaVersion) ||
+      typeof value.policyId !== 'string' || !/^[a-f0-9]{64}$/.test(value.policyId)) return false;
+  const held = value.schemaVersion === 3 && Object.hasOwn(value, 'phaseHeld');
+  if (Object.keys(value).length !== (value.schemaVersion === 3 ? 4 + Number(held) : 3) ||
+      held && (value.phaseHeld !== true || value.schedulePhase === 'UNAVAILABLE')) return false;
+  if (value.schemaVersion === 1) return value.status === 'RECEIVED_NOT_APPLIED';
+  return ['RECEIVED_NOT_APPLIED', 'WRITTEN_PENDING', 'CLEARED_PENDING', 'EDGE_CONFIRMED', 'CONFLICT', 'FAILED'].includes(value.status) &&
+    (value.schemaVersion !== 3 || ['NO_ACTIVE_PERIOD', 'LESSON', 'BREAK', 'AFTER_SCHOOL', 'UNAVAILABLE'].includes(value.schedulePhase));
 }
