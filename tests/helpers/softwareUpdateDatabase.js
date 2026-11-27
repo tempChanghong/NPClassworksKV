@@ -199,9 +199,17 @@ export async function verifySoftwareUpdateDatabase(t,{fixture,request,activate,o
       assert.equal(installer.reason,'ROLLED_BACK');
       assert.equal(installer.rollbackConfirmedAt,null);
       session=await open(device,session.statusEpoch); sequence=0;
+      const withoutStatus=ok(await report(null));
+      assert.equal(withoutStatus.plan.rollbackConfirmedAt,null);
+      assert.equal(withoutStatus.observedVersion,target);
+      assert.ok(Number.isFinite(Date.parse(withoutStatus.lastSeenAt)));
       const running=sample(session);
-      running.status.appVersion=target;
+      running.status.appVersion='unrecognized status label';
       ok(await request('/device/status',{auth:device.auth,body:running}));
+      assert.equal(ok(await report(null)).plan.rollbackConfirmedAt,null);
+      const witnessed=sample(session,2);
+      witnessed.status.appVersion=target;
+      ok(await request('/device/status',{auth:device.auth,body:witnessed}));
       const resumed=ok(await report(null));
       assert.ok(Number.isFinite(Date.parse(resumed.plan.rollbackConfirmedAt)));
       assert.equal(ok(await report(null)).plan.rollbackConfirmedAt,resumed.plan.rollbackConfirmedAt);

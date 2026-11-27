@@ -48,7 +48,7 @@ function advance(row) {
 }
 function snapshot(row,device) {
   return {product:'NPEduTools',managed:row.enrollment==='MANAGED',enrollment:row.enrollment,enrollmentId:row.enrollmentId,
-    revision:row.revision,plan:publicPlan(row,device)};
+    revision:row.revision,plan:publicPlan(row,device),observedVersion:row.observation?.version??null,lastSeenAt:row.observation?.at??null};
 }
 async function assertSession(tx,d,context) {
   if (digest(context.identity)!==digest(identity(d)) || context.sessionId!==d.sessionId || context.statusEpoch!==d.statusEpoch)
@@ -71,8 +71,7 @@ export function createSoftwareUpdateService(base,repo=repository,catalogProvider
     const invited=row.enrollment==='INVITED';
     return {...snapshot(row,false),catalogStatus:catalog.status,catalog:catalog.releases.map(({version})=>({version})),
       canWithdrawInvitation:invited,
-      invitationLastExchangeAt:invited && row.observation?.invitationId===row.enrollmentId ? row.observation.at : null,
-      observedVersion:row.observation?.version??null,lastSeenAt:row.observation?.at??null};
+      invitationLastExchangeAt:invited && row.observation?.invitationId===row.enrollmentId ? row.observation.at : null};
   }
   return {
     read: (claims,schoolId,id) => base.withRuntimeAdmin(claims,schoolId,id,async(tx,d)=>
@@ -174,7 +173,8 @@ export function createSoftwareUpdateService(base,repo=repository,catalogProvider
         if (p && prior!==p.state) await audit(tx,d,'SOFTWARE_UPDATE_'+p.state);
         if (p?.state==='FAILED' && row.enrollment==='MANAGED' && rolledBack.has(p.reason) && !p.rollbackConfirmedAt &&
             p.installRunId && body.context.runId!==p.installRunId && Number.isSafeInteger(p.installEpoch) &&
-            p.installEpoch>0 && d.statusEpoch>p.installEpoch && body.runningVersion===p.previousRelease?.version && n1Matches) {
+            p.installEpoch>0 && d.statusEpoch>p.installEpoch && body.runningVersion===p.previousRelease?.version &&
+            d.lastSequence>0 && d.lastSeenAt && statusVersionMatches(d.status?.appVersion,body.runningVersion,{requireEvidence:true})) {
           p.rollbackConfirmedAt=new Date().toISOString();
           await audit(tx,d,'SOFTWARE_UPDATE_ROLLBACK_CONFIRMED');
         }

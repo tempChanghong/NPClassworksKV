@@ -16,11 +16,11 @@ export function compareVersion(a, b) {
 }
 
 // Old N1 status carries an informational label, e.g. "v1.1.10 · EVA-02（二号机）".
-export function statusVersionMatches(label,runningVersion) {
+export function statusVersionMatches(label,runningVersion,{requireEvidence=false}={}) {
   const match = typeof label === 'string' && /^v?(\d+\.\d+\.\d+(?:\.\d+)?)(?=$|\s|\+)/.exec(label);
-  if (!match) return true;
+  if (!match) return !requireEvidence;
   const version=match[1], short=version.split('.').length===3;
-  if (!validVersion(short ? version+'.0' : version)) return true;
+  if (!validVersion(short ? version+'.0' : version)) return !requireEvidence;
   return short ? runningVersion.startsWith(version+'.') : runningVersion===version;
 }
 

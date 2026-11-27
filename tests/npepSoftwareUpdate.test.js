@@ -29,6 +29,7 @@ test('release catalog is deployment-controlled, canonical, unique, HTTPS and fre
     assert.equal(statusVersionMatches('v1.1.10.0 · 测试','1.1.10.1'),false);
     assert.equal(statusVersionMatches('v1.1.10.1 · 测试','1.1.10.1'),true);
     assert.equal(statusVersionMatches('nightly',current),true);
+    assert.equal(statusVersionMatches('nightly',current,{requireEvidence:true}),false);
     assert.ok(compareVersion('1.1.10.0','1.1.2.99')>0);
     assert.equal(validVersion('1.2.3.65536'),false);
     assert.equal(validAdminUpdate({requestId:randomUUID(),expectedRevision:0,action:'APPROVE',targetVersion:target,url:'https://input'}),false);
@@ -59,9 +60,13 @@ function fixture({legacyHandoff=false}={}) {
     sequence:++sequence,runningVersion:current,receipt:null,localConsent:!!enrollmentId,consentEnrollmentId:enrollmentId,...extra});
   function openSession(restart) {
     d.statusEpoch++; d.sessionId=randomUUID(); sequence=0;
+    d.status=null; d.lastSequence=0; d.lastSeenAt=null;
     if (restart) runId=randomUUID();
   }
-  return {write,exchange,openSession,read:()=>service.read(claims,d.schoolId,d.id),d,catalog,audits};
+  function observe(appVersion) {
+    d.status={appVersion}; d.lastSequence++; d.lastSeenAt=new Date();
+  }
+  return {write,exchange,openSession,observe,read:()=>service.read(claims,d.schoolId,d.id),d,catalog,audits};
 }
 
 test('rollback proof requires a plan receipt, its approved baseline and a different Host run',async()=>{
@@ -79,12 +84,18 @@ test('rollback proof requires a plan receipt, its approved baseline and a differ
   f.openSession(true);
   assert.equal((await f.exchange(enrollmentId,{runningVersion:target})).plan.rollbackConfirmedAt,null);
   f.openSession(true);
-  f.d.status={appVersion:target};
+  // The maintenance exchange itself cannot stand in for a current Host status report.
   assert.equal((await f.exchange(enrollmentId)).plan.rollbackConfirmedAt,null);
-  f.d.status={appVersion:current};
+  f.observe('unrecognized status label');
+  assert.equal((await f.exchange(enrollmentId)).plan.rollbackConfirmedAt,null);
+  f.observe(target);
+  assert.equal((await f.exchange(enrollmentId)).plan.rollbackConfirmedAt,null);
+  f.observe(current);
   const replay={requestId:randomUUID(),sequence:10};
   const response=await f.exchange(enrollmentId,replay);
   assert.ok(Number.isFinite(Date.parse(response.plan.rollbackConfirmedAt)));
+  assert.equal(response.observedVersion,current);
+  assert.ok(Number.isFinite(Date.parse(response.lastSeenAt)));
   assert.deepEqual(await f.exchange(enrollmentId,replay),response);
   f.openSession(true);
   await f.exchange(enrollmentId,{runningVersion:target});
@@ -109,6 +120,7 @@ test('old-version startup alone and failure before installation provide no rollb
   await f.exchange(enrollmentId,{receipt:{planId:plan.id,state:'INSTALLING',reason:null}});
   f.openSession(true);
   assert.equal((await f.exchange(enrollmentId)).plan.rollbackConfirmedAt,null);
+  f.observe(current);
   const back=await f.exchange(enrollmentId,{receipt:{planId:plan.id,state:'FAILED',reason:'ROLLBACK_SUCCEEDED'}});
   assert.ok(back.plan.rollbackConfirmedAt);
   assert.equal((await f.write('APPROVE',4,{targetVersion:target})).plan.rollbackConfirmedAt,null);
