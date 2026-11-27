@@ -28,10 +28,16 @@ export function createNpepStudyExitService(base,study,{exitRepo=exitRepository,c
       const stamp=v=>typeof v==='string' && Number.isFinite(Date.parse(v)) && new Date(v).toISOString()===v;
       if(!stamp(m.deviceTime) || !stamp(m.schoolNow+'Z') || m.photoEventId!==null && m.photoEventId!==m.eventId)fail(400,'INVALID_REQUEST');
       const config=await study.configurationForDevice(tx,device);
+      const old=await exitRepo.event(tx,m.eventId),fingerprint=digest(m);
+      if (old) {
+        // Recover an already committed receipt after policy edits, only in its original scope.
+        const {schoolId, termId, classId} = config.scope;
+        requireSame([old.deviceId, old.schoolId, old.termId, old.classId, old.digest],
+          [device.id, schoolId, termId, classId, fingerprint], 'IDEMPOTENCY_CONFLICT');
+        return {eventId:m.eventId,state:'Stored'};
+      }
       if(!config.effective.settings?.noise.enabled)fail(409,'EXIT_NOT_ELIGIBLE');
       requireSame(m.version,config.version,'POLICY_CHANGED');
-      const old=await exitRepo.event(tx,m.eventId),fingerprint=digest(m);
-      if(old){requireSame([old.deviceId,old.digest],[device.id,fingerprint],'IDEMPOTENCY_CONFLICT');return{eventId:m.eventId,state:'Stored'};}
       // deviceTime/schoolNow are diagnostic observations, never the trusted retention clock.
       const createdAt=new Date(clock()),days=Math.min(180,config.effective.settings.photos.retentionDays);
       await exitRepo.save(tx,{eventId:m.eventId,deviceId:device.id,...config.scope,digest:fingerprint,metadata:m,createdAt,expiresAt:new Date(createdAt.getTime()+days*86400000)});
