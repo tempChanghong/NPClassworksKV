@@ -119,6 +119,43 @@ export async function verifySoftwareUpdateDatabase(t,{fixture,request,activate,o
     assert.deepEqual(actions, [{action: consentWon ? 'SOFTWARE_UPDATE_CONSENT_GRANTED' : 'SOFTWARE_UPDATE_WITHDRAW_INVITATION'}]);
   });
 
+  await t.test('software update: read-only pilot preflight distinguishes pending consent, stale evidence and an actually missing recovery entry', async () => {
+    const {home,device,session,manage,exchangeBody,exchange}=await invitationFixture();
+    const version='1.1.10.1', target='1.1.11.2';
+    const catalogPath=join(directory,'pilot-preflight-catalog.json'), previous=process.env.NPEP_UPDATE_CATALOG_FILE;
+    await writeFile(catalogPath,JSON.stringify({releases:[{version:target,url:'https://updates.example.org/target.zip',sha256:'a'.repeat(64),sizeBytes:3456}]}));
+    process.env.NPEP_UPDATE_CATALOG_FILE=catalogPath;
+    try {
+      const invitation=ok(await manage(action('ENROLL',0)));
+      const pending=ok(await manage());
+      assert.equal(pending.enrollment,'INVITED');
+      assert.equal(pending.pilotEvidence.observedVersionValidUntil,null);
+      const granted=ok(await exchange(exchangeBody(invitation.enrollmentId)));
+      const status=sample(session);
+      status.status.appVersion=version;
+      ok(await request('/device/status',{auth:device.auth,body:status}));
+      const fresh=ok(await manage());
+      assert.equal(fresh.observedVersion,version);
+      assert.ok(Date.parse(fresh.pilotEvidence.observedVersionValidUntil)>Date.parse(fresh.pilotEvidence.checkedAt));
+      assert.equal(fresh.catalogStatus,'AVAILABLE');
+      assert.deepEqual(fresh.catalog.map(release=>release.version),[target]);
+      assert.equal(fresh.plan,null);
+      assert.equal(fresh.revision,granted.revision,'read-only preflight did not create a plan or advance revision');
+      const other=await fixture();
+      assert.equal((await manage(undefined,other.admin)).status,403);
+      assert.equal(fresh.revision,ok(await manage()).revision);
+      await prisma.npepDevice.update({where:{id:device.deviceId},data:{lastSeenAt:new Date(Date.now()-61000)}});
+      const stale=ok(await manage());
+      assert.equal(stale.pilotEvidence.observedVersionValidUntil,null);
+      assert.equal(stale.observedVersion,version);
+      assert.equal(stale.lastSeenAt,fresh.lastSeenAt);
+      assert.equal(await prisma.npepAudit.count({where:{schoolId:home.school.id,objectId:device.deviceId,action:'SOFTWARE_UPDATE_APPROVE'}}),0);
+    } finally {
+      if (previous===undefined) delete process.env.NPEP_UPDATE_CATALOG_FILE;
+      else process.env.NPEP_UPDATE_CATALOG_FILE=previous;
+    }
+  });
+
   await t.test('software update: consent, concurrent approval, immutable releases and receipt from a new running Host', async () => {
     const home=await fixture(), foreign=await fixture(), device=await activate(home);
     const command=async (path,auth,body) => request(path,{auth,body,headers:{'X-NPEP-Version':'0.18'}});

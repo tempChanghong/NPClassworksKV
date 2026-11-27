@@ -17,6 +17,8 @@ NPEP 0.18 仅管理已有有效绑定的单台 NPEduTools。学校管理端发�
 
 ## 审批和回执
 
+- Console 的单屏试点预检使用同一个管理 GET。`pilotEvidence.checkedAt` 是学校服务的核对时间。`observedVersionValidUntil` 仅在同一有效 Host 会话最近 60 秒内有相符的 N1 和维护版本上报时给出。缺字段、证据已过期或无法读取学校服务时，版本只能作为历史参考。目录条目只证明学校配置了该版本，本机安装、下载验签与恢复另行核实。
+
 - 管理 API 为 `/api/v2/npep/schools/{schoolId}/devices/{deviceId}/software-update`。GET 返回纳管状态、最近观察版本、可选版本和任务。POST 接受 `ENROLL`、`WITHDRAW_INVITATION`、`APPROVE`、`CANCEL`，均要求当前修订号 `expectedRevision` 与独立请求 ID。`APPROVE` 另传 `targetVersion`，`CANCEL` 用于取消尚未开始安装的升级任务。
 - 邀请发错大屏时，管理员可在教室确认前撤回。管理端读取到 `canWithdrawInvitation: true` 后，使用同一快照的 `enrollmentId` 和修订号提交 `WITHDRAW_INVITATION`。撤回生效后状态为 `UNMANAGED`，原配对和任务记录保留。大屏离线也可撤回。重新邀请会生成新的邀请 ID，旧的现场确认会收到 `UPDATE_ENROLLMENT_CHANGED`。
 - 撤回与现场同意使用同一事务锁，先提交的操作生效。管理端遇到 `REVISION_CONFLICT` 或 `UPDATE_ENROLLMENT_CHANGED` 时重新读取状态。如果已纳管，显示当前结果；如已换发邀请，由管理员核对新邀请后决定是否撤回。

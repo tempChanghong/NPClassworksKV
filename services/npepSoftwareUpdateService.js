@@ -7,6 +7,7 @@ const preparing = new Set(['APPROVED','DEFERRED']);
 const executing = new Set(['INSTALLING','AWAITING_RESTART']);
 const rolledBack = new Set(['ROLLED_BACK','ROLLBACK_SUCCEEDED']);
 const awaitingLocalRecovery = new Set(['RECOVERY_REQUIRED','ROLLBACK_FAILED','APP_START_FAILED']);
+const preflightFreshnessMs = 60_000;
 const repository = {
   async load(tx,id) {
     return (await tx.$queryRaw`SELECT data FROM "NpepSoftwareUpdate" WHERE "deviceId"=${id}::uuid`)[0]?.data;
@@ -50,6 +51,18 @@ function snapshot(row,device) {
   return {product:'NPEduTools',managed:row.enrollment==='MANAGED',enrollment:row.enrollment,enrollmentId:row.enrollmentId,
     revision:row.revision,plan:publicPlan(row,device),observedVersion:row.observation?.version??null,lastSeenAt:row.observation?.at??null};
 }
+function preflightEvidence(row,device) {
+  const now=Date.now(), observation=row.observation;
+  const observedAt=Date.parse(observation?.at);
+  const statusAt=device.lastSeenAt?.getTime();
+  let observedVersionValidUntil=null;
+  if (device.sessionId && device.lastSequence>0 && observation?.epoch===device.statusEpoch &&
+      observedAt<=now && statusAt<=now && statusVersionMatches(device.status?.appVersion,observation.version,{requireEvidence:true})) {
+    const deadline=Math.min(observedAt+preflightFreshnessMs,statusAt+preflightFreshnessMs,device.credentialExpiresAt?.getTime());
+    if (deadline>now) observedVersionValidUntil=new Date(deadline).toISOString();
+  }
+  return {checkedAt:new Date(now).toISOString(),observedVersionValidUntil};
+}
 async function assertSession(tx,d,context) {
   if (digest(context.identity)!==digest(identity(d)) || context.sessionId!==d.sessionId || context.statusEpoch!==d.statusEpoch)
     fail(409,'SESSION_SUPERSEDED');
@@ -74,8 +87,10 @@ export function createSoftwareUpdateService(base,repo=repository,catalogProvider
       invitationLastExchangeAt:invited && row.observation?.invitationId===row.enrollmentId ? row.observation.at : null};
   }
   return {
-    read: (claims,schoolId,id) => base.withRuntimeAdmin(claims,schoolId,id,async(tx,d)=>
-      overview(await load(tx,d),await catalogProvider())),
+    read: (claims,schoolId,id) => base.withRuntimeAdmin(claims,schoolId,id,async(tx,d)=>{
+      const row=await load(tx,d), catalog=await catalogProvider();
+      return {...overview(row,catalog),pilotEvidence:preflightEvidence(row,d)};
+    }),
     write: (claims,schoolId,id,body) => {
       if (!validAdminUpdate(body)) fail(400,'INVALID_REQUEST');
       return base.withRuntimeAdmin(claims,schoolId,id,async(tx,d)=>{

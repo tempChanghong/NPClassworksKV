@@ -38,7 +38,8 @@ test('release catalog is deployment-controlled, canonical, unique, HTTPS and fre
 
 function fixture({legacyHandoff=false}={}) {
   const d={id:randomUUID(),schoolId:'school',administrativeClassId:'class',screenBindingId:'screen',bindingRevision:1,
-    serverInstanceId:randomUUID(),deploymentEpoch:randomUUID(),sessionId:randomUUID(),statusEpoch:1};
+    serverInstanceId:randomUUID(),deploymentEpoch:randomUUID(),sessionId:randomUUID(),statusEpoch:1,
+    credentialExpiresAt:new Date(Date.now()+120000),lastSequence:0};
   let runId=randomUUID();
   const claims={accountId:'admin'};
   const audits=[];
@@ -68,6 +69,34 @@ function fixture({legacyHandoff=false}={}) {
   }
   return {write,exchange,openSession,observe,read:()=>service.read(claims,d.schoolId,d.id),d,catalog,audits};
 }
+
+test('pilot preflight GET attaches a deadline only to matching, fresh evidence from the current Host session',async()=>{
+  const f=fixture(), invited=await f.write('ENROLL',0);
+  assert.equal(invited.pilotEvidence,undefined,'write replies must not replay fresh evidence');
+  assert.equal((await f.read()).enrollment,'INVITED');
+  assert.equal((await f.read()).pilotEvidence.observedVersionValidUntil,null);
+  const managed=await f.exchange(invited.enrollmentId);
+  assert.equal(managed.pilotEvidence,undefined,'device exchange shape stays unchanged');
+  assert.equal((await f.read()).pilotEvidence.observedVersionValidUntil,null);
+  f.observe(target);
+  assert.equal((await f.read()).pilotEvidence.observedVersionValidUntil,null);
+  f.observe(current);
+  const fresh=await f.read();
+  assert.equal(fresh.observedVersion,current);
+  assert.ok(Date.parse(fresh.pilotEvidence.observedVersionValidUntil)>Date.parse(fresh.pilotEvidence.checkedAt));
+  assert.ok(Date.parse(fresh.pilotEvidence.observedVersionValidUntil)-Date.parse(fresh.lastSeenAt)<=60000);
+  f.d.lastSeenAt=new Date(Date.now()-61000);
+  const old=await f.read();
+  assert.equal(old.observedVersion,current);
+  assert.equal(old.lastSeenAt,fresh.lastSeenAt);
+  assert.equal(old.pilotEvidence.observedVersionValidUntil,null);
+  f.openSession(true);
+  f.observe(current);
+  assert.equal((await f.read()).pilotEvidence.observedVersionValidUntil,null,'new processes cannot reuse old maintenance exchange');
+  await f.exchange(invited.enrollmentId);
+  assert.ok((await f.read()).pilotEvidence.observedVersionValidUntil);
+  assert.deepEqual(f.audits.map(a=>a.action),['SOFTWARE_UPDATE_ENROLL','SOFTWARE_UPDATE_CONSENT_GRANTED']);
+});
 
 test('rollback proof requires a plan receipt, its approved baseline and a different Host run',async()=>{
   const f=fixture(), {enrollmentId}=await f.write('ENROLL',0);
@@ -182,7 +211,9 @@ test('an invitation has its own maintenance observation, and withdrawal retries 
   assert.equal(f.audits.filter(entry=>entry.action==='SOFTWARE_UPDATE_WITHDRAW_INVITATION').length,1);
   await assert.rejects(f.write('WITHDRAW_INVITATION',b.revision,{enrollmentId:a.enrollmentId}),{code:'UPDATE_ENROLLMENT_CHANGED'});
   await assert.rejects(f.exchange(a.enrollmentId),{code:'UPDATE_ENROLLMENT_CHANGED'});
-  assert.deepEqual(await f.read(),b);
+  const {pilotEvidence,...currentInvite}=await f.read();
+  assert.equal(pilotEvidence.observedVersionValidUntil,null);
+  assert.deepEqual(currentInvite,b);
   await f.exchange(b.enrollmentId);
   const managed=await f.read();
   assert.equal(managed.canWithdrawInvitation,false);
