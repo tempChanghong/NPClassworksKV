@@ -1,0 +1,39 @@
+name: NPClassworksKV pull request checks
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-quick-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+
+jobs:
+  quick-check:
+    name: NPClassworksKV PR quick checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Run unit tests
+        run: pnpm test
+      - name: Verify checked-in Docker Compose configuration
+        run: |
+          docker compose --env-file deploy/.env.production.example -f docker-compose.yml config --quiet
+          docker compose --env-file deploy/.env.production.example -f docker-compose.shared.yml config --quiet
