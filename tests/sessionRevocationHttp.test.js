@@ -10,13 +10,18 @@ import screenRouter from "../routes/v2/classroom-screens.js";
 let server, origin, members, school, binding, writes;
 const restore = [];
 const hash = value => createHash("sha256").update(value).digest("hex");
-const accounts = new Map(["owner", "admin"].map(id => [id, {id, provider: "school-local", providerId: `TEST:${id}`, localUsername: id, tokenVersion: 1}]));
+const accounts = new Map(["owner", "admin"].map(id => [id, {id, provider: "school-local", providerId: `TEST:${id}`, localUsername: id, localPasswordHash: "fixture", tokenVersion: 1}]));
 function stub(object, key, implementation) {
     const previous = object[key]; object[key] = implementation;
     restore.push(() => { object[key] = previous; });
 }
 before(async () => {
     stub(prisma.account, "findUnique", async ({where}) => accounts.get(where.id) || null);
+    stub(prisma.accountSession, "findUnique", async ({where}) => {
+        const accountId = where.id.slice("session:".length);
+        return where.id === `session:${accountId}` && accounts.has(accountId)
+            ? {accountId, expiresAt: new Date(Date.now() + 60_000), revokedAt: null} : null;
+    });
     stub(prisma.schoolMember, "findUnique", async ({where}) => {
         const key = where.schoolId_accountId;
         return key.schoolId === "school" ? members.get(key.accountId) || null : null;
@@ -43,7 +48,8 @@ before(async () => {
     stub(prisma.administrativeClassStudent, "findMany", async () => [{id: "student", administrativeClassId: "class-a"}]);
     stub(prisma.publication, "create", async () => { writes++; throw new Error("revoked upload reached publication write"); });
     stub(prisma.auditLog, "create", async () => ({}));
-    stub(prisma, "$queryRaw", async () => [{id: "school"}]);
+    stub(prisma, "$queryRaw", async () => []);
+    stub(prisma, "$executeRaw", async () => 1);
     stub(prisma, "$transaction", async fn => fn(prisma));
     const app = express(); app.use(express.json());
     app.use("/api/v2/admin", adminRouter);
@@ -64,7 +70,7 @@ beforeEach(() => {
         isActive: true, deviceFingerprint: "test-device", credentialVersion: 1, lastUsedAt: new Date(),
         administrativeClass: {id: "class-a", isActive: true, termId: "term", gradeId: "grade", subjectRules: [], term: {status: "ACTIVE"}}};
 });
-const accountHeaders = id => ({Authorization: `Bearer ${generateAccessToken(accounts.get(id))}`});
+const accountHeaders = id => ({Authorization: `Bearer ${generateAccessToken(accounts.get(id), `session:${id}`)}`});
 const screenHeaders = {"X-Classworks-Screen-Token": "original-screen-token"};
 const profile = "/api/v2/admin/schools/school/profile";
 const management = "/api/v2/admin/schools/school/classroom-screens/screen-a";

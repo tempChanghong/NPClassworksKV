@@ -9,6 +9,7 @@
 // 接口未落盘时明确失败，不用 skip 冒充通过。
 
 import assert from "node:assert/strict";
+import test from "node:test";
 import express from "express";
 import {randomUUID} from "node:crypto";
 import {prisma} from "../utils/prisma.js";
@@ -18,7 +19,15 @@ import errorHandler from "../middleware/errorHandler.js";
 
 const run = process.env.RUN_DATABASE_TESTS === "true";
 const databaseUrl = process.env.DATABASE_URL ?? "";
-const isolated = /^\/npclassworks_test(?:_[a-z0-9_]+)?$/i.test(new URL(databaseUrl || "postgresql://x/x").pathname);
+function isIsolatedDatabase() {
+    try {
+        const url = new URL(databaseUrl);
+        return ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
+            && /^\/npclassworks_test(?:_[a-z0-9_]+)?$/i.test(url.pathname);
+    } catch {
+        return false;
+    }
+}
 const PREFIX = `SCT${randomUUID().replaceAll("-", "").slice(0, 8)}`;
 
 let server;
@@ -84,9 +93,6 @@ async function step(label, body) {
 }
 
 async function main() {
-    assert.ok(run, "需要 RUN_DATABASE_TESTS=true");
-    assert.ok(isolated, "需要隔离库 npclassworks_test*");
-
     const app = express();
     app.use(express.json({limit: "2mb"}));
     app.use("/api/v2/admin", academicAdminRouter);
@@ -218,22 +224,22 @@ async function main() {
     say(String(passed.length) + "/6 组通过");
 }
 
-try {
-    await main();
-    process.exitCode = 0;
-} catch (error) {
-    console.error("FAILED:", error?.message ?? error);
-    if (error?.stack) console.error(error.stack.split("\n").slice(0, 6).join("\n"));
-    process.exitCode = 1;
-} finally {
-    server?.close();
-    await prisma.$executeRawUnsafe('DELETE FROM "Student" WHERE "workspaceId" IN (SELECT id FROM "Workspace" WHERE "termId" IN (SELECT id FROM "AcademicTerm" WHERE "schoolId" IN (SELECT id FROM "School" WHERE code LIKE $1)))', `${PREFIX}%`).catch(() => {});
-    await prisma.$executeRawUnsafe('DELETE FROM "Workspace" WHERE "termId" IN (SELECT id FROM "AcademicTerm" WHERE "schoolId" IN (SELECT id FROM "School" WHERE code LIKE $1))', `${PREFIX}%`).catch(() => {});
-    await prisma.$executeRawUnsafe('DELETE FROM "Grade" WHERE "termId" IN (SELECT id FROM "AcademicTerm" WHERE "schoolId" IN (SELECT id FROM "School" WHERE code LIKE $1))', `${PREFIX}%`).catch(() => {});
-    await prisma.$executeRawUnsafe('DELETE FROM "AcademicTerm" WHERE "schoolId" IN (SELECT id FROM "School" WHERE code LIKE $1)', `${PREFIX}%`).catch(() => {});
-    await prisma.$executeRawUnsafe('DELETE FROM "SchoolMember" WHERE "schoolId" IN (SELECT id FROM "School" WHERE code LIKE $1)', `${PREFIX}%`).catch(() => {});
-    await prisma.$executeRawUnsafe('DELETE FROM "Account" WHERE "providerId" LIKE $1', `${PREFIX.toLowerCase()}%`).catch(() => {});
-    await prisma.$executeRawUnsafe('DELETE FROM "School" WHERE code LIKE $1', `${PREFIX}%`).catch(() => {});
-    await prisma.$disconnect().catch(() => {});
-    setTimeout(() => process.exit(process.exitCode ?? 0), 500).unref();
-}
+test("scoped term classes via HTTP and PostgreSQL", {skip: !run && "需要 RUN_DATABASE_TESTS=true 与隔离数据库"}, async () => {
+    assert.ok(isIsolatedDatabase(), "需要环回隔离库 npclassworks_test*");
+    try {
+        await main();
+    } finally {
+        if (server) {
+            server.closeAllConnections();
+            await new Promise(resolve => server.close(resolve));
+        }
+        await prisma.$executeRawUnsafe('DELETE FROM "Student" WHERE "workspaceId" IN (SELECT id FROM "Workspace" WHERE "termId" IN (SELECT id FROM "AcademicTerm" WHERE "schoolId" IN (SELECT id FROM "School" WHERE code LIKE $1)))', `${PREFIX}%`).catch(() => {});
+        await prisma.$executeRawUnsafe('DELETE FROM "Workspace" WHERE "termId" IN (SELECT id FROM "AcademicTerm" WHERE "schoolId" IN (SELECT id FROM "School" WHERE code LIKE $1))', `${PREFIX}%`).catch(() => {});
+        await prisma.$executeRawUnsafe('DELETE FROM "Grade" WHERE "termId" IN (SELECT id FROM "AcademicTerm" WHERE "schoolId" IN (SELECT id FROM "School" WHERE code LIKE $1))', `${PREFIX}%`).catch(() => {});
+        await prisma.$executeRawUnsafe('DELETE FROM "AcademicTerm" WHERE "schoolId" IN (SELECT id FROM "School" WHERE code LIKE $1)', `${PREFIX}%`).catch(() => {});
+        await prisma.$executeRawUnsafe('DELETE FROM "SchoolMember" WHERE "schoolId" IN (SELECT id FROM "School" WHERE code LIKE $1)', `${PREFIX}%`).catch(() => {});
+        await prisma.$executeRawUnsafe('DELETE FROM "Account" WHERE "providerId" LIKE $1', `${PREFIX.toLowerCase()}%`).catch(() => {});
+        await prisma.$executeRawUnsafe('DELETE FROM "School" WHERE code LIKE $1', `${PREFIX}%`).catch(() => {});
+        await prisma.$disconnect().catch(() => {});
+    }
+});
