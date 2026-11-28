@@ -367,6 +367,7 @@ export type NpepDeviceWhereInput = {
   notificationSnapshot?: Prisma.XOR<Prisma.NpepNotificationSnapshotNullableScalarRelationFilter, Prisma.NpepNotificationSnapshotWhereInput> | null
   noiseScheduleState?: Prisma.XOR<Prisma.NpepNoiseScheduleDeviceNullableScalarRelationFilter, Prisma.NpepNoiseScheduleDeviceWhereInput> | null
   studyConfigurationState?: Prisma.XOR<Prisma.NpepStudyDeviceNullableScalarRelationFilter, Prisma.NpepStudyDeviceWhereInput> | null
+  managedUninstallGrant?: Prisma.XOR<Prisma.NpepManagedUninstallGrantNullableScalarRelationFilter, Prisma.NpepManagedUninstallGrantWhereInput> | null
   notificationExposures?: Prisma.NpepNotificationExposureListRelationFilter
   notificationReceipts?: Prisma.NpepNotificationReceiptListRelationFilter
 }
@@ -398,6 +399,7 @@ export type NpepDeviceOrderByWithRelationInput = {
   notificationSnapshot?: Prisma.NpepNotificationSnapshotOrderByWithRelationInput
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceOrderByWithRelationInput
   studyConfigurationState?: Prisma.NpepStudyDeviceOrderByWithRelationInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantOrderByWithRelationInput
   notificationExposures?: Prisma.NpepNotificationExposureOrderByRelationAggregateInput
   notificationReceipts?: Prisma.NpepNotificationReceiptOrderByRelationAggregateInput
 }
@@ -432,6 +434,7 @@ export type NpepDeviceWhereUniqueInput = Prisma.AtLeast<{
   notificationSnapshot?: Prisma.XOR<Prisma.NpepNotificationSnapshotNullableScalarRelationFilter, Prisma.NpepNotificationSnapshotWhereInput> | null
   noiseScheduleState?: Prisma.XOR<Prisma.NpepNoiseScheduleDeviceNullableScalarRelationFilter, Prisma.NpepNoiseScheduleDeviceWhereInput> | null
   studyConfigurationState?: Prisma.XOR<Prisma.NpepStudyDeviceNullableScalarRelationFilter, Prisma.NpepStudyDeviceWhereInput> | null
+  managedUninstallGrant?: Prisma.XOR<Prisma.NpepManagedUninstallGrantNullableScalarRelationFilter, Prisma.NpepManagedUninstallGrantWhereInput> | null
   notificationExposures?: Prisma.NpepNotificationExposureListRelationFilter
   notificationReceipts?: Prisma.NpepNotificationReceiptListRelationFilter
 }, "id" | "credentialId">
@@ -523,6 +526,7 @@ export type NpepDeviceCreateInput = {
   notificationSnapshot?: Prisma.NpepNotificationSnapshotCreateNestedOneWithoutDeviceInput
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceCreateNestedOneWithoutDeviceInput
   studyConfigurationState?: Prisma.NpepStudyDeviceCreateNestedOneWithoutDeviceInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantCreateNestedOneWithoutDeviceInput
   notificationExposures?: Prisma.NpepNotificationExposureCreateNestedManyWithoutDeviceInput
   notificationReceipts?: Prisma.NpepNotificationReceiptCreateNestedManyWithoutDeviceInput
 }
@@ -554,6 +558,7 @@ export type NpepDeviceUncheckedCreateInput = {
   notificationSnapshot?: Prisma.NpepNotificationSnapshotUncheckedCreateNestedOneWithoutDeviceInput
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceUncheckedCreateNestedOneWithoutDeviceInput
   studyConfigurationState?: Prisma.NpepStudyDeviceUncheckedCreateNestedOneWithoutDeviceInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantUncheckedCreateNestedOneWithoutDeviceInput
   notificationExposures?: Prisma.NpepNotificationExposureUncheckedCreateNestedManyWithoutDeviceInput
   notificationReceipts?: Prisma.NpepNotificationReceiptUncheckedCreateNestedManyWithoutDeviceInput
 }
@@ -585,6 +590,7 @@ export type NpepDeviceUpdateInput = {
   notificationSnapshot?: Prisma.NpepNotificationSnapshotUpdateOneWithoutDeviceNestedInput
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceUpdateOneWithoutDeviceNestedInput
   studyConfigurationState?: Prisma.NpepStudyDeviceUpdateOneWithoutDeviceNestedInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantUpdateOneWithoutDeviceNestedInput
   notificationExposures?: Prisma.NpepNotificationExposureUpdateManyWithoutDeviceNestedInput
   notificationReceipts?: Prisma.NpepNotificationReceiptUpdateManyWithoutDeviceNestedInput
 }
@@ -616,6 +622,7 @@ export type NpepDeviceUncheckedUpdateInput = {
   notificationSnapshot?: Prisma.NpepNotificationSnapshotUncheckedUpdateOneWithoutDeviceNestedInput
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceUncheckedUpdateOneWithoutDeviceNestedInput
   studyConfigurationState?: Prisma.NpepStudyDeviceUncheckedUpdateOneWithoutDeviceNestedInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantUncheckedUpdateOneWithoutDeviceNestedInput
   notificationExposures?: Prisma.NpepNotificationExposureUncheckedUpdateManyWithoutDeviceNestedInput
   notificationReceipts?: Prisma.NpepNotificationReceiptUncheckedUpdateManyWithoutDeviceNestedInput
 }
@@ -805,6 +812,20 @@ export type NpepDeviceUpdateOneRequiredWithoutNoiseScheduleStateNestedInput = {
   update?: Prisma.XOR<Prisma.XOR<Prisma.NpepDeviceUpdateToOneWithWhereWithoutNoiseScheduleStateInput, Prisma.NpepDeviceUpdateWithoutNoiseScheduleStateInput>, Prisma.NpepDeviceUncheckedUpdateWithoutNoiseScheduleStateInput>
 }
 
+export type NpepDeviceCreateNestedOneWithoutManagedUninstallGrantInput = {
+  create?: Prisma.XOR<Prisma.NpepDeviceCreateWithoutManagedUninstallGrantInput, Prisma.NpepDeviceUncheckedCreateWithoutManagedUninstallGrantInput>
+  connectOrCreate?: Prisma.NpepDeviceCreateOrConnectWithoutManagedUninstallGrantInput
+  connect?: Prisma.NpepDeviceWhereUniqueInput
+}
+
+export type NpepDeviceUpdateOneRequiredWithoutManagedUninstallGrantNestedInput = {
+  create?: Prisma.XOR<Prisma.NpepDeviceCreateWithoutManagedUninstallGrantInput, Prisma.NpepDeviceUncheckedCreateWithoutManagedUninstallGrantInput>
+  connectOrCreate?: Prisma.NpepDeviceCreateOrConnectWithoutManagedUninstallGrantInput
+  upsert?: Prisma.NpepDeviceUpsertWithoutManagedUninstallGrantInput
+  connect?: Prisma.NpepDeviceWhereUniqueInput
+  update?: Prisma.XOR<Prisma.XOR<Prisma.NpepDeviceUpdateToOneWithWhereWithoutManagedUninstallGrantInput, Prisma.NpepDeviceUpdateWithoutManagedUninstallGrantInput>, Prisma.NpepDeviceUncheckedUpdateWithoutManagedUninstallGrantInput>
+}
+
 export type NpepDeviceCreateNestedOneWithoutStudyConfigurationStateInput = {
   create?: Prisma.XOR<Prisma.NpepDeviceCreateWithoutStudyConfigurationStateInput, Prisma.NpepDeviceUncheckedCreateWithoutStudyConfigurationStateInput>
   connectOrCreate?: Prisma.NpepDeviceCreateOrConnectWithoutStudyConfigurationStateInput
@@ -887,6 +908,7 @@ export type NpepDeviceCreateWithoutNoiseScheduleStateInput = {
   revokedAt?: Date | string | null
   notificationSnapshot?: Prisma.NpepNotificationSnapshotCreateNestedOneWithoutDeviceInput
   studyConfigurationState?: Prisma.NpepStudyDeviceCreateNestedOneWithoutDeviceInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantCreateNestedOneWithoutDeviceInput
   notificationExposures?: Prisma.NpepNotificationExposureCreateNestedManyWithoutDeviceInput
   notificationReceipts?: Prisma.NpepNotificationReceiptCreateNestedManyWithoutDeviceInput
 }
@@ -917,6 +939,7 @@ export type NpepDeviceUncheckedCreateWithoutNoiseScheduleStateInput = {
   revokedAt?: Date | string | null
   notificationSnapshot?: Prisma.NpepNotificationSnapshotUncheckedCreateNestedOneWithoutDeviceInput
   studyConfigurationState?: Prisma.NpepStudyDeviceUncheckedCreateNestedOneWithoutDeviceInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantUncheckedCreateNestedOneWithoutDeviceInput
   notificationExposures?: Prisma.NpepNotificationExposureUncheckedCreateNestedManyWithoutDeviceInput
   notificationReceipts?: Prisma.NpepNotificationReceiptUncheckedCreateNestedManyWithoutDeviceInput
 }
@@ -963,6 +986,7 @@ export type NpepDeviceUpdateWithoutNoiseScheduleStateInput = {
   revokedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   notificationSnapshot?: Prisma.NpepNotificationSnapshotUpdateOneWithoutDeviceNestedInput
   studyConfigurationState?: Prisma.NpepStudyDeviceUpdateOneWithoutDeviceNestedInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantUpdateOneWithoutDeviceNestedInput
   notificationExposures?: Prisma.NpepNotificationExposureUpdateManyWithoutDeviceNestedInput
   notificationReceipts?: Prisma.NpepNotificationReceiptUpdateManyWithoutDeviceNestedInput
 }
@@ -992,6 +1016,147 @@ export type NpepDeviceUncheckedUpdateWithoutNoiseScheduleStateInput = {
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   revokedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   notificationSnapshot?: Prisma.NpepNotificationSnapshotUncheckedUpdateOneWithoutDeviceNestedInput
+  studyConfigurationState?: Prisma.NpepStudyDeviceUncheckedUpdateOneWithoutDeviceNestedInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantUncheckedUpdateOneWithoutDeviceNestedInput
+  notificationExposures?: Prisma.NpepNotificationExposureUncheckedUpdateManyWithoutDeviceNestedInput
+  notificationReceipts?: Prisma.NpepNotificationReceiptUncheckedUpdateManyWithoutDeviceNestedInput
+}
+
+export type NpepDeviceCreateWithoutManagedUninstallGrantInput = {
+  id: string
+  installationId: string
+  credentialId: string
+  secretHash: string
+  serverInstanceId: string
+  deploymentEpoch: string
+  schoolId: string
+  administrativeClassId: string
+  screenBindingId: string
+  bindingRevision: number
+  deviceName: string
+  state?: string
+  credentialExpiresAt: Date | string
+  statusEpoch?: number
+  sessionId?: string | null
+  lastSequence?: number
+  lastStatusDigest?: string | null
+  lastSeenAt?: Date | string | null
+  lastReportedAt?: Date | string | null
+  reportHistoryComplete?: boolean
+  status?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  createdAt?: Date | string
+  revokedAt?: Date | string | null
+  notificationSnapshot?: Prisma.NpepNotificationSnapshotCreateNestedOneWithoutDeviceInput
+  noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceCreateNestedOneWithoutDeviceInput
+  studyConfigurationState?: Prisma.NpepStudyDeviceCreateNestedOneWithoutDeviceInput
+  notificationExposures?: Prisma.NpepNotificationExposureCreateNestedManyWithoutDeviceInput
+  notificationReceipts?: Prisma.NpepNotificationReceiptCreateNestedManyWithoutDeviceInput
+}
+
+export type NpepDeviceUncheckedCreateWithoutManagedUninstallGrantInput = {
+  id: string
+  installationId: string
+  credentialId: string
+  secretHash: string
+  serverInstanceId: string
+  deploymentEpoch: string
+  schoolId: string
+  administrativeClassId: string
+  screenBindingId: string
+  bindingRevision: number
+  deviceName: string
+  state?: string
+  credentialExpiresAt: Date | string
+  statusEpoch?: number
+  sessionId?: string | null
+  lastSequence?: number
+  lastStatusDigest?: string | null
+  lastSeenAt?: Date | string | null
+  lastReportedAt?: Date | string | null
+  reportHistoryComplete?: boolean
+  status?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  createdAt?: Date | string
+  revokedAt?: Date | string | null
+  notificationSnapshot?: Prisma.NpepNotificationSnapshotUncheckedCreateNestedOneWithoutDeviceInput
+  noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceUncheckedCreateNestedOneWithoutDeviceInput
+  studyConfigurationState?: Prisma.NpepStudyDeviceUncheckedCreateNestedOneWithoutDeviceInput
+  notificationExposures?: Prisma.NpepNotificationExposureUncheckedCreateNestedManyWithoutDeviceInput
+  notificationReceipts?: Prisma.NpepNotificationReceiptUncheckedCreateNestedManyWithoutDeviceInput
+}
+
+export type NpepDeviceCreateOrConnectWithoutManagedUninstallGrantInput = {
+  where: Prisma.NpepDeviceWhereUniqueInput
+  create: Prisma.XOR<Prisma.NpepDeviceCreateWithoutManagedUninstallGrantInput, Prisma.NpepDeviceUncheckedCreateWithoutManagedUninstallGrantInput>
+}
+
+export type NpepDeviceUpsertWithoutManagedUninstallGrantInput = {
+  update: Prisma.XOR<Prisma.NpepDeviceUpdateWithoutManagedUninstallGrantInput, Prisma.NpepDeviceUncheckedUpdateWithoutManagedUninstallGrantInput>
+  create: Prisma.XOR<Prisma.NpepDeviceCreateWithoutManagedUninstallGrantInput, Prisma.NpepDeviceUncheckedCreateWithoutManagedUninstallGrantInput>
+  where?: Prisma.NpepDeviceWhereInput
+}
+
+export type NpepDeviceUpdateToOneWithWhereWithoutManagedUninstallGrantInput = {
+  where?: Prisma.NpepDeviceWhereInput
+  data: Prisma.XOR<Prisma.NpepDeviceUpdateWithoutManagedUninstallGrantInput, Prisma.NpepDeviceUncheckedUpdateWithoutManagedUninstallGrantInput>
+}
+
+export type NpepDeviceUpdateWithoutManagedUninstallGrantInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  installationId?: Prisma.StringFieldUpdateOperationsInput | string
+  credentialId?: Prisma.StringFieldUpdateOperationsInput | string
+  secretHash?: Prisma.StringFieldUpdateOperationsInput | string
+  serverInstanceId?: Prisma.StringFieldUpdateOperationsInput | string
+  deploymentEpoch?: Prisma.StringFieldUpdateOperationsInput | string
+  schoolId?: Prisma.StringFieldUpdateOperationsInput | string
+  administrativeClassId?: Prisma.StringFieldUpdateOperationsInput | string
+  screenBindingId?: Prisma.StringFieldUpdateOperationsInput | string
+  bindingRevision?: Prisma.FloatFieldUpdateOperationsInput | number
+  deviceName?: Prisma.StringFieldUpdateOperationsInput | string
+  state?: Prisma.StringFieldUpdateOperationsInput | string
+  credentialExpiresAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  statusEpoch?: Prisma.FloatFieldUpdateOperationsInput | number
+  sessionId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  lastSequence?: Prisma.FloatFieldUpdateOperationsInput | number
+  lastStatusDigest?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  lastSeenAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  lastReportedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  reportHistoryComplete?: Prisma.BoolFieldUpdateOperationsInput | boolean
+  status?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  revokedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  notificationSnapshot?: Prisma.NpepNotificationSnapshotUpdateOneWithoutDeviceNestedInput
+  noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceUpdateOneWithoutDeviceNestedInput
+  studyConfigurationState?: Prisma.NpepStudyDeviceUpdateOneWithoutDeviceNestedInput
+  notificationExposures?: Prisma.NpepNotificationExposureUpdateManyWithoutDeviceNestedInput
+  notificationReceipts?: Prisma.NpepNotificationReceiptUpdateManyWithoutDeviceNestedInput
+}
+
+export type NpepDeviceUncheckedUpdateWithoutManagedUninstallGrantInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  installationId?: Prisma.StringFieldUpdateOperationsInput | string
+  credentialId?: Prisma.StringFieldUpdateOperationsInput | string
+  secretHash?: Prisma.StringFieldUpdateOperationsInput | string
+  serverInstanceId?: Prisma.StringFieldUpdateOperationsInput | string
+  deploymentEpoch?: Prisma.StringFieldUpdateOperationsInput | string
+  schoolId?: Prisma.StringFieldUpdateOperationsInput | string
+  administrativeClassId?: Prisma.StringFieldUpdateOperationsInput | string
+  screenBindingId?: Prisma.StringFieldUpdateOperationsInput | string
+  bindingRevision?: Prisma.FloatFieldUpdateOperationsInput | number
+  deviceName?: Prisma.StringFieldUpdateOperationsInput | string
+  state?: Prisma.StringFieldUpdateOperationsInput | string
+  credentialExpiresAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  statusEpoch?: Prisma.FloatFieldUpdateOperationsInput | number
+  sessionId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  lastSequence?: Prisma.FloatFieldUpdateOperationsInput | number
+  lastStatusDigest?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  lastSeenAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  lastReportedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  reportHistoryComplete?: Prisma.BoolFieldUpdateOperationsInput | boolean
+  status?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  revokedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  notificationSnapshot?: Prisma.NpepNotificationSnapshotUncheckedUpdateOneWithoutDeviceNestedInput
+  noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceUncheckedUpdateOneWithoutDeviceNestedInput
   studyConfigurationState?: Prisma.NpepStudyDeviceUncheckedUpdateOneWithoutDeviceNestedInput
   notificationExposures?: Prisma.NpepNotificationExposureUncheckedUpdateManyWithoutDeviceNestedInput
   notificationReceipts?: Prisma.NpepNotificationReceiptUncheckedUpdateManyWithoutDeviceNestedInput
@@ -1023,6 +1188,7 @@ export type NpepDeviceCreateWithoutStudyConfigurationStateInput = {
   revokedAt?: Date | string | null
   notificationSnapshot?: Prisma.NpepNotificationSnapshotCreateNestedOneWithoutDeviceInput
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceCreateNestedOneWithoutDeviceInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantCreateNestedOneWithoutDeviceInput
   notificationExposures?: Prisma.NpepNotificationExposureCreateNestedManyWithoutDeviceInput
   notificationReceipts?: Prisma.NpepNotificationReceiptCreateNestedManyWithoutDeviceInput
 }
@@ -1053,6 +1219,7 @@ export type NpepDeviceUncheckedCreateWithoutStudyConfigurationStateInput = {
   revokedAt?: Date | string | null
   notificationSnapshot?: Prisma.NpepNotificationSnapshotUncheckedCreateNestedOneWithoutDeviceInput
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceUncheckedCreateNestedOneWithoutDeviceInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantUncheckedCreateNestedOneWithoutDeviceInput
   notificationExposures?: Prisma.NpepNotificationExposureUncheckedCreateNestedManyWithoutDeviceInput
   notificationReceipts?: Prisma.NpepNotificationReceiptUncheckedCreateNestedManyWithoutDeviceInput
 }
@@ -1099,6 +1266,7 @@ export type NpepDeviceUpdateWithoutStudyConfigurationStateInput = {
   revokedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   notificationSnapshot?: Prisma.NpepNotificationSnapshotUpdateOneWithoutDeviceNestedInput
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceUpdateOneWithoutDeviceNestedInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantUpdateOneWithoutDeviceNestedInput
   notificationExposures?: Prisma.NpepNotificationExposureUpdateManyWithoutDeviceNestedInput
   notificationReceipts?: Prisma.NpepNotificationReceiptUpdateManyWithoutDeviceNestedInput
 }
@@ -1129,6 +1297,7 @@ export type NpepDeviceUncheckedUpdateWithoutStudyConfigurationStateInput = {
   revokedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   notificationSnapshot?: Prisma.NpepNotificationSnapshotUncheckedUpdateOneWithoutDeviceNestedInput
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceUncheckedUpdateOneWithoutDeviceNestedInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantUncheckedUpdateOneWithoutDeviceNestedInput
   notificationExposures?: Prisma.NpepNotificationExposureUncheckedUpdateManyWithoutDeviceNestedInput
   notificationReceipts?: Prisma.NpepNotificationReceiptUncheckedUpdateManyWithoutDeviceNestedInput
 }
@@ -1159,6 +1328,7 @@ export type NpepDeviceCreateWithoutNotificationSnapshotInput = {
   revokedAt?: Date | string | null
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceCreateNestedOneWithoutDeviceInput
   studyConfigurationState?: Prisma.NpepStudyDeviceCreateNestedOneWithoutDeviceInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantCreateNestedOneWithoutDeviceInput
   notificationExposures?: Prisma.NpepNotificationExposureCreateNestedManyWithoutDeviceInput
   notificationReceipts?: Prisma.NpepNotificationReceiptCreateNestedManyWithoutDeviceInput
 }
@@ -1189,6 +1359,7 @@ export type NpepDeviceUncheckedCreateWithoutNotificationSnapshotInput = {
   revokedAt?: Date | string | null
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceUncheckedCreateNestedOneWithoutDeviceInput
   studyConfigurationState?: Prisma.NpepStudyDeviceUncheckedCreateNestedOneWithoutDeviceInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantUncheckedCreateNestedOneWithoutDeviceInput
   notificationExposures?: Prisma.NpepNotificationExposureUncheckedCreateNestedManyWithoutDeviceInput
   notificationReceipts?: Prisma.NpepNotificationReceiptUncheckedCreateNestedManyWithoutDeviceInput
 }
@@ -1235,6 +1406,7 @@ export type NpepDeviceUpdateWithoutNotificationSnapshotInput = {
   revokedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceUpdateOneWithoutDeviceNestedInput
   studyConfigurationState?: Prisma.NpepStudyDeviceUpdateOneWithoutDeviceNestedInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantUpdateOneWithoutDeviceNestedInput
   notificationExposures?: Prisma.NpepNotificationExposureUpdateManyWithoutDeviceNestedInput
   notificationReceipts?: Prisma.NpepNotificationReceiptUpdateManyWithoutDeviceNestedInput
 }
@@ -1265,6 +1437,7 @@ export type NpepDeviceUncheckedUpdateWithoutNotificationSnapshotInput = {
   revokedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceUncheckedUpdateOneWithoutDeviceNestedInput
   studyConfigurationState?: Prisma.NpepStudyDeviceUncheckedUpdateOneWithoutDeviceNestedInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantUncheckedUpdateOneWithoutDeviceNestedInput
   notificationExposures?: Prisma.NpepNotificationExposureUncheckedUpdateManyWithoutDeviceNestedInput
   notificationReceipts?: Prisma.NpepNotificationReceiptUncheckedUpdateManyWithoutDeviceNestedInput
 }
@@ -1296,6 +1469,7 @@ export type NpepDeviceCreateWithoutNotificationExposuresInput = {
   notificationSnapshot?: Prisma.NpepNotificationSnapshotCreateNestedOneWithoutDeviceInput
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceCreateNestedOneWithoutDeviceInput
   studyConfigurationState?: Prisma.NpepStudyDeviceCreateNestedOneWithoutDeviceInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantCreateNestedOneWithoutDeviceInput
   notificationReceipts?: Prisma.NpepNotificationReceiptCreateNestedManyWithoutDeviceInput
 }
 
@@ -1326,6 +1500,7 @@ export type NpepDeviceUncheckedCreateWithoutNotificationExposuresInput = {
   notificationSnapshot?: Prisma.NpepNotificationSnapshotUncheckedCreateNestedOneWithoutDeviceInput
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceUncheckedCreateNestedOneWithoutDeviceInput
   studyConfigurationState?: Prisma.NpepStudyDeviceUncheckedCreateNestedOneWithoutDeviceInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantUncheckedCreateNestedOneWithoutDeviceInput
   notificationReceipts?: Prisma.NpepNotificationReceiptUncheckedCreateNestedManyWithoutDeviceInput
 }
 
@@ -1372,6 +1547,7 @@ export type NpepDeviceUpdateWithoutNotificationExposuresInput = {
   notificationSnapshot?: Prisma.NpepNotificationSnapshotUpdateOneWithoutDeviceNestedInput
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceUpdateOneWithoutDeviceNestedInput
   studyConfigurationState?: Prisma.NpepStudyDeviceUpdateOneWithoutDeviceNestedInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantUpdateOneWithoutDeviceNestedInput
   notificationReceipts?: Prisma.NpepNotificationReceiptUpdateManyWithoutDeviceNestedInput
 }
 
@@ -1402,6 +1578,7 @@ export type NpepDeviceUncheckedUpdateWithoutNotificationExposuresInput = {
   notificationSnapshot?: Prisma.NpepNotificationSnapshotUncheckedUpdateOneWithoutDeviceNestedInput
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceUncheckedUpdateOneWithoutDeviceNestedInput
   studyConfigurationState?: Prisma.NpepStudyDeviceUncheckedUpdateOneWithoutDeviceNestedInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantUncheckedUpdateOneWithoutDeviceNestedInput
   notificationReceipts?: Prisma.NpepNotificationReceiptUncheckedUpdateManyWithoutDeviceNestedInput
 }
 
@@ -1432,6 +1609,7 @@ export type NpepDeviceCreateWithoutNotificationReceiptsInput = {
   notificationSnapshot?: Prisma.NpepNotificationSnapshotCreateNestedOneWithoutDeviceInput
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceCreateNestedOneWithoutDeviceInput
   studyConfigurationState?: Prisma.NpepStudyDeviceCreateNestedOneWithoutDeviceInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantCreateNestedOneWithoutDeviceInput
   notificationExposures?: Prisma.NpepNotificationExposureCreateNestedManyWithoutDeviceInput
 }
 
@@ -1462,6 +1640,7 @@ export type NpepDeviceUncheckedCreateWithoutNotificationReceiptsInput = {
   notificationSnapshot?: Prisma.NpepNotificationSnapshotUncheckedCreateNestedOneWithoutDeviceInput
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceUncheckedCreateNestedOneWithoutDeviceInput
   studyConfigurationState?: Prisma.NpepStudyDeviceUncheckedCreateNestedOneWithoutDeviceInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantUncheckedCreateNestedOneWithoutDeviceInput
   notificationExposures?: Prisma.NpepNotificationExposureUncheckedCreateNestedManyWithoutDeviceInput
 }
 
@@ -1508,6 +1687,7 @@ export type NpepDeviceUpdateWithoutNotificationReceiptsInput = {
   notificationSnapshot?: Prisma.NpepNotificationSnapshotUpdateOneWithoutDeviceNestedInput
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceUpdateOneWithoutDeviceNestedInput
   studyConfigurationState?: Prisma.NpepStudyDeviceUpdateOneWithoutDeviceNestedInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantUpdateOneWithoutDeviceNestedInput
   notificationExposures?: Prisma.NpepNotificationExposureUpdateManyWithoutDeviceNestedInput
 }
 
@@ -1538,6 +1718,7 @@ export type NpepDeviceUncheckedUpdateWithoutNotificationReceiptsInput = {
   notificationSnapshot?: Prisma.NpepNotificationSnapshotUncheckedUpdateOneWithoutDeviceNestedInput
   noiseScheduleState?: Prisma.NpepNoiseScheduleDeviceUncheckedUpdateOneWithoutDeviceNestedInput
   studyConfigurationState?: Prisma.NpepStudyDeviceUncheckedUpdateOneWithoutDeviceNestedInput
+  managedUninstallGrant?: Prisma.NpepManagedUninstallGrantUncheckedUpdateOneWithoutDeviceNestedInput
   notificationExposures?: Prisma.NpepNotificationExposureUncheckedUpdateManyWithoutDeviceNestedInput
 }
 
@@ -1608,6 +1789,7 @@ export type NpepDeviceSelect<ExtArgs extends runtime.Types.Extensions.InternalAr
   notificationSnapshot?: boolean | Prisma.NpepDevice$notificationSnapshotArgs<ExtArgs>
   noiseScheduleState?: boolean | Prisma.NpepDevice$noiseScheduleStateArgs<ExtArgs>
   studyConfigurationState?: boolean | Prisma.NpepDevice$studyConfigurationStateArgs<ExtArgs>
+  managedUninstallGrant?: boolean | Prisma.NpepDevice$managedUninstallGrantArgs<ExtArgs>
   notificationExposures?: boolean | Prisma.NpepDevice$notificationExposuresArgs<ExtArgs>
   notificationReceipts?: boolean | Prisma.NpepDevice$notificationReceiptsArgs<ExtArgs>
   _count?: boolean | Prisma.NpepDeviceCountOutputTypeDefaultArgs<ExtArgs>
@@ -1696,6 +1878,7 @@ export type NpepDeviceInclude<ExtArgs extends runtime.Types.Extensions.InternalA
   notificationSnapshot?: boolean | Prisma.NpepDevice$notificationSnapshotArgs<ExtArgs>
   noiseScheduleState?: boolean | Prisma.NpepDevice$noiseScheduleStateArgs<ExtArgs>
   studyConfigurationState?: boolean | Prisma.NpepDevice$studyConfigurationStateArgs<ExtArgs>
+  managedUninstallGrant?: boolean | Prisma.NpepDevice$managedUninstallGrantArgs<ExtArgs>
   notificationExposures?: boolean | Prisma.NpepDevice$notificationExposuresArgs<ExtArgs>
   notificationReceipts?: boolean | Prisma.NpepDevice$notificationReceiptsArgs<ExtArgs>
   _count?: boolean | Prisma.NpepDeviceCountOutputTypeDefaultArgs<ExtArgs>
@@ -1709,6 +1892,7 @@ export type $NpepDevicePayload<ExtArgs extends runtime.Types.Extensions.Internal
     notificationSnapshot: Prisma.$NpepNotificationSnapshotPayload<ExtArgs> | null
     noiseScheduleState: Prisma.$NpepNoiseScheduleDevicePayload<ExtArgs> | null
     studyConfigurationState: Prisma.$NpepStudyDevicePayload<ExtArgs> | null
+    managedUninstallGrant: Prisma.$NpepManagedUninstallGrantPayload<ExtArgs> | null
     notificationExposures: Prisma.$NpepNotificationExposurePayload<ExtArgs>[]
     notificationReceipts: Prisma.$NpepNotificationReceiptPayload<ExtArgs>[]
   }
@@ -2133,6 +2317,7 @@ export interface Prisma__NpepDeviceClient<T, Null = never, ExtArgs extends runti
   notificationSnapshot<T extends Prisma.NpepDevice$notificationSnapshotArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.NpepDevice$notificationSnapshotArgs<ExtArgs>>): Prisma.Prisma__NpepNotificationSnapshotClient<runtime.Types.Result.GetResult<Prisma.$NpepNotificationSnapshotPayload<ExtArgs>, T, "findUniqueOrThrow", GlobalOmitOptions> | null, null, ExtArgs, GlobalOmitOptions>
   noiseScheduleState<T extends Prisma.NpepDevice$noiseScheduleStateArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.NpepDevice$noiseScheduleStateArgs<ExtArgs>>): Prisma.Prisma__NpepNoiseScheduleDeviceClient<runtime.Types.Result.GetResult<Prisma.$NpepNoiseScheduleDevicePayload<ExtArgs>, T, "findUniqueOrThrow", GlobalOmitOptions> | null, null, ExtArgs, GlobalOmitOptions>
   studyConfigurationState<T extends Prisma.NpepDevice$studyConfigurationStateArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.NpepDevice$studyConfigurationStateArgs<ExtArgs>>): Prisma.Prisma__NpepStudyDeviceClient<runtime.Types.Result.GetResult<Prisma.$NpepStudyDevicePayload<ExtArgs>, T, "findUniqueOrThrow", GlobalOmitOptions> | null, null, ExtArgs, GlobalOmitOptions>
+  managedUninstallGrant<T extends Prisma.NpepDevice$managedUninstallGrantArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.NpepDevice$managedUninstallGrantArgs<ExtArgs>>): Prisma.Prisma__NpepManagedUninstallGrantClient<runtime.Types.Result.GetResult<Prisma.$NpepManagedUninstallGrantPayload<ExtArgs>, T, "findUniqueOrThrow", GlobalOmitOptions> | null, null, ExtArgs, GlobalOmitOptions>
   notificationExposures<T extends Prisma.NpepDevice$notificationExposuresArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.NpepDevice$notificationExposuresArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$NpepNotificationExposurePayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   notificationReceipts<T extends Prisma.NpepDevice$notificationReceiptsArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.NpepDevice$notificationReceiptsArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$NpepNotificationReceiptPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   /**
@@ -2629,6 +2814,25 @@ export type NpepDevice$studyConfigurationStateArgs<ExtArgs extends runtime.Types
    */
   include?: Prisma.NpepStudyDeviceInclude<ExtArgs> | null
   where?: Prisma.NpepStudyDeviceWhereInput
+}
+
+/**
+ * NpepDevice.managedUninstallGrant
+ */
+export type NpepDevice$managedUninstallGrantArgs<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
+  /**
+   * Select specific fields to fetch from the NpepManagedUninstallGrant
+   */
+  select?: Prisma.NpepManagedUninstallGrantSelect<ExtArgs> | null
+  /**
+   * Omit specific fields from the NpepManagedUninstallGrant
+   */
+  omit?: Prisma.NpepManagedUninstallGrantOmit<ExtArgs> | null
+  /**
+   * Choose, which related nodes to fetch as well
+   */
+  include?: Prisma.NpepManagedUninstallGrantInclude<ExtArgs> | null
+  where?: Prisma.NpepManagedUninstallGrantWhereInput
 }
 
 /**

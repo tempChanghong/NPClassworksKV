@@ -392,7 +392,11 @@ export const ModelName = {
   Device: 'Device',
   KVStore: 'KVStore',
   School: 'School',
+  NpepWebsitePolicyState: 'NpepWebsitePolicyState',
+  NpepClassroomActionState: 'NpepClassroomActionState',
   SchoolProfileReceipt: 'SchoolProfileReceipt',
+  SchoolStaffPolicyReceipt: 'SchoolStaffPolicyReceipt',
+  ClassSubjectRuleReceipt: 'ClassSubjectRuleReceipt',
   SchoolHomeworkSettingsReceipt: 'SchoolHomeworkSettingsReceipt',
   InstanceSetup: 'InstanceSetup',
   InstanceSchoolTransfer: 'InstanceSchoolTransfer',
@@ -406,11 +410,14 @@ export const ModelName = {
   CurrentGradeCreation: 'CurrentGradeCreation',
   SchoolTeacherAccountReceipt: 'SchoolTeacherAccountReceipt',
   TermPreparationReceipt: 'TermPreparationReceipt',
+  TermDetailsReceipt: 'TermDetailsReceipt',
   TermActivationReceipt: 'TermActivationReceipt',
   GradeTeachingPlanReceipt: 'GradeTeachingPlanReceipt',
+  StaffConfigurationReceipt: 'StaffConfigurationReceipt',
   SchoolTeacherAllocationReceipt: 'SchoolTeacherAllocationReceipt',
   SchoolOrganizationImportReceipt: 'SchoolOrganizationImportReceipt',
   TermScreenPlacement: 'TermScreenPlacement',
+  SchoolTermActivation: 'SchoolTermActivation',
   CurrentCourseGroupReceipt: 'CurrentCourseGroupReceipt',
   Grade: 'Grade',
   SchoolSubjectCreation: 'SchoolSubjectCreation',
@@ -436,7 +443,9 @@ export const ModelName = {
   NpepPairing: 'NpepPairing',
   NpepScreenPairingTicket: 'NpepScreenPairingTicket',
   NpepDevice: 'NpepDevice',
+  NpepManagedUninstallGrant: 'NpepManagedUninstallGrant',
   NpepStudyDevice: 'NpepStudyDevice',
+  NpepFieldActionReceipt: 'NpepFieldActionReceipt',
   NpepSessionReceipt: 'NpepSessionReceipt',
   NpepAudit: 'NpepAudit',
   NpepNoiseSchedulePolicy: 'NpepNoiseSchedulePolicy',
@@ -484,7 +493,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "account" | "accountPreference" | "accountSession" | "appInstall" | "autoAuth" | "device" | "kVStore" | "school" | "schoolProfileReceipt" | "schoolHomeworkSettingsReceipt" | "instanceSetup" | "instanceSchoolTransfer" | "schoolMember" | "schoolManagementAuthority" | "schoolManagementLogin" | "schoolManagementAccountReceipt" | "academicTerm" | "administrativeClassCreation" | "administrativeClassBatchCreation" | "currentGradeCreation" | "schoolTeacherAccountReceipt" | "termPreparationReceipt" | "termActivationReceipt" | "gradeTeachingPlanReceipt" | "schoolTeacherAllocationReceipt" | "schoolOrganizationImportReceipt" | "termScreenPlacement" | "currentCourseGroupReceipt" | "grade" | "schoolSubjectCreation" | "subject" | "workspace" | "workspaceSourceClass" | "administrativeClassSubject" | "workspaceMember" | "teachingAssignment" | "gradeLeadership" | "administrativeClassLeadership" | "workspaceMemberInvite" | "publication" | "publicationTarget" | "classroomScreenBinding" | "npepNoiseDevice" | "npepNoiseScheduleDevice" | "npepExamPlanDevice" | "npepExamPlan" | "npepRuntimePolicy" | "npepRuntimeOperation" | "npepDeployment" | "npepPairing" | "npepScreenPairingTicket" | "npepDevice" | "npepStudyDevice" | "npepSessionReceipt" | "npepAudit" | "npepNoiseSchedulePolicy" | "npepNoiseScheduleRequest" | "npepNoiseDisplaySetting" | "npepNoiseDisplayReturn" | "npepNoiseDisplaySettingRequest" | "npepNoiseDisplayPresence" | "npepNoiseManagementDevice" | "npepStudySetting" | "npepStudySettingRequest" | "npepRateLimit" | "auditLog" | "classroomScreenCommand" | "classroomScreenManagementReceipt" | "notificationScreenDelivery" | "administrativeClassStudent" | "classAttendanceDay" | "publicationRevision" | "npepNotificationSnapshot" | "npepNotificationExposure" | "npepNotificationReceipt" | "npepSeatingVersion" | "npepSeatingReceipt" | "npepStudyExitEvent" | "npepPhotoLease" | "npepStudyPhoto" | "npepClassManagement" | "npepManagementRequest" | "npepEquipmentPolicy" | "npepSoftwareUpdate" | "npepEquipmentInventory"
+    modelProps: "account" | "accountPreference" | "accountSession" | "appInstall" | "autoAuth" | "device" | "kVStore" | "school" | "npepWebsitePolicyState" | "npepClassroomActionState" | "schoolProfileReceipt" | "schoolStaffPolicyReceipt" | "classSubjectRuleReceipt" | "schoolHomeworkSettingsReceipt" | "instanceSetup" | "instanceSchoolTransfer" | "schoolMember" | "schoolManagementAuthority" | "schoolManagementLogin" | "schoolManagementAccountReceipt" | "academicTerm" | "administrativeClassCreation" | "administrativeClassBatchCreation" | "currentGradeCreation" | "schoolTeacherAccountReceipt" | "termPreparationReceipt" | "termDetailsReceipt" | "termActivationReceipt" | "gradeTeachingPlanReceipt" | "staffConfigurationReceipt" | "schoolTeacherAllocationReceipt" | "schoolOrganizationImportReceipt" | "termScreenPlacement" | "schoolTermActivation" | "currentCourseGroupReceipt" | "grade" | "schoolSubjectCreation" | "subject" | "workspace" | "workspaceSourceClass" | "administrativeClassSubject" | "workspaceMember" | "teachingAssignment" | "gradeLeadership" | "administrativeClassLeadership" | "workspaceMemberInvite" | "publication" | "publicationTarget" | "classroomScreenBinding" | "npepNoiseDevice" | "npepNoiseScheduleDevice" | "npepExamPlanDevice" | "npepExamPlan" | "npepRuntimePolicy" | "npepRuntimeOperation" | "npepDeployment" | "npepPairing" | "npepScreenPairingTicket" | "npepDevice" | "npepManagedUninstallGrant" | "npepStudyDevice" | "npepFieldActionReceipt" | "npepSessionReceipt" | "npepAudit" | "npepNoiseSchedulePolicy" | "npepNoiseScheduleRequest" | "npepNoiseDisplaySetting" | "npepNoiseDisplayReturn" | "npepNoiseDisplaySettingRequest" | "npepNoiseDisplayPresence" | "npepNoiseManagementDevice" | "npepStudySetting" | "npepStudySettingRequest" | "npepRateLimit" | "auditLog" | "classroomScreenCommand" | "classroomScreenManagementReceipt" | "notificationScreenDelivery" | "administrativeClassStudent" | "classAttendanceDay" | "publicationRevision" | "npepNotificationSnapshot" | "npepNotificationExposure" | "npepNotificationReceipt" | "npepSeatingVersion" | "npepSeatingReceipt" | "npepStudyExitEvent" | "npepPhotoLease" | "npepStudyPhoto" | "npepClassManagement" | "npepManagementRequest" | "npepEquipmentPolicy" | "npepSoftwareUpdate" | "npepEquipmentInventory"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -1080,6 +1089,154 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         }
       }
     }
+    NpepWebsitePolicyState: {
+      payload: Prisma.$NpepWebsitePolicyStatePayload<ExtArgs>
+      fields: Prisma.NpepWebsitePolicyStateFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.NpepWebsitePolicyStateFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepWebsitePolicyStatePayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.NpepWebsitePolicyStateFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepWebsitePolicyStatePayload>
+        }
+        findFirst: {
+          args: Prisma.NpepWebsitePolicyStateFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepWebsitePolicyStatePayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.NpepWebsitePolicyStateFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepWebsitePolicyStatePayload>
+        }
+        findMany: {
+          args: Prisma.NpepWebsitePolicyStateFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepWebsitePolicyStatePayload>[]
+        }
+        create: {
+          args: Prisma.NpepWebsitePolicyStateCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepWebsitePolicyStatePayload>
+        }
+        createMany: {
+          args: Prisma.NpepWebsitePolicyStateCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.NpepWebsitePolicyStateCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepWebsitePolicyStatePayload>[]
+        }
+        delete: {
+          args: Prisma.NpepWebsitePolicyStateDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepWebsitePolicyStatePayload>
+        }
+        update: {
+          args: Prisma.NpepWebsitePolicyStateUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepWebsitePolicyStatePayload>
+        }
+        deleteMany: {
+          args: Prisma.NpepWebsitePolicyStateDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.NpepWebsitePolicyStateUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.NpepWebsitePolicyStateUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepWebsitePolicyStatePayload>[]
+        }
+        upsert: {
+          args: Prisma.NpepWebsitePolicyStateUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepWebsitePolicyStatePayload>
+        }
+        aggregate: {
+          args: Prisma.NpepWebsitePolicyStateAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateNpepWebsitePolicyState>
+        }
+        groupBy: {
+          args: Prisma.NpepWebsitePolicyStateGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.NpepWebsitePolicyStateGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.NpepWebsitePolicyStateCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.NpepWebsitePolicyStateCountAggregateOutputType> | number
+        }
+      }
+    }
+    NpepClassroomActionState: {
+      payload: Prisma.$NpepClassroomActionStatePayload<ExtArgs>
+      fields: Prisma.NpepClassroomActionStateFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.NpepClassroomActionStateFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepClassroomActionStatePayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.NpepClassroomActionStateFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepClassroomActionStatePayload>
+        }
+        findFirst: {
+          args: Prisma.NpepClassroomActionStateFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepClassroomActionStatePayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.NpepClassroomActionStateFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepClassroomActionStatePayload>
+        }
+        findMany: {
+          args: Prisma.NpepClassroomActionStateFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepClassroomActionStatePayload>[]
+        }
+        create: {
+          args: Prisma.NpepClassroomActionStateCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepClassroomActionStatePayload>
+        }
+        createMany: {
+          args: Prisma.NpepClassroomActionStateCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.NpepClassroomActionStateCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepClassroomActionStatePayload>[]
+        }
+        delete: {
+          args: Prisma.NpepClassroomActionStateDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepClassroomActionStatePayload>
+        }
+        update: {
+          args: Prisma.NpepClassroomActionStateUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepClassroomActionStatePayload>
+        }
+        deleteMany: {
+          args: Prisma.NpepClassroomActionStateDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.NpepClassroomActionStateUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.NpepClassroomActionStateUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepClassroomActionStatePayload>[]
+        }
+        upsert: {
+          args: Prisma.NpepClassroomActionStateUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepClassroomActionStatePayload>
+        }
+        aggregate: {
+          args: Prisma.NpepClassroomActionStateAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateNpepClassroomActionState>
+        }
+        groupBy: {
+          args: Prisma.NpepClassroomActionStateGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.NpepClassroomActionStateGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.NpepClassroomActionStateCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.NpepClassroomActionStateCountAggregateOutputType> | number
+        }
+      }
+    }
     SchoolProfileReceipt: {
       payload: Prisma.$SchoolProfileReceiptPayload<ExtArgs>
       fields: Prisma.SchoolProfileReceiptFieldRefs
@@ -1151,6 +1308,154 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         count: {
           args: Prisma.SchoolProfileReceiptCountArgs<ExtArgs>
           result: runtime.Types.Utils.Optional<Prisma.SchoolProfileReceiptCountAggregateOutputType> | number
+        }
+      }
+    }
+    SchoolStaffPolicyReceipt: {
+      payload: Prisma.$SchoolStaffPolicyReceiptPayload<ExtArgs>
+      fields: Prisma.SchoolStaffPolicyReceiptFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.SchoolStaffPolicyReceiptFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolStaffPolicyReceiptPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.SchoolStaffPolicyReceiptFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolStaffPolicyReceiptPayload>
+        }
+        findFirst: {
+          args: Prisma.SchoolStaffPolicyReceiptFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolStaffPolicyReceiptPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.SchoolStaffPolicyReceiptFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolStaffPolicyReceiptPayload>
+        }
+        findMany: {
+          args: Prisma.SchoolStaffPolicyReceiptFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolStaffPolicyReceiptPayload>[]
+        }
+        create: {
+          args: Prisma.SchoolStaffPolicyReceiptCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolStaffPolicyReceiptPayload>
+        }
+        createMany: {
+          args: Prisma.SchoolStaffPolicyReceiptCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.SchoolStaffPolicyReceiptCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolStaffPolicyReceiptPayload>[]
+        }
+        delete: {
+          args: Prisma.SchoolStaffPolicyReceiptDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolStaffPolicyReceiptPayload>
+        }
+        update: {
+          args: Prisma.SchoolStaffPolicyReceiptUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolStaffPolicyReceiptPayload>
+        }
+        deleteMany: {
+          args: Prisma.SchoolStaffPolicyReceiptDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.SchoolStaffPolicyReceiptUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.SchoolStaffPolicyReceiptUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolStaffPolicyReceiptPayload>[]
+        }
+        upsert: {
+          args: Prisma.SchoolStaffPolicyReceiptUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolStaffPolicyReceiptPayload>
+        }
+        aggregate: {
+          args: Prisma.SchoolStaffPolicyReceiptAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateSchoolStaffPolicyReceipt>
+        }
+        groupBy: {
+          args: Prisma.SchoolStaffPolicyReceiptGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.SchoolStaffPolicyReceiptGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.SchoolStaffPolicyReceiptCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.SchoolStaffPolicyReceiptCountAggregateOutputType> | number
+        }
+      }
+    }
+    ClassSubjectRuleReceipt: {
+      payload: Prisma.$ClassSubjectRuleReceiptPayload<ExtArgs>
+      fields: Prisma.ClassSubjectRuleReceiptFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.ClassSubjectRuleReceiptFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassSubjectRuleReceiptPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.ClassSubjectRuleReceiptFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassSubjectRuleReceiptPayload>
+        }
+        findFirst: {
+          args: Prisma.ClassSubjectRuleReceiptFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassSubjectRuleReceiptPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.ClassSubjectRuleReceiptFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassSubjectRuleReceiptPayload>
+        }
+        findMany: {
+          args: Prisma.ClassSubjectRuleReceiptFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassSubjectRuleReceiptPayload>[]
+        }
+        create: {
+          args: Prisma.ClassSubjectRuleReceiptCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassSubjectRuleReceiptPayload>
+        }
+        createMany: {
+          args: Prisma.ClassSubjectRuleReceiptCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.ClassSubjectRuleReceiptCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassSubjectRuleReceiptPayload>[]
+        }
+        delete: {
+          args: Prisma.ClassSubjectRuleReceiptDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassSubjectRuleReceiptPayload>
+        }
+        update: {
+          args: Prisma.ClassSubjectRuleReceiptUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassSubjectRuleReceiptPayload>
+        }
+        deleteMany: {
+          args: Prisma.ClassSubjectRuleReceiptDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.ClassSubjectRuleReceiptUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.ClassSubjectRuleReceiptUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassSubjectRuleReceiptPayload>[]
+        }
+        upsert: {
+          args: Prisma.ClassSubjectRuleReceiptUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassSubjectRuleReceiptPayload>
+        }
+        aggregate: {
+          args: Prisma.ClassSubjectRuleReceiptAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateClassSubjectRuleReceipt>
+        }
+        groupBy: {
+          args: Prisma.ClassSubjectRuleReceiptGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.ClassSubjectRuleReceiptGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.ClassSubjectRuleReceiptCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.ClassSubjectRuleReceiptCountAggregateOutputType> | number
         }
       }
     }
@@ -2116,6 +2421,80 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         }
       }
     }
+    TermDetailsReceipt: {
+      payload: Prisma.$TermDetailsReceiptPayload<ExtArgs>
+      fields: Prisma.TermDetailsReceiptFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.TermDetailsReceiptFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TermDetailsReceiptPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.TermDetailsReceiptFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TermDetailsReceiptPayload>
+        }
+        findFirst: {
+          args: Prisma.TermDetailsReceiptFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TermDetailsReceiptPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.TermDetailsReceiptFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TermDetailsReceiptPayload>
+        }
+        findMany: {
+          args: Prisma.TermDetailsReceiptFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TermDetailsReceiptPayload>[]
+        }
+        create: {
+          args: Prisma.TermDetailsReceiptCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TermDetailsReceiptPayload>
+        }
+        createMany: {
+          args: Prisma.TermDetailsReceiptCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.TermDetailsReceiptCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TermDetailsReceiptPayload>[]
+        }
+        delete: {
+          args: Prisma.TermDetailsReceiptDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TermDetailsReceiptPayload>
+        }
+        update: {
+          args: Prisma.TermDetailsReceiptUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TermDetailsReceiptPayload>
+        }
+        deleteMany: {
+          args: Prisma.TermDetailsReceiptDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.TermDetailsReceiptUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.TermDetailsReceiptUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TermDetailsReceiptPayload>[]
+        }
+        upsert: {
+          args: Prisma.TermDetailsReceiptUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TermDetailsReceiptPayload>
+        }
+        aggregate: {
+          args: Prisma.TermDetailsReceiptAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateTermDetailsReceipt>
+        }
+        groupBy: {
+          args: Prisma.TermDetailsReceiptGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.TermDetailsReceiptGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.TermDetailsReceiptCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.TermDetailsReceiptCountAggregateOutputType> | number
+        }
+      }
+    }
     TermActivationReceipt: {
       payload: Prisma.$TermActivationReceiptPayload<ExtArgs>
       fields: Prisma.TermActivationReceiptFieldRefs
@@ -2261,6 +2640,80 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         count: {
           args: Prisma.GradeTeachingPlanReceiptCountArgs<ExtArgs>
           result: runtime.Types.Utils.Optional<Prisma.GradeTeachingPlanReceiptCountAggregateOutputType> | number
+        }
+      }
+    }
+    StaffConfigurationReceipt: {
+      payload: Prisma.$StaffConfigurationReceiptPayload<ExtArgs>
+      fields: Prisma.StaffConfigurationReceiptFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.StaffConfigurationReceiptFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StaffConfigurationReceiptPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.StaffConfigurationReceiptFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StaffConfigurationReceiptPayload>
+        }
+        findFirst: {
+          args: Prisma.StaffConfigurationReceiptFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StaffConfigurationReceiptPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.StaffConfigurationReceiptFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StaffConfigurationReceiptPayload>
+        }
+        findMany: {
+          args: Prisma.StaffConfigurationReceiptFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StaffConfigurationReceiptPayload>[]
+        }
+        create: {
+          args: Prisma.StaffConfigurationReceiptCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StaffConfigurationReceiptPayload>
+        }
+        createMany: {
+          args: Prisma.StaffConfigurationReceiptCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.StaffConfigurationReceiptCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StaffConfigurationReceiptPayload>[]
+        }
+        delete: {
+          args: Prisma.StaffConfigurationReceiptDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StaffConfigurationReceiptPayload>
+        }
+        update: {
+          args: Prisma.StaffConfigurationReceiptUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StaffConfigurationReceiptPayload>
+        }
+        deleteMany: {
+          args: Prisma.StaffConfigurationReceiptDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.StaffConfigurationReceiptUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.StaffConfigurationReceiptUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StaffConfigurationReceiptPayload>[]
+        }
+        upsert: {
+          args: Prisma.StaffConfigurationReceiptUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$StaffConfigurationReceiptPayload>
+        }
+        aggregate: {
+          args: Prisma.StaffConfigurationReceiptAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateStaffConfigurationReceipt>
+        }
+        groupBy: {
+          args: Prisma.StaffConfigurationReceiptGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.StaffConfigurationReceiptGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.StaffConfigurationReceiptCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.StaffConfigurationReceiptCountAggregateOutputType> | number
         }
       }
     }
@@ -2483,6 +2936,80 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         count: {
           args: Prisma.TermScreenPlacementCountArgs<ExtArgs>
           result: runtime.Types.Utils.Optional<Prisma.TermScreenPlacementCountAggregateOutputType> | number
+        }
+      }
+    }
+    SchoolTermActivation: {
+      payload: Prisma.$SchoolTermActivationPayload<ExtArgs>
+      fields: Prisma.SchoolTermActivationFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.SchoolTermActivationFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolTermActivationPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.SchoolTermActivationFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolTermActivationPayload>
+        }
+        findFirst: {
+          args: Prisma.SchoolTermActivationFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolTermActivationPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.SchoolTermActivationFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolTermActivationPayload>
+        }
+        findMany: {
+          args: Prisma.SchoolTermActivationFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolTermActivationPayload>[]
+        }
+        create: {
+          args: Prisma.SchoolTermActivationCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolTermActivationPayload>
+        }
+        createMany: {
+          args: Prisma.SchoolTermActivationCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.SchoolTermActivationCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolTermActivationPayload>[]
+        }
+        delete: {
+          args: Prisma.SchoolTermActivationDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolTermActivationPayload>
+        }
+        update: {
+          args: Prisma.SchoolTermActivationUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolTermActivationPayload>
+        }
+        deleteMany: {
+          args: Prisma.SchoolTermActivationDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.SchoolTermActivationUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.SchoolTermActivationUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolTermActivationPayload>[]
+        }
+        upsert: {
+          args: Prisma.SchoolTermActivationUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$SchoolTermActivationPayload>
+        }
+        aggregate: {
+          args: Prisma.SchoolTermActivationAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateSchoolTermActivation>
+        }
+        groupBy: {
+          args: Prisma.SchoolTermActivationGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.SchoolTermActivationGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.SchoolTermActivationCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.SchoolTermActivationCountAggregateOutputType> | number
         }
       }
     }
@@ -4336,6 +4863,80 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         }
       }
     }
+    NpepManagedUninstallGrant: {
+      payload: Prisma.$NpepManagedUninstallGrantPayload<ExtArgs>
+      fields: Prisma.NpepManagedUninstallGrantFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.NpepManagedUninstallGrantFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepManagedUninstallGrantPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.NpepManagedUninstallGrantFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepManagedUninstallGrantPayload>
+        }
+        findFirst: {
+          args: Prisma.NpepManagedUninstallGrantFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepManagedUninstallGrantPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.NpepManagedUninstallGrantFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepManagedUninstallGrantPayload>
+        }
+        findMany: {
+          args: Prisma.NpepManagedUninstallGrantFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepManagedUninstallGrantPayload>[]
+        }
+        create: {
+          args: Prisma.NpepManagedUninstallGrantCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepManagedUninstallGrantPayload>
+        }
+        createMany: {
+          args: Prisma.NpepManagedUninstallGrantCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.NpepManagedUninstallGrantCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepManagedUninstallGrantPayload>[]
+        }
+        delete: {
+          args: Prisma.NpepManagedUninstallGrantDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepManagedUninstallGrantPayload>
+        }
+        update: {
+          args: Prisma.NpepManagedUninstallGrantUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepManagedUninstallGrantPayload>
+        }
+        deleteMany: {
+          args: Prisma.NpepManagedUninstallGrantDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.NpepManagedUninstallGrantUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.NpepManagedUninstallGrantUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepManagedUninstallGrantPayload>[]
+        }
+        upsert: {
+          args: Prisma.NpepManagedUninstallGrantUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepManagedUninstallGrantPayload>
+        }
+        aggregate: {
+          args: Prisma.NpepManagedUninstallGrantAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateNpepManagedUninstallGrant>
+        }
+        groupBy: {
+          args: Prisma.NpepManagedUninstallGrantGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.NpepManagedUninstallGrantGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.NpepManagedUninstallGrantCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.NpepManagedUninstallGrantCountAggregateOutputType> | number
+        }
+      }
+    }
     NpepStudyDevice: {
       payload: Prisma.$NpepStudyDevicePayload<ExtArgs>
       fields: Prisma.NpepStudyDeviceFieldRefs
@@ -4407,6 +5008,80 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         count: {
           args: Prisma.NpepStudyDeviceCountArgs<ExtArgs>
           result: runtime.Types.Utils.Optional<Prisma.NpepStudyDeviceCountAggregateOutputType> | number
+        }
+      }
+    }
+    NpepFieldActionReceipt: {
+      payload: Prisma.$NpepFieldActionReceiptPayload<ExtArgs>
+      fields: Prisma.NpepFieldActionReceiptFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.NpepFieldActionReceiptFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepFieldActionReceiptPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.NpepFieldActionReceiptFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepFieldActionReceiptPayload>
+        }
+        findFirst: {
+          args: Prisma.NpepFieldActionReceiptFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepFieldActionReceiptPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.NpepFieldActionReceiptFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepFieldActionReceiptPayload>
+        }
+        findMany: {
+          args: Prisma.NpepFieldActionReceiptFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepFieldActionReceiptPayload>[]
+        }
+        create: {
+          args: Prisma.NpepFieldActionReceiptCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepFieldActionReceiptPayload>
+        }
+        createMany: {
+          args: Prisma.NpepFieldActionReceiptCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.NpepFieldActionReceiptCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepFieldActionReceiptPayload>[]
+        }
+        delete: {
+          args: Prisma.NpepFieldActionReceiptDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepFieldActionReceiptPayload>
+        }
+        update: {
+          args: Prisma.NpepFieldActionReceiptUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepFieldActionReceiptPayload>
+        }
+        deleteMany: {
+          args: Prisma.NpepFieldActionReceiptDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.NpepFieldActionReceiptUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.NpepFieldActionReceiptUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepFieldActionReceiptPayload>[]
+        }
+        upsert: {
+          args: Prisma.NpepFieldActionReceiptUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$NpepFieldActionReceiptPayload>
+        }
+        aggregate: {
+          args: Prisma.NpepFieldActionReceiptAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateNpepFieldActionReceipt>
+        }
+        groupBy: {
+          args: Prisma.NpepFieldActionReceiptGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.NpepFieldActionReceiptGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.NpepFieldActionReceiptCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.NpepFieldActionReceiptCountAggregateOutputType> | number
         }
       }
     }
@@ -6943,6 +7618,24 @@ export const SchoolScalarFieldEnum = {
 export type SchoolScalarFieldEnum = (typeof SchoolScalarFieldEnum)[keyof typeof SchoolScalarFieldEnum]
 
 
+export const NpepWebsitePolicyStateScalarFieldEnum = {
+  schoolId: 'schoolId',
+  revision: 'revision',
+  data: 'data'
+} as const
+
+export type NpepWebsitePolicyStateScalarFieldEnum = (typeof NpepWebsitePolicyStateScalarFieldEnum)[keyof typeof NpepWebsitePolicyStateScalarFieldEnum]
+
+
+export const NpepClassroomActionStateScalarFieldEnum = {
+  schoolId: 'schoolId',
+  revision: 'revision',
+  data: 'data'
+} as const
+
+export type NpepClassroomActionStateScalarFieldEnum = (typeof NpepClassroomActionStateScalarFieldEnum)[keyof typeof NpepClassroomActionStateScalarFieldEnum]
+
+
 export const SchoolProfileReceiptScalarFieldEnum = {
   schoolId: 'schoolId',
   requestId: 'requestId',
@@ -6953,6 +7646,30 @@ export const SchoolProfileReceiptScalarFieldEnum = {
 } as const
 
 export type SchoolProfileReceiptScalarFieldEnum = (typeof SchoolProfileReceiptScalarFieldEnum)[keyof typeof SchoolProfileReceiptScalarFieldEnum]
+
+
+export const SchoolStaffPolicyReceiptScalarFieldEnum = {
+  schoolId: 'schoolId',
+  requestId: 'requestId',
+  actorId: 'actorId',
+  digest: 'digest',
+  result: 'result',
+  createdAt: 'createdAt'
+} as const
+
+export type SchoolStaffPolicyReceiptScalarFieldEnum = (typeof SchoolStaffPolicyReceiptScalarFieldEnum)[keyof typeof SchoolStaffPolicyReceiptScalarFieldEnum]
+
+
+export const ClassSubjectRuleReceiptScalarFieldEnum = {
+  schoolId: 'schoolId',
+  requestId: 'requestId',
+  actorId: 'actorId',
+  digest: 'digest',
+  result: 'result',
+  createdAt: 'createdAt'
+} as const
+
+export type ClassSubjectRuleReceiptScalarFieldEnum = (typeof ClassSubjectRuleReceiptScalarFieldEnum)[keyof typeof ClassSubjectRuleReceiptScalarFieldEnum]
 
 
 export const SchoolHomeworkSettingsReceiptScalarFieldEnum = {
@@ -7112,6 +7829,17 @@ export const TermPreparationReceiptScalarFieldEnum = {
 export type TermPreparationReceiptScalarFieldEnum = (typeof TermPreparationReceiptScalarFieldEnum)[keyof typeof TermPreparationReceiptScalarFieldEnum]
 
 
+export const TermDetailsReceiptScalarFieldEnum = {
+  schoolId: 'schoolId',
+  requestId: 'requestId',
+  actorId: 'actorId',
+  digest: 'digest',
+  result: 'result'
+} as const
+
+export type TermDetailsReceiptScalarFieldEnum = (typeof TermDetailsReceiptScalarFieldEnum)[keyof typeof TermDetailsReceiptScalarFieldEnum]
+
+
 export const TermActivationReceiptScalarFieldEnum = {
   schoolId: 'schoolId',
   requestId: 'requestId',
@@ -7134,6 +7862,17 @@ export const GradeTeachingPlanReceiptScalarFieldEnum = {
 } as const
 
 export type GradeTeachingPlanReceiptScalarFieldEnum = (typeof GradeTeachingPlanReceiptScalarFieldEnum)[keyof typeof GradeTeachingPlanReceiptScalarFieldEnum]
+
+
+export const StaffConfigurationReceiptScalarFieldEnum = {
+  schoolId: 'schoolId',
+  requestId: 'requestId',
+  actorId: 'actorId',
+  result: 'result',
+  digest: 'digest'
+} as const
+
+export type StaffConfigurationReceiptScalarFieldEnum = (typeof StaffConfigurationReceiptScalarFieldEnum)[keyof typeof StaffConfigurationReceiptScalarFieldEnum]
 
 
 export const SchoolTeacherAllocationReceiptScalarFieldEnum = {
@@ -7163,6 +7902,7 @@ export const TermScreenPlacementScalarFieldEnum = {
   requestId: 'requestId',
   actorId: 'actorId',
   termId: 'termId',
+  activationRequestId: 'activationRequestId',
   bindingId: 'bindingId',
   fromClassId: 'fromClassId',
   targetClassId: 'targetClassId',
@@ -7172,6 +7912,15 @@ export const TermScreenPlacementScalarFieldEnum = {
 } as const
 
 export type TermScreenPlacementScalarFieldEnum = (typeof TermScreenPlacementScalarFieldEnum)[keyof typeof TermScreenPlacementScalarFieldEnum]
+
+
+export const SchoolTermActivationScalarFieldEnum = {
+  schoolId: 'schoolId',
+  termId: 'termId',
+  requestId: 'requestId'
+} as const
+
+export type SchoolTermActivationScalarFieldEnum = (typeof SchoolTermActivationScalarFieldEnum)[keyof typeof SchoolTermActivationScalarFieldEnum]
 
 
 export const CurrentCourseGroupReceiptScalarFieldEnum = {
@@ -7550,12 +8299,36 @@ export const NpepDeviceScalarFieldEnum = {
 export type NpepDeviceScalarFieldEnum = (typeof NpepDeviceScalarFieldEnum)[keyof typeof NpepDeviceScalarFieldEnum]
 
 
+export const NpepManagedUninstallGrantScalarFieldEnum = {
+  deviceId: 'deviceId',
+  tokenHash: 'tokenHash',
+  installId: 'installId',
+  policyVersion: 'policyVersion',
+  expiresAt: 'expiresAt'
+} as const
+
+export type NpepManagedUninstallGrantScalarFieldEnum = (typeof NpepManagedUninstallGrantScalarFieldEnum)[keyof typeof NpepManagedUninstallGrantScalarFieldEnum]
+
+
 export const NpepStudyDeviceScalarFieldEnum = {
   deviceId: 'deviceId',
   data: 'data'
 } as const
 
 export type NpepStudyDeviceScalarFieldEnum = (typeof NpepStudyDeviceScalarFieldEnum)[keyof typeof NpepStudyDeviceScalarFieldEnum]
+
+
+export const NpepFieldActionReceiptScalarFieldEnum = {
+  schoolId: 'schoolId',
+  actorId: 'actorId',
+  requestId: 'requestId',
+  deviceId: 'deviceId',
+  commandId: 'commandId',
+  digest: 'digest',
+  data: 'data'
+} as const
+
+export type NpepFieldActionReceiptScalarFieldEnum = (typeof NpepFieldActionReceiptScalarFieldEnum)[keyof typeof NpepFieldActionReceiptScalarFieldEnum]
 
 
 export const NpepSessionReceiptScalarFieldEnum = {
@@ -8120,6 +8893,20 @@ export type ListEnumTeacherAuthModeFieldRefInput<$PrismaModel> = FieldRefInputTy
 
 
 /**
+ * Reference to a field of type 'BigInt'
+ */
+export type BigIntFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'BigInt'>
+    
+
+
+/**
+ * Reference to a field of type 'BigInt[]'
+ */
+export type ListBigIntFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'BigInt[]'>
+    
+
+
+/**
  * Reference to a field of type 'SchoolMemberRole'
  */
 export type EnumSchoolMemberRoleFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'SchoolMemberRole'>
@@ -8342,20 +9129,6 @@ export type BytesFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, '
 export type ListBytesFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'Bytes[]'>
     
 
-
-/**
- * Reference to a field of type 'BigInt'
- */
-export type BigIntFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'BigInt'>
-    
-
-
-/**
- * Reference to a field of type 'BigInt[]'
- */
-export type ListBigIntFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'BigInt[]'>
-    
-
 /**
  * Batch Payload for updateMany & deleteMany & createMany
  */
@@ -8459,7 +9232,11 @@ export type GlobalOmitConfig = {
   device?: Prisma.DeviceOmit
   kVStore?: Prisma.KVStoreOmit
   school?: Prisma.SchoolOmit
+  npepWebsitePolicyState?: Prisma.NpepWebsitePolicyStateOmit
+  npepClassroomActionState?: Prisma.NpepClassroomActionStateOmit
   schoolProfileReceipt?: Prisma.SchoolProfileReceiptOmit
+  schoolStaffPolicyReceipt?: Prisma.SchoolStaffPolicyReceiptOmit
+  classSubjectRuleReceipt?: Prisma.ClassSubjectRuleReceiptOmit
   schoolHomeworkSettingsReceipt?: Prisma.SchoolHomeworkSettingsReceiptOmit
   instanceSetup?: Prisma.InstanceSetupOmit
   instanceSchoolTransfer?: Prisma.InstanceSchoolTransferOmit
@@ -8473,11 +9250,14 @@ export type GlobalOmitConfig = {
   currentGradeCreation?: Prisma.CurrentGradeCreationOmit
   schoolTeacherAccountReceipt?: Prisma.SchoolTeacherAccountReceiptOmit
   termPreparationReceipt?: Prisma.TermPreparationReceiptOmit
+  termDetailsReceipt?: Prisma.TermDetailsReceiptOmit
   termActivationReceipt?: Prisma.TermActivationReceiptOmit
   gradeTeachingPlanReceipt?: Prisma.GradeTeachingPlanReceiptOmit
+  staffConfigurationReceipt?: Prisma.StaffConfigurationReceiptOmit
   schoolTeacherAllocationReceipt?: Prisma.SchoolTeacherAllocationReceiptOmit
   schoolOrganizationImportReceipt?: Prisma.SchoolOrganizationImportReceiptOmit
   termScreenPlacement?: Prisma.TermScreenPlacementOmit
+  schoolTermActivation?: Prisma.SchoolTermActivationOmit
   currentCourseGroupReceipt?: Prisma.CurrentCourseGroupReceiptOmit
   grade?: Prisma.GradeOmit
   schoolSubjectCreation?: Prisma.SchoolSubjectCreationOmit
@@ -8503,7 +9283,9 @@ export type GlobalOmitConfig = {
   npepPairing?: Prisma.NpepPairingOmit
   npepScreenPairingTicket?: Prisma.NpepScreenPairingTicketOmit
   npepDevice?: Prisma.NpepDeviceOmit
+  npepManagedUninstallGrant?: Prisma.NpepManagedUninstallGrantOmit
   npepStudyDevice?: Prisma.NpepStudyDeviceOmit
+  npepFieldActionReceipt?: Prisma.NpepFieldActionReceiptOmit
   npepSessionReceipt?: Prisma.NpepSessionReceiptOmit
   npepAudit?: Prisma.NpepAuditOmit
   npepNoiseSchedulePolicy?: Prisma.NpepNoiseSchedulePolicyOmit

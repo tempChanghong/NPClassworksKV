@@ -347,6 +347,8 @@ export type AccountWhereInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginListRelationFilter
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptListRelationFilter
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptListRelationFilter
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptListRelationFilter
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptListRelationFilter
 }
 
 export type AccountOrderByWithRelationInput = {
@@ -388,6 +390,8 @@ export type AccountOrderByWithRelationInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginOrderByRelationAggregateInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptOrderByRelationAggregateInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptOrderByRelationAggregateInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptOrderByRelationAggregateInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptOrderByRelationAggregateInput
 }
 
 export type AccountWhereUniqueInput = Prisma.AtLeast<{
@@ -433,6 +437,8 @@ export type AccountWhereUniqueInput = Prisma.AtLeast<{
   schoolManagementLogins?: Prisma.SchoolManagementLoginListRelationFilter
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptListRelationFilter
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptListRelationFilter
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptListRelationFilter
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptListRelationFilter
 }, "id" | "provider_providerId">
 
 export type AccountOrderByWithAggregationInput = {
@@ -526,6 +532,8 @@ export type AccountCreateInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
 }
 
 export type AccountUncheckedCreateInput = {
@@ -567,6 +575,8 @@ export type AccountUncheckedCreateInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
 }
 
 export type AccountUpdateInput = {
@@ -608,6 +618,8 @@ export type AccountUpdateInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUncheckedUpdateInput = {
@@ -649,6 +661,8 @@ export type AccountUncheckedUpdateInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
 }
 
 export type AccountCreateManyInput = {
@@ -890,6 +904,34 @@ export type AccountUpdateOneRequiredWithoutSchoolProfileReceiptsNestedInput = {
   upsert?: Prisma.AccountUpsertWithoutSchoolProfileReceiptsInput
   connect?: Prisma.AccountWhereUniqueInput
   update?: Prisma.XOR<Prisma.XOR<Prisma.AccountUpdateToOneWithWhereWithoutSchoolProfileReceiptsInput, Prisma.AccountUpdateWithoutSchoolProfileReceiptsInput>, Prisma.AccountUncheckedUpdateWithoutSchoolProfileReceiptsInput>
+}
+
+export type AccountCreateNestedOneWithoutSchoolStaffPolicyReceiptsInput = {
+  create?: Prisma.XOR<Prisma.AccountCreateWithoutSchoolStaffPolicyReceiptsInput, Prisma.AccountUncheckedCreateWithoutSchoolStaffPolicyReceiptsInput>
+  connectOrCreate?: Prisma.AccountCreateOrConnectWithoutSchoolStaffPolicyReceiptsInput
+  connect?: Prisma.AccountWhereUniqueInput
+}
+
+export type AccountUpdateOneRequiredWithoutSchoolStaffPolicyReceiptsNestedInput = {
+  create?: Prisma.XOR<Prisma.AccountCreateWithoutSchoolStaffPolicyReceiptsInput, Prisma.AccountUncheckedCreateWithoutSchoolStaffPolicyReceiptsInput>
+  connectOrCreate?: Prisma.AccountCreateOrConnectWithoutSchoolStaffPolicyReceiptsInput
+  upsert?: Prisma.AccountUpsertWithoutSchoolStaffPolicyReceiptsInput
+  connect?: Prisma.AccountWhereUniqueInput
+  update?: Prisma.XOR<Prisma.XOR<Prisma.AccountUpdateToOneWithWhereWithoutSchoolStaffPolicyReceiptsInput, Prisma.AccountUpdateWithoutSchoolStaffPolicyReceiptsInput>, Prisma.AccountUncheckedUpdateWithoutSchoolStaffPolicyReceiptsInput>
+}
+
+export type AccountCreateNestedOneWithoutClassSubjectRuleReceiptsInput = {
+  create?: Prisma.XOR<Prisma.AccountCreateWithoutClassSubjectRuleReceiptsInput, Prisma.AccountUncheckedCreateWithoutClassSubjectRuleReceiptsInput>
+  connectOrCreate?: Prisma.AccountCreateOrConnectWithoutClassSubjectRuleReceiptsInput
+  connect?: Prisma.AccountWhereUniqueInput
+}
+
+export type AccountUpdateOneRequiredWithoutClassSubjectRuleReceiptsNestedInput = {
+  create?: Prisma.XOR<Prisma.AccountCreateWithoutClassSubjectRuleReceiptsInput, Prisma.AccountUncheckedCreateWithoutClassSubjectRuleReceiptsInput>
+  connectOrCreate?: Prisma.AccountCreateOrConnectWithoutClassSubjectRuleReceiptsInput
+  upsert?: Prisma.AccountUpsertWithoutClassSubjectRuleReceiptsInput
+  connect?: Prisma.AccountWhereUniqueInput
+  update?: Prisma.XOR<Prisma.XOR<Prisma.AccountUpdateToOneWithWhereWithoutClassSubjectRuleReceiptsInput, Prisma.AccountUpdateWithoutClassSubjectRuleReceiptsInput>, Prisma.AccountUncheckedUpdateWithoutClassSubjectRuleReceiptsInput>
 }
 
 export type AccountCreateNestedOneWithoutSchoolMembershipsInput = {
@@ -1152,6 +1194,8 @@ export type AccountCreateWithoutPreferencesInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
 }
 
 export type AccountUncheckedCreateWithoutPreferencesInput = {
@@ -1192,6 +1236,8 @@ export type AccountUncheckedCreateWithoutPreferencesInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
 }
 
 export type AccountCreateOrConnectWithoutPreferencesInput = {
@@ -1248,6 +1294,8 @@ export type AccountUpdateWithoutPreferencesInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUncheckedUpdateWithoutPreferencesInput = {
@@ -1288,6 +1336,8 @@ export type AccountUncheckedUpdateWithoutPreferencesInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
 }
 
 export type AccountCreateWithoutSessionsInput = {
@@ -1328,6 +1378,8 @@ export type AccountCreateWithoutSessionsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
 }
 
 export type AccountUncheckedCreateWithoutSessionsInput = {
@@ -1368,6 +1420,8 @@ export type AccountUncheckedCreateWithoutSessionsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
 }
 
 export type AccountCreateOrConnectWithoutSessionsInput = {
@@ -1424,6 +1478,8 @@ export type AccountUpdateWithoutSessionsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUncheckedUpdateWithoutSessionsInput = {
@@ -1464,6 +1520,8 @@ export type AccountUncheckedUpdateWithoutSessionsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
 }
 
 export type AccountCreateWithoutDevicesInput = {
@@ -1504,6 +1562,8 @@ export type AccountCreateWithoutDevicesInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
 }
 
 export type AccountUncheckedCreateWithoutDevicesInput = {
@@ -1544,6 +1604,8 @@ export type AccountUncheckedCreateWithoutDevicesInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
 }
 
 export type AccountCreateOrConnectWithoutDevicesInput = {
@@ -1600,6 +1662,8 @@ export type AccountUpdateWithoutDevicesInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUncheckedUpdateWithoutDevicesInput = {
@@ -1640,6 +1704,8 @@ export type AccountUncheckedUpdateWithoutDevicesInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
 }
 
 export type AccountCreateWithoutSchoolProfileReceiptsInput = {
@@ -1680,6 +1746,8 @@ export type AccountCreateWithoutSchoolProfileReceiptsInput = {
   issuedScreenCommands?: Prisma.ClassroomScreenCommandCreateNestedManyWithoutIssuedByInput
   schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
 }
 
 export type AccountUncheckedCreateWithoutSchoolProfileReceiptsInput = {
@@ -1720,6 +1788,8 @@ export type AccountUncheckedCreateWithoutSchoolProfileReceiptsInput = {
   issuedScreenCommands?: Prisma.ClassroomScreenCommandUncheckedCreateNestedManyWithoutIssuedByInput
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
 }
 
 export type AccountCreateOrConnectWithoutSchoolProfileReceiptsInput = {
@@ -1776,6 +1846,8 @@ export type AccountUpdateWithoutSchoolProfileReceiptsInput = {
   issuedScreenCommands?: Prisma.ClassroomScreenCommandUpdateManyWithoutIssuedByNestedInput
   schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUncheckedUpdateWithoutSchoolProfileReceiptsInput = {
@@ -1816,6 +1888,376 @@ export type AccountUncheckedUpdateWithoutSchoolProfileReceiptsInput = {
   issuedScreenCommands?: Prisma.ClassroomScreenCommandUncheckedUpdateManyWithoutIssuedByNestedInput
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
+}
+
+export type AccountCreateWithoutSchoolStaffPolicyReceiptsInput = {
+  id?: string
+  provider: string
+  providerId: string
+  email?: string | null
+  name?: string | null
+  avatarUrl?: string | null
+  providerData?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  accessToken?: string | null
+  createdAt?: Date | string
+  updatedAt?: Date | string
+  refreshToken?: string | null
+  refreshTokenExpiry?: Date | string | null
+  tokenVersion?: number
+  localUsername?: string | null
+  localPasswordHash?: string | null
+  localLoginFailures?: number
+  localLockedUntil?: Date | string | null
+  localDisabled?: boolean
+  lastLoginAt?: Date | string | null
+  devices?: Prisma.DeviceCreateNestedManyWithoutAccountInput
+  sessions?: Prisma.AccountSessionCreateNestedManyWithoutAccountInput
+  preferences?: Prisma.AccountPreferenceCreateNestedManyWithoutAccountInput
+  publications?: Prisma.PublicationCreateNestedManyWithoutAuthorInput
+  certifiedPublications?: Prisma.PublicationCreateNestedManyWithoutCertifiedByInput
+  classroomScreensCreated?: Prisma.ClassroomScreenBindingCreateNestedManyWithoutCreatedByInput
+  publicationRevisionEdits?: Prisma.PublicationRevisionCreateNestedManyWithoutEditorInput
+  publicationRevisionCertifications?: Prisma.PublicationRevisionCreateNestedManyWithoutCertifiedByInput
+  attendanceDaysUpdated?: Prisma.ClassAttendanceDayCreateNestedManyWithoutUpdatedByAccountInput
+  schoolMemberships?: Prisma.SchoolMemberCreateNestedManyWithoutAccountInput
+  workspaceMemberships?: Prisma.WorkspaceMemberCreateNestedManyWithoutAccountInput
+  teachingAssignments?: Prisma.TeachingAssignmentCreateNestedManyWithoutAccountInput
+  gradeLeaderships?: Prisma.GradeLeadershipCreateNestedManyWithoutAccountInput
+  administrativeClassLeaderships?: Prisma.AdministrativeClassLeadershipCreateNestedManyWithoutAccountInput
+  auditLogs?: Prisma.AuditLogCreateNestedManyWithoutActorAccountInput
+  issuedScreenCommands?: Prisma.ClassroomScreenCommandCreateNestedManyWithoutIssuedByInput
+  schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
+  schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
+  schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
+}
+
+export type AccountUncheckedCreateWithoutSchoolStaffPolicyReceiptsInput = {
+  id?: string
+  provider: string
+  providerId: string
+  email?: string | null
+  name?: string | null
+  avatarUrl?: string | null
+  providerData?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  accessToken?: string | null
+  createdAt?: Date | string
+  updatedAt?: Date | string
+  refreshToken?: string | null
+  refreshTokenExpiry?: Date | string | null
+  tokenVersion?: number
+  localUsername?: string | null
+  localPasswordHash?: string | null
+  localLoginFailures?: number
+  localLockedUntil?: Date | string | null
+  localDisabled?: boolean
+  lastLoginAt?: Date | string | null
+  devices?: Prisma.DeviceUncheckedCreateNestedManyWithoutAccountInput
+  sessions?: Prisma.AccountSessionUncheckedCreateNestedManyWithoutAccountInput
+  preferences?: Prisma.AccountPreferenceUncheckedCreateNestedManyWithoutAccountInput
+  publications?: Prisma.PublicationUncheckedCreateNestedManyWithoutAuthorInput
+  certifiedPublications?: Prisma.PublicationUncheckedCreateNestedManyWithoutCertifiedByInput
+  classroomScreensCreated?: Prisma.ClassroomScreenBindingUncheckedCreateNestedManyWithoutCreatedByInput
+  publicationRevisionEdits?: Prisma.PublicationRevisionUncheckedCreateNestedManyWithoutEditorInput
+  publicationRevisionCertifications?: Prisma.PublicationRevisionUncheckedCreateNestedManyWithoutCertifiedByInput
+  attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedCreateNestedManyWithoutUpdatedByAccountInput
+  schoolMemberships?: Prisma.SchoolMemberUncheckedCreateNestedManyWithoutAccountInput
+  workspaceMemberships?: Prisma.WorkspaceMemberUncheckedCreateNestedManyWithoutAccountInput
+  teachingAssignments?: Prisma.TeachingAssignmentUncheckedCreateNestedManyWithoutAccountInput
+  gradeLeaderships?: Prisma.GradeLeadershipUncheckedCreateNestedManyWithoutAccountInput
+  administrativeClassLeaderships?: Prisma.AdministrativeClassLeadershipUncheckedCreateNestedManyWithoutAccountInput
+  auditLogs?: Prisma.AuditLogUncheckedCreateNestedManyWithoutActorAccountInput
+  issuedScreenCommands?: Prisma.ClassroomScreenCommandUncheckedCreateNestedManyWithoutIssuedByInput
+  schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
+  schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
+}
+
+export type AccountCreateOrConnectWithoutSchoolStaffPolicyReceiptsInput = {
+  where: Prisma.AccountWhereUniqueInput
+  create: Prisma.XOR<Prisma.AccountCreateWithoutSchoolStaffPolicyReceiptsInput, Prisma.AccountUncheckedCreateWithoutSchoolStaffPolicyReceiptsInput>
+}
+
+export type AccountUpsertWithoutSchoolStaffPolicyReceiptsInput = {
+  update: Prisma.XOR<Prisma.AccountUpdateWithoutSchoolStaffPolicyReceiptsInput, Prisma.AccountUncheckedUpdateWithoutSchoolStaffPolicyReceiptsInput>
+  create: Prisma.XOR<Prisma.AccountCreateWithoutSchoolStaffPolicyReceiptsInput, Prisma.AccountUncheckedCreateWithoutSchoolStaffPolicyReceiptsInput>
+  where?: Prisma.AccountWhereInput
+}
+
+export type AccountUpdateToOneWithWhereWithoutSchoolStaffPolicyReceiptsInput = {
+  where?: Prisma.AccountWhereInput
+  data: Prisma.XOR<Prisma.AccountUpdateWithoutSchoolStaffPolicyReceiptsInput, Prisma.AccountUncheckedUpdateWithoutSchoolStaffPolicyReceiptsInput>
+}
+
+export type AccountUpdateWithoutSchoolStaffPolicyReceiptsInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  provider?: Prisma.StringFieldUpdateOperationsInput | string
+  providerId?: Prisma.StringFieldUpdateOperationsInput | string
+  email?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  name?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  avatarUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  providerData?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  accessToken?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  refreshToken?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  refreshTokenExpiry?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  tokenVersion?: Prisma.IntFieldUpdateOperationsInput | number
+  localUsername?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  localPasswordHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  localLoginFailures?: Prisma.IntFieldUpdateOperationsInput | number
+  localLockedUntil?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  localDisabled?: Prisma.BoolFieldUpdateOperationsInput | boolean
+  lastLoginAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  devices?: Prisma.DeviceUpdateManyWithoutAccountNestedInput
+  sessions?: Prisma.AccountSessionUpdateManyWithoutAccountNestedInput
+  preferences?: Prisma.AccountPreferenceUpdateManyWithoutAccountNestedInput
+  publications?: Prisma.PublicationUpdateManyWithoutAuthorNestedInput
+  certifiedPublications?: Prisma.PublicationUpdateManyWithoutCertifiedByNestedInput
+  classroomScreensCreated?: Prisma.ClassroomScreenBindingUpdateManyWithoutCreatedByNestedInput
+  publicationRevisionEdits?: Prisma.PublicationRevisionUpdateManyWithoutEditorNestedInput
+  publicationRevisionCertifications?: Prisma.PublicationRevisionUpdateManyWithoutCertifiedByNestedInput
+  attendanceDaysUpdated?: Prisma.ClassAttendanceDayUpdateManyWithoutUpdatedByAccountNestedInput
+  schoolMemberships?: Prisma.SchoolMemberUpdateManyWithoutAccountNestedInput
+  workspaceMemberships?: Prisma.WorkspaceMemberUpdateManyWithoutAccountNestedInput
+  teachingAssignments?: Prisma.TeachingAssignmentUpdateManyWithoutAccountNestedInput
+  gradeLeaderships?: Prisma.GradeLeadershipUpdateManyWithoutAccountNestedInput
+  administrativeClassLeaderships?: Prisma.AdministrativeClassLeadershipUpdateManyWithoutAccountNestedInput
+  auditLogs?: Prisma.AuditLogUpdateManyWithoutActorAccountNestedInput
+  issuedScreenCommands?: Prisma.ClassroomScreenCommandUpdateManyWithoutIssuedByNestedInput
+  schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
+  schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
+  schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
+}
+
+export type AccountUncheckedUpdateWithoutSchoolStaffPolicyReceiptsInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  provider?: Prisma.StringFieldUpdateOperationsInput | string
+  providerId?: Prisma.StringFieldUpdateOperationsInput | string
+  email?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  name?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  avatarUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  providerData?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  accessToken?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  refreshToken?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  refreshTokenExpiry?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  tokenVersion?: Prisma.IntFieldUpdateOperationsInput | number
+  localUsername?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  localPasswordHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  localLoginFailures?: Prisma.IntFieldUpdateOperationsInput | number
+  localLockedUntil?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  localDisabled?: Prisma.BoolFieldUpdateOperationsInput | boolean
+  lastLoginAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  devices?: Prisma.DeviceUncheckedUpdateManyWithoutAccountNestedInput
+  sessions?: Prisma.AccountSessionUncheckedUpdateManyWithoutAccountNestedInput
+  preferences?: Prisma.AccountPreferenceUncheckedUpdateManyWithoutAccountNestedInput
+  publications?: Prisma.PublicationUncheckedUpdateManyWithoutAuthorNestedInput
+  certifiedPublications?: Prisma.PublicationUncheckedUpdateManyWithoutCertifiedByNestedInput
+  classroomScreensCreated?: Prisma.ClassroomScreenBindingUncheckedUpdateManyWithoutCreatedByNestedInput
+  publicationRevisionEdits?: Prisma.PublicationRevisionUncheckedUpdateManyWithoutEditorNestedInput
+  publicationRevisionCertifications?: Prisma.PublicationRevisionUncheckedUpdateManyWithoutCertifiedByNestedInput
+  attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedUpdateManyWithoutUpdatedByAccountNestedInput
+  schoolMemberships?: Prisma.SchoolMemberUncheckedUpdateManyWithoutAccountNestedInput
+  workspaceMemberships?: Prisma.WorkspaceMemberUncheckedUpdateManyWithoutAccountNestedInput
+  teachingAssignments?: Prisma.TeachingAssignmentUncheckedUpdateManyWithoutAccountNestedInput
+  gradeLeaderships?: Prisma.GradeLeadershipUncheckedUpdateManyWithoutAccountNestedInput
+  administrativeClassLeaderships?: Prisma.AdministrativeClassLeadershipUncheckedUpdateManyWithoutAccountNestedInput
+  auditLogs?: Prisma.AuditLogUncheckedUpdateManyWithoutActorAccountNestedInput
+  issuedScreenCommands?: Prisma.ClassroomScreenCommandUncheckedUpdateManyWithoutIssuedByNestedInput
+  schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
+  schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
+}
+
+export type AccountCreateWithoutClassSubjectRuleReceiptsInput = {
+  id?: string
+  provider: string
+  providerId: string
+  email?: string | null
+  name?: string | null
+  avatarUrl?: string | null
+  providerData?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  accessToken?: string | null
+  createdAt?: Date | string
+  updatedAt?: Date | string
+  refreshToken?: string | null
+  refreshTokenExpiry?: Date | string | null
+  tokenVersion?: number
+  localUsername?: string | null
+  localPasswordHash?: string | null
+  localLoginFailures?: number
+  localLockedUntil?: Date | string | null
+  localDisabled?: boolean
+  lastLoginAt?: Date | string | null
+  devices?: Prisma.DeviceCreateNestedManyWithoutAccountInput
+  sessions?: Prisma.AccountSessionCreateNestedManyWithoutAccountInput
+  preferences?: Prisma.AccountPreferenceCreateNestedManyWithoutAccountInput
+  publications?: Prisma.PublicationCreateNestedManyWithoutAuthorInput
+  certifiedPublications?: Prisma.PublicationCreateNestedManyWithoutCertifiedByInput
+  classroomScreensCreated?: Prisma.ClassroomScreenBindingCreateNestedManyWithoutCreatedByInput
+  publicationRevisionEdits?: Prisma.PublicationRevisionCreateNestedManyWithoutEditorInput
+  publicationRevisionCertifications?: Prisma.PublicationRevisionCreateNestedManyWithoutCertifiedByInput
+  attendanceDaysUpdated?: Prisma.ClassAttendanceDayCreateNestedManyWithoutUpdatedByAccountInput
+  schoolMemberships?: Prisma.SchoolMemberCreateNestedManyWithoutAccountInput
+  workspaceMemberships?: Prisma.WorkspaceMemberCreateNestedManyWithoutAccountInput
+  teachingAssignments?: Prisma.TeachingAssignmentCreateNestedManyWithoutAccountInput
+  gradeLeaderships?: Prisma.GradeLeadershipCreateNestedManyWithoutAccountInput
+  administrativeClassLeaderships?: Prisma.AdministrativeClassLeadershipCreateNestedManyWithoutAccountInput
+  auditLogs?: Prisma.AuditLogCreateNestedManyWithoutActorAccountInput
+  issuedScreenCommands?: Prisma.ClassroomScreenCommandCreateNestedManyWithoutIssuedByInput
+  schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
+  schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
+  schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+}
+
+export type AccountUncheckedCreateWithoutClassSubjectRuleReceiptsInput = {
+  id?: string
+  provider: string
+  providerId: string
+  email?: string | null
+  name?: string | null
+  avatarUrl?: string | null
+  providerData?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  accessToken?: string | null
+  createdAt?: Date | string
+  updatedAt?: Date | string
+  refreshToken?: string | null
+  refreshTokenExpiry?: Date | string | null
+  tokenVersion?: number
+  localUsername?: string | null
+  localPasswordHash?: string | null
+  localLoginFailures?: number
+  localLockedUntil?: Date | string | null
+  localDisabled?: boolean
+  lastLoginAt?: Date | string | null
+  devices?: Prisma.DeviceUncheckedCreateNestedManyWithoutAccountInput
+  sessions?: Prisma.AccountSessionUncheckedCreateNestedManyWithoutAccountInput
+  preferences?: Prisma.AccountPreferenceUncheckedCreateNestedManyWithoutAccountInput
+  publications?: Prisma.PublicationUncheckedCreateNestedManyWithoutAuthorInput
+  certifiedPublications?: Prisma.PublicationUncheckedCreateNestedManyWithoutCertifiedByInput
+  classroomScreensCreated?: Prisma.ClassroomScreenBindingUncheckedCreateNestedManyWithoutCreatedByInput
+  publicationRevisionEdits?: Prisma.PublicationRevisionUncheckedCreateNestedManyWithoutEditorInput
+  publicationRevisionCertifications?: Prisma.PublicationRevisionUncheckedCreateNestedManyWithoutCertifiedByInput
+  attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedCreateNestedManyWithoutUpdatedByAccountInput
+  schoolMemberships?: Prisma.SchoolMemberUncheckedCreateNestedManyWithoutAccountInput
+  workspaceMemberships?: Prisma.WorkspaceMemberUncheckedCreateNestedManyWithoutAccountInput
+  teachingAssignments?: Prisma.TeachingAssignmentUncheckedCreateNestedManyWithoutAccountInput
+  gradeLeaderships?: Prisma.GradeLeadershipUncheckedCreateNestedManyWithoutAccountInput
+  administrativeClassLeaderships?: Prisma.AdministrativeClassLeadershipUncheckedCreateNestedManyWithoutAccountInput
+  auditLogs?: Prisma.AuditLogUncheckedCreateNestedManyWithoutActorAccountInput
+  issuedScreenCommands?: Prisma.ClassroomScreenCommandUncheckedCreateNestedManyWithoutIssuedByInput
+  schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
+  schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+}
+
+export type AccountCreateOrConnectWithoutClassSubjectRuleReceiptsInput = {
+  where: Prisma.AccountWhereUniqueInput
+  create: Prisma.XOR<Prisma.AccountCreateWithoutClassSubjectRuleReceiptsInput, Prisma.AccountUncheckedCreateWithoutClassSubjectRuleReceiptsInput>
+}
+
+export type AccountUpsertWithoutClassSubjectRuleReceiptsInput = {
+  update: Prisma.XOR<Prisma.AccountUpdateWithoutClassSubjectRuleReceiptsInput, Prisma.AccountUncheckedUpdateWithoutClassSubjectRuleReceiptsInput>
+  create: Prisma.XOR<Prisma.AccountCreateWithoutClassSubjectRuleReceiptsInput, Prisma.AccountUncheckedCreateWithoutClassSubjectRuleReceiptsInput>
+  where?: Prisma.AccountWhereInput
+}
+
+export type AccountUpdateToOneWithWhereWithoutClassSubjectRuleReceiptsInput = {
+  where?: Prisma.AccountWhereInput
+  data: Prisma.XOR<Prisma.AccountUpdateWithoutClassSubjectRuleReceiptsInput, Prisma.AccountUncheckedUpdateWithoutClassSubjectRuleReceiptsInput>
+}
+
+export type AccountUpdateWithoutClassSubjectRuleReceiptsInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  provider?: Prisma.StringFieldUpdateOperationsInput | string
+  providerId?: Prisma.StringFieldUpdateOperationsInput | string
+  email?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  name?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  avatarUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  providerData?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  accessToken?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  refreshToken?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  refreshTokenExpiry?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  tokenVersion?: Prisma.IntFieldUpdateOperationsInput | number
+  localUsername?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  localPasswordHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  localLoginFailures?: Prisma.IntFieldUpdateOperationsInput | number
+  localLockedUntil?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  localDisabled?: Prisma.BoolFieldUpdateOperationsInput | boolean
+  lastLoginAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  devices?: Prisma.DeviceUpdateManyWithoutAccountNestedInput
+  sessions?: Prisma.AccountSessionUpdateManyWithoutAccountNestedInput
+  preferences?: Prisma.AccountPreferenceUpdateManyWithoutAccountNestedInput
+  publications?: Prisma.PublicationUpdateManyWithoutAuthorNestedInput
+  certifiedPublications?: Prisma.PublicationUpdateManyWithoutCertifiedByNestedInput
+  classroomScreensCreated?: Prisma.ClassroomScreenBindingUpdateManyWithoutCreatedByNestedInput
+  publicationRevisionEdits?: Prisma.PublicationRevisionUpdateManyWithoutEditorNestedInput
+  publicationRevisionCertifications?: Prisma.PublicationRevisionUpdateManyWithoutCertifiedByNestedInput
+  attendanceDaysUpdated?: Prisma.ClassAttendanceDayUpdateManyWithoutUpdatedByAccountNestedInput
+  schoolMemberships?: Prisma.SchoolMemberUpdateManyWithoutAccountNestedInput
+  workspaceMemberships?: Prisma.WorkspaceMemberUpdateManyWithoutAccountNestedInput
+  teachingAssignments?: Prisma.TeachingAssignmentUpdateManyWithoutAccountNestedInput
+  gradeLeaderships?: Prisma.GradeLeadershipUpdateManyWithoutAccountNestedInput
+  administrativeClassLeaderships?: Prisma.AdministrativeClassLeadershipUpdateManyWithoutAccountNestedInput
+  auditLogs?: Prisma.AuditLogUpdateManyWithoutActorAccountNestedInput
+  issuedScreenCommands?: Prisma.ClassroomScreenCommandUpdateManyWithoutIssuedByNestedInput
+  schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
+  schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
+  schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+}
+
+export type AccountUncheckedUpdateWithoutClassSubjectRuleReceiptsInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  provider?: Prisma.StringFieldUpdateOperationsInput | string
+  providerId?: Prisma.StringFieldUpdateOperationsInput | string
+  email?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  name?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  avatarUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  providerData?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  accessToken?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  refreshToken?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  refreshTokenExpiry?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  tokenVersion?: Prisma.IntFieldUpdateOperationsInput | number
+  localUsername?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  localPasswordHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  localLoginFailures?: Prisma.IntFieldUpdateOperationsInput | number
+  localLockedUntil?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  localDisabled?: Prisma.BoolFieldUpdateOperationsInput | boolean
+  lastLoginAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  devices?: Prisma.DeviceUncheckedUpdateManyWithoutAccountNestedInput
+  sessions?: Prisma.AccountSessionUncheckedUpdateManyWithoutAccountNestedInput
+  preferences?: Prisma.AccountPreferenceUncheckedUpdateManyWithoutAccountNestedInput
+  publications?: Prisma.PublicationUncheckedUpdateManyWithoutAuthorNestedInput
+  certifiedPublications?: Prisma.PublicationUncheckedUpdateManyWithoutCertifiedByNestedInput
+  classroomScreensCreated?: Prisma.ClassroomScreenBindingUncheckedUpdateManyWithoutCreatedByNestedInput
+  publicationRevisionEdits?: Prisma.PublicationRevisionUncheckedUpdateManyWithoutEditorNestedInput
+  publicationRevisionCertifications?: Prisma.PublicationRevisionUncheckedUpdateManyWithoutCertifiedByNestedInput
+  attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedUpdateManyWithoutUpdatedByAccountNestedInput
+  schoolMemberships?: Prisma.SchoolMemberUncheckedUpdateManyWithoutAccountNestedInput
+  workspaceMemberships?: Prisma.WorkspaceMemberUncheckedUpdateManyWithoutAccountNestedInput
+  teachingAssignments?: Prisma.TeachingAssignmentUncheckedUpdateManyWithoutAccountNestedInput
+  gradeLeaderships?: Prisma.GradeLeadershipUncheckedUpdateManyWithoutAccountNestedInput
+  administrativeClassLeaderships?: Prisma.AdministrativeClassLeadershipUncheckedUpdateManyWithoutAccountNestedInput
+  auditLogs?: Prisma.AuditLogUncheckedUpdateManyWithoutActorAccountNestedInput
+  issuedScreenCommands?: Prisma.ClassroomScreenCommandUncheckedUpdateManyWithoutIssuedByNestedInput
+  schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
+  schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
 }
 
 export type AccountCreateWithoutSchoolMembershipsInput = {
@@ -1856,6 +2298,8 @@ export type AccountCreateWithoutSchoolMembershipsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
 }
 
 export type AccountUncheckedCreateWithoutSchoolMembershipsInput = {
@@ -1896,6 +2340,8 @@ export type AccountUncheckedCreateWithoutSchoolMembershipsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
 }
 
 export type AccountCreateOrConnectWithoutSchoolMembershipsInput = {
@@ -1952,6 +2398,8 @@ export type AccountUpdateWithoutSchoolMembershipsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUncheckedUpdateWithoutSchoolMembershipsInput = {
@@ -1992,6 +2440,8 @@ export type AccountUncheckedUpdateWithoutSchoolMembershipsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
 }
 
 export type AccountCreateWithoutSchoolManagementLoginsInput = {
@@ -2032,6 +2482,8 @@ export type AccountCreateWithoutSchoolManagementLoginsInput = {
   issuedScreenCommands?: Prisma.ClassroomScreenCommandCreateNestedManyWithoutIssuedByInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
 }
 
 export type AccountUncheckedCreateWithoutSchoolManagementLoginsInput = {
@@ -2072,6 +2524,8 @@ export type AccountUncheckedCreateWithoutSchoolManagementLoginsInput = {
   issuedScreenCommands?: Prisma.ClassroomScreenCommandUncheckedCreateNestedManyWithoutIssuedByInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
 }
 
 export type AccountCreateOrConnectWithoutSchoolManagementLoginsInput = {
@@ -2128,6 +2582,8 @@ export type AccountUpdateWithoutSchoolManagementLoginsInput = {
   issuedScreenCommands?: Prisma.ClassroomScreenCommandUpdateManyWithoutIssuedByNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUncheckedUpdateWithoutSchoolManagementLoginsInput = {
@@ -2168,6 +2624,8 @@ export type AccountUncheckedUpdateWithoutSchoolManagementLoginsInput = {
   issuedScreenCommands?: Prisma.ClassroomScreenCommandUncheckedUpdateManyWithoutIssuedByNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
 }
 
 export type AccountCreateWithoutSchoolManagementAccountReceiptsInput = {
@@ -2208,6 +2666,8 @@ export type AccountCreateWithoutSchoolManagementAccountReceiptsInput = {
   issuedScreenCommands?: Prisma.ClassroomScreenCommandCreateNestedManyWithoutIssuedByInput
   schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
 }
 
 export type AccountUncheckedCreateWithoutSchoolManagementAccountReceiptsInput = {
@@ -2248,6 +2708,8 @@ export type AccountUncheckedCreateWithoutSchoolManagementAccountReceiptsInput = 
   issuedScreenCommands?: Prisma.ClassroomScreenCommandUncheckedCreateNestedManyWithoutIssuedByInput
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
 }
 
 export type AccountCreateOrConnectWithoutSchoolManagementAccountReceiptsInput = {
@@ -2304,6 +2766,8 @@ export type AccountUpdateWithoutSchoolManagementAccountReceiptsInput = {
   issuedScreenCommands?: Prisma.ClassroomScreenCommandUpdateManyWithoutIssuedByNestedInput
   schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUncheckedUpdateWithoutSchoolManagementAccountReceiptsInput = {
@@ -2344,6 +2808,8 @@ export type AccountUncheckedUpdateWithoutSchoolManagementAccountReceiptsInput = 
   issuedScreenCommands?: Prisma.ClassroomScreenCommandUncheckedUpdateManyWithoutIssuedByNestedInput
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
 }
 
 export type AccountCreateWithoutWorkspaceMembershipsInput = {
@@ -2384,6 +2850,8 @@ export type AccountCreateWithoutWorkspaceMembershipsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
 }
 
 export type AccountUncheckedCreateWithoutWorkspaceMembershipsInput = {
@@ -2424,6 +2892,8 @@ export type AccountUncheckedCreateWithoutWorkspaceMembershipsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
 }
 
 export type AccountCreateOrConnectWithoutWorkspaceMembershipsInput = {
@@ -2480,6 +2950,8 @@ export type AccountUpdateWithoutWorkspaceMembershipsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUncheckedUpdateWithoutWorkspaceMembershipsInput = {
@@ -2520,6 +2992,8 @@ export type AccountUncheckedUpdateWithoutWorkspaceMembershipsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
 }
 
 export type AccountCreateWithoutTeachingAssignmentsInput = {
@@ -2560,6 +3034,8 @@ export type AccountCreateWithoutTeachingAssignmentsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
 }
 
 export type AccountUncheckedCreateWithoutTeachingAssignmentsInput = {
@@ -2600,6 +3076,8 @@ export type AccountUncheckedCreateWithoutTeachingAssignmentsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
 }
 
 export type AccountCreateOrConnectWithoutTeachingAssignmentsInput = {
@@ -2656,6 +3134,8 @@ export type AccountUpdateWithoutTeachingAssignmentsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUncheckedUpdateWithoutTeachingAssignmentsInput = {
@@ -2696,6 +3176,8 @@ export type AccountUncheckedUpdateWithoutTeachingAssignmentsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
 }
 
 export type AccountCreateWithoutGradeLeadershipsInput = {
@@ -2736,6 +3218,8 @@ export type AccountCreateWithoutGradeLeadershipsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
 }
 
 export type AccountUncheckedCreateWithoutGradeLeadershipsInput = {
@@ -2776,6 +3260,8 @@ export type AccountUncheckedCreateWithoutGradeLeadershipsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
 }
 
 export type AccountCreateOrConnectWithoutGradeLeadershipsInput = {
@@ -2832,6 +3318,8 @@ export type AccountUpdateWithoutGradeLeadershipsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUncheckedUpdateWithoutGradeLeadershipsInput = {
@@ -2872,6 +3360,8 @@ export type AccountUncheckedUpdateWithoutGradeLeadershipsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
 }
 
 export type AccountCreateWithoutAdministrativeClassLeadershipsInput = {
@@ -2912,6 +3402,8 @@ export type AccountCreateWithoutAdministrativeClassLeadershipsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
 }
 
 export type AccountUncheckedCreateWithoutAdministrativeClassLeadershipsInput = {
@@ -2952,6 +3444,8 @@ export type AccountUncheckedCreateWithoutAdministrativeClassLeadershipsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
 }
 
 export type AccountCreateOrConnectWithoutAdministrativeClassLeadershipsInput = {
@@ -3008,6 +3502,8 @@ export type AccountUpdateWithoutAdministrativeClassLeadershipsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUncheckedUpdateWithoutAdministrativeClassLeadershipsInput = {
@@ -3048,6 +3544,8 @@ export type AccountUncheckedUpdateWithoutAdministrativeClassLeadershipsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
 }
 
 export type AccountCreateWithoutPublicationsInput = {
@@ -3088,6 +3586,8 @@ export type AccountCreateWithoutPublicationsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
 }
 
 export type AccountUncheckedCreateWithoutPublicationsInput = {
@@ -3128,6 +3628,8 @@ export type AccountUncheckedCreateWithoutPublicationsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
 }
 
 export type AccountCreateOrConnectWithoutPublicationsInput = {
@@ -3173,6 +3675,8 @@ export type AccountCreateWithoutCertifiedPublicationsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
 }
 
 export type AccountUncheckedCreateWithoutCertifiedPublicationsInput = {
@@ -3213,6 +3717,8 @@ export type AccountUncheckedCreateWithoutCertifiedPublicationsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
 }
 
 export type AccountCreateOrConnectWithoutCertifiedPublicationsInput = {
@@ -3269,6 +3775,8 @@ export type AccountUpdateWithoutPublicationsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUncheckedUpdateWithoutPublicationsInput = {
@@ -3309,6 +3817,8 @@ export type AccountUncheckedUpdateWithoutPublicationsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUpsertWithoutCertifiedPublicationsInput = {
@@ -3360,6 +3870,8 @@ export type AccountUpdateWithoutCertifiedPublicationsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUncheckedUpdateWithoutCertifiedPublicationsInput = {
@@ -3400,6 +3912,8 @@ export type AccountUncheckedUpdateWithoutCertifiedPublicationsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
 }
 
 export type AccountCreateWithoutClassroomScreensCreatedInput = {
@@ -3440,6 +3954,8 @@ export type AccountCreateWithoutClassroomScreensCreatedInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
 }
 
 export type AccountUncheckedCreateWithoutClassroomScreensCreatedInput = {
@@ -3480,6 +3996,8 @@ export type AccountUncheckedCreateWithoutClassroomScreensCreatedInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
 }
 
 export type AccountCreateOrConnectWithoutClassroomScreensCreatedInput = {
@@ -3536,6 +4054,8 @@ export type AccountUpdateWithoutClassroomScreensCreatedInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUncheckedUpdateWithoutClassroomScreensCreatedInput = {
@@ -3576,6 +4096,8 @@ export type AccountUncheckedUpdateWithoutClassroomScreensCreatedInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
 }
 
 export type AccountCreateWithoutAuditLogsInput = {
@@ -3616,6 +4138,8 @@ export type AccountCreateWithoutAuditLogsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
 }
 
 export type AccountUncheckedCreateWithoutAuditLogsInput = {
@@ -3656,6 +4180,8 @@ export type AccountUncheckedCreateWithoutAuditLogsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
 }
 
 export type AccountCreateOrConnectWithoutAuditLogsInput = {
@@ -3712,6 +4238,8 @@ export type AccountUpdateWithoutAuditLogsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUncheckedUpdateWithoutAuditLogsInput = {
@@ -3752,6 +4280,8 @@ export type AccountUncheckedUpdateWithoutAuditLogsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
 }
 
 export type AccountCreateWithoutIssuedScreenCommandsInput = {
@@ -3792,6 +4322,8 @@ export type AccountCreateWithoutIssuedScreenCommandsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
 }
 
 export type AccountUncheckedCreateWithoutIssuedScreenCommandsInput = {
@@ -3832,6 +4364,8 @@ export type AccountUncheckedCreateWithoutIssuedScreenCommandsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
 }
 
 export type AccountCreateOrConnectWithoutIssuedScreenCommandsInput = {
@@ -3888,6 +4422,8 @@ export type AccountUpdateWithoutIssuedScreenCommandsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUncheckedUpdateWithoutIssuedScreenCommandsInput = {
@@ -3928,6 +4464,8 @@ export type AccountUncheckedUpdateWithoutIssuedScreenCommandsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
 }
 
 export type AccountCreateWithoutAttendanceDaysUpdatedInput = {
@@ -3968,6 +4506,8 @@ export type AccountCreateWithoutAttendanceDaysUpdatedInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
 }
 
 export type AccountUncheckedCreateWithoutAttendanceDaysUpdatedInput = {
@@ -4008,6 +4548,8 @@ export type AccountUncheckedCreateWithoutAttendanceDaysUpdatedInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
 }
 
 export type AccountCreateOrConnectWithoutAttendanceDaysUpdatedInput = {
@@ -4064,6 +4606,8 @@ export type AccountUpdateWithoutAttendanceDaysUpdatedInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUncheckedUpdateWithoutAttendanceDaysUpdatedInput = {
@@ -4104,6 +4648,8 @@ export type AccountUncheckedUpdateWithoutAttendanceDaysUpdatedInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
 }
 
 export type AccountCreateWithoutPublicationRevisionEditsInput = {
@@ -4144,6 +4690,8 @@ export type AccountCreateWithoutPublicationRevisionEditsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
 }
 
 export type AccountUncheckedCreateWithoutPublicationRevisionEditsInput = {
@@ -4184,6 +4732,8 @@ export type AccountUncheckedCreateWithoutPublicationRevisionEditsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
 }
 
 export type AccountCreateOrConnectWithoutPublicationRevisionEditsInput = {
@@ -4229,6 +4779,8 @@ export type AccountCreateWithoutPublicationRevisionCertificationsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptCreateNestedManyWithoutActorInput
 }
 
 export type AccountUncheckedCreateWithoutPublicationRevisionCertificationsInput = {
@@ -4269,6 +4821,8 @@ export type AccountUncheckedCreateWithoutPublicationRevisionCertificationsInput 
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedCreateNestedManyWithoutAccountInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedCreateNestedManyWithoutActorInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedCreateNestedManyWithoutActorInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedCreateNestedManyWithoutActorInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedCreateNestedManyWithoutActorInput
 }
 
 export type AccountCreateOrConnectWithoutPublicationRevisionCertificationsInput = {
@@ -4325,6 +4879,8 @@ export type AccountUpdateWithoutPublicationRevisionEditsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUncheckedUpdateWithoutPublicationRevisionEditsInput = {
@@ -4365,6 +4921,8 @@ export type AccountUncheckedUpdateWithoutPublicationRevisionEditsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUpsertWithoutPublicationRevisionCertificationsInput = {
@@ -4416,6 +4974,8 @@ export type AccountUpdateWithoutPublicationRevisionCertificationsInput = {
   schoolManagementLogins?: Prisma.SchoolManagementLoginUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUpdateManyWithoutActorNestedInput
 }
 
 export type AccountUncheckedUpdateWithoutPublicationRevisionCertificationsInput = {
@@ -4456,6 +5016,8 @@ export type AccountUncheckedUpdateWithoutPublicationRevisionCertificationsInput 
   schoolManagementLogins?: Prisma.SchoolManagementLoginUncheckedUpdateManyWithoutAccountNestedInput
   schoolManagementAccountReceipts?: Prisma.SchoolManagementAccountReceiptUncheckedUpdateManyWithoutActorNestedInput
   schoolProfileReceipts?: Prisma.SchoolProfileReceiptUncheckedUpdateManyWithoutActorNestedInput
+  schoolStaffPolicyReceipts?: Prisma.SchoolStaffPolicyReceiptUncheckedUpdateManyWithoutActorNestedInput
+  classSubjectRuleReceipts?: Prisma.ClassSubjectRuleReceiptUncheckedUpdateManyWithoutActorNestedInput
 }
 
 
@@ -4483,6 +5045,8 @@ export type AccountCountOutputType = {
   schoolManagementLogins: number
   schoolManagementAccountReceipts: number
   schoolProfileReceipts: number
+  schoolStaffPolicyReceipts: number
+  classSubjectRuleReceipts: number
 }
 
 export type AccountCountOutputTypeSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
@@ -4505,6 +5069,8 @@ export type AccountCountOutputTypeSelect<ExtArgs extends runtime.Types.Extension
   schoolManagementLogins?: boolean | AccountCountOutputTypeCountSchoolManagementLoginsArgs
   schoolManagementAccountReceipts?: boolean | AccountCountOutputTypeCountSchoolManagementAccountReceiptsArgs
   schoolProfileReceipts?: boolean | AccountCountOutputTypeCountSchoolProfileReceiptsArgs
+  schoolStaffPolicyReceipts?: boolean | AccountCountOutputTypeCountSchoolStaffPolicyReceiptsArgs
+  classSubjectRuleReceipts?: boolean | AccountCountOutputTypeCountClassSubjectRuleReceiptsArgs
 }
 
 /**
@@ -4650,6 +5216,20 @@ export type AccountCountOutputTypeCountSchoolProfileReceiptsArgs<ExtArgs extends
   where?: Prisma.SchoolProfileReceiptWhereInput
 }
 
+/**
+ * AccountCountOutputType without action
+ */
+export type AccountCountOutputTypeCountSchoolStaffPolicyReceiptsArgs<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
+  where?: Prisma.SchoolStaffPolicyReceiptWhereInput
+}
+
+/**
+ * AccountCountOutputType without action
+ */
+export type AccountCountOutputTypeCountClassSubjectRuleReceiptsArgs<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
+  where?: Prisma.ClassSubjectRuleReceiptWhereInput
+}
+
 
 export type AccountSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
   id?: boolean
@@ -4690,6 +5270,8 @@ export type AccountSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs 
   schoolManagementLogins?: boolean | Prisma.Account$schoolManagementLoginsArgs<ExtArgs>
   schoolManagementAccountReceipts?: boolean | Prisma.Account$schoolManagementAccountReceiptsArgs<ExtArgs>
   schoolProfileReceipts?: boolean | Prisma.Account$schoolProfileReceiptsArgs<ExtArgs>
+  schoolStaffPolicyReceipts?: boolean | Prisma.Account$schoolStaffPolicyReceiptsArgs<ExtArgs>
+  classSubjectRuleReceipts?: boolean | Prisma.Account$classSubjectRuleReceiptsArgs<ExtArgs>
   _count?: boolean | Prisma.AccountCountOutputTypeDefaultArgs<ExtArgs>
 }, ExtArgs["result"]["account"]>
 
@@ -4780,6 +5362,8 @@ export type AccountInclude<ExtArgs extends runtime.Types.Extensions.InternalArgs
   schoolManagementLogins?: boolean | Prisma.Account$schoolManagementLoginsArgs<ExtArgs>
   schoolManagementAccountReceipts?: boolean | Prisma.Account$schoolManagementAccountReceiptsArgs<ExtArgs>
   schoolProfileReceipts?: boolean | Prisma.Account$schoolProfileReceiptsArgs<ExtArgs>
+  schoolStaffPolicyReceipts?: boolean | Prisma.Account$schoolStaffPolicyReceiptsArgs<ExtArgs>
+  classSubjectRuleReceipts?: boolean | Prisma.Account$classSubjectRuleReceiptsArgs<ExtArgs>
   _count?: boolean | Prisma.AccountCountOutputTypeDefaultArgs<ExtArgs>
 }
 export type AccountIncludeCreateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {}
@@ -4807,6 +5391,8 @@ export type $AccountPayload<ExtArgs extends runtime.Types.Extensions.InternalArg
     schoolManagementLogins: Prisma.$SchoolManagementLoginPayload<ExtArgs>[]
     schoolManagementAccountReceipts: Prisma.$SchoolManagementAccountReceiptPayload<ExtArgs>[]
     schoolProfileReceipts: Prisma.$SchoolProfileReceiptPayload<ExtArgs>[]
+    schoolStaffPolicyReceipts: Prisma.$SchoolStaffPolicyReceiptPayload<ExtArgs>[]
+    classSubjectRuleReceipts: Prisma.$ClassSubjectRuleReceiptPayload<ExtArgs>[]
   }
   scalars: runtime.Types.Extensions.GetPayloadResult<{
     id: string
@@ -5241,6 +5827,8 @@ export interface Prisma__AccountClient<T, Null = never, ExtArgs extends runtime.
   schoolManagementLogins<T extends Prisma.Account$schoolManagementLoginsArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.Account$schoolManagementLoginsArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$SchoolManagementLoginPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   schoolManagementAccountReceipts<T extends Prisma.Account$schoolManagementAccountReceiptsArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.Account$schoolManagementAccountReceiptsArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$SchoolManagementAccountReceiptPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   schoolProfileReceipts<T extends Prisma.Account$schoolProfileReceiptsArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.Account$schoolProfileReceiptsArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$SchoolProfileReceiptPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
+  schoolStaffPolicyReceipts<T extends Prisma.Account$schoolStaffPolicyReceiptsArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.Account$schoolStaffPolicyReceiptsArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$SchoolStaffPolicyReceiptPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
+  classSubjectRuleReceipts<T extends Prisma.Account$classSubjectRuleReceiptsArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.Account$classSubjectRuleReceiptsArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$ClassSubjectRuleReceiptPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   /**
    * Attaches callbacks for the resolution and/or rejection of the Promise.
    * @param onfulfilled The callback to execute when the Promise is resolved.
@@ -6130,6 +6718,54 @@ export type Account$schoolProfileReceiptsArgs<ExtArgs extends runtime.Types.Exte
   take?: number
   skip?: number
   distinct?: Prisma.SchoolProfileReceiptScalarFieldEnum | Prisma.SchoolProfileReceiptScalarFieldEnum[]
+}
+
+/**
+ * Account.schoolStaffPolicyReceipts
+ */
+export type Account$schoolStaffPolicyReceiptsArgs<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
+  /**
+   * Select specific fields to fetch from the SchoolStaffPolicyReceipt
+   */
+  select?: Prisma.SchoolStaffPolicyReceiptSelect<ExtArgs> | null
+  /**
+   * Omit specific fields from the SchoolStaffPolicyReceipt
+   */
+  omit?: Prisma.SchoolStaffPolicyReceiptOmit<ExtArgs> | null
+  /**
+   * Choose, which related nodes to fetch as well
+   */
+  include?: Prisma.SchoolStaffPolicyReceiptInclude<ExtArgs> | null
+  where?: Prisma.SchoolStaffPolicyReceiptWhereInput
+  orderBy?: Prisma.SchoolStaffPolicyReceiptOrderByWithRelationInput | Prisma.SchoolStaffPolicyReceiptOrderByWithRelationInput[]
+  cursor?: Prisma.SchoolStaffPolicyReceiptWhereUniqueInput
+  take?: number
+  skip?: number
+  distinct?: Prisma.SchoolStaffPolicyReceiptScalarFieldEnum | Prisma.SchoolStaffPolicyReceiptScalarFieldEnum[]
+}
+
+/**
+ * Account.classSubjectRuleReceipts
+ */
+export type Account$classSubjectRuleReceiptsArgs<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
+  /**
+   * Select specific fields to fetch from the ClassSubjectRuleReceipt
+   */
+  select?: Prisma.ClassSubjectRuleReceiptSelect<ExtArgs> | null
+  /**
+   * Omit specific fields from the ClassSubjectRuleReceipt
+   */
+  omit?: Prisma.ClassSubjectRuleReceiptOmit<ExtArgs> | null
+  /**
+   * Choose, which related nodes to fetch as well
+   */
+  include?: Prisma.ClassSubjectRuleReceiptInclude<ExtArgs> | null
+  where?: Prisma.ClassSubjectRuleReceiptWhereInput
+  orderBy?: Prisma.ClassSubjectRuleReceiptOrderByWithRelationInput | Prisma.ClassSubjectRuleReceiptOrderByWithRelationInput[]
+  cursor?: Prisma.ClassSubjectRuleReceiptWhereUniqueInput
+  take?: number
+  skip?: number
+  distinct?: Prisma.ClassSubjectRuleReceiptScalarFieldEnum | Prisma.ClassSubjectRuleReceiptScalarFieldEnum[]
 }
 
 /**

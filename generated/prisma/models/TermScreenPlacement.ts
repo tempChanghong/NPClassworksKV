@@ -29,6 +29,7 @@ export type TermScreenPlacementMinAggregateOutputType = {
   requestId: string | null
   actorId: string | null
   termId: string | null
+  activationRequestId: string | null
   bindingId: string | null
   fromClassId: string | null
   targetClassId: string | null
@@ -41,6 +42,7 @@ export type TermScreenPlacementMaxAggregateOutputType = {
   requestId: string | null
   actorId: string | null
   termId: string | null
+  activationRequestId: string | null
   bindingId: string | null
   fromClassId: string | null
   targetClassId: string | null
@@ -53,6 +55,7 @@ export type TermScreenPlacementCountAggregateOutputType = {
   requestId: number
   actorId: number
   termId: number
+  activationRequestId: number
   bindingId: number
   fromClassId: number
   targetClassId: number
@@ -68,6 +71,7 @@ export type TermScreenPlacementMinAggregateInputType = {
   requestId?: true
   actorId?: true
   termId?: true
+  activationRequestId?: true
   bindingId?: true
   fromClassId?: true
   targetClassId?: true
@@ -80,6 +84,7 @@ export type TermScreenPlacementMaxAggregateInputType = {
   requestId?: true
   actorId?: true
   termId?: true
+  activationRequestId?: true
   bindingId?: true
   fromClassId?: true
   targetClassId?: true
@@ -92,6 +97,7 @@ export type TermScreenPlacementCountAggregateInputType = {
   requestId?: true
   actorId?: true
   termId?: true
+  activationRequestId?: true
   bindingId?: true
   fromClassId?: true
   targetClassId?: true
@@ -178,6 +184,7 @@ export type TermScreenPlacementGroupByOutputType = {
   requestId: string
   actorId: string
   termId: string
+  activationRequestId: string | null
   bindingId: string
   fromClassId: string
   targetClassId: string
@@ -212,6 +219,7 @@ export type TermScreenPlacementWhereInput = {
   requestId?: Prisma.UuidFilter<"TermScreenPlacement"> | string
   actorId?: Prisma.StringFilter<"TermScreenPlacement"> | string
   termId?: Prisma.StringFilter<"TermScreenPlacement"> | string
+  activationRequestId?: Prisma.UuidNullableFilter<"TermScreenPlacement"> | string | null
   bindingId?: Prisma.StringFilter<"TermScreenPlacement"> | string
   fromClassId?: Prisma.StringFilter<"TermScreenPlacement"> | string
   targetClassId?: Prisma.StringFilter<"TermScreenPlacement"> | string
@@ -225,6 +233,7 @@ export type TermScreenPlacementOrderByWithRelationInput = {
   requestId?: Prisma.SortOrder
   actorId?: Prisma.SortOrder
   termId?: Prisma.SortOrder
+  activationRequestId?: Prisma.SortOrderInput | Prisma.SortOrder
   bindingId?: Prisma.SortOrder
   fromClassId?: Prisma.SortOrder
   targetClassId?: Prisma.SortOrder
@@ -234,7 +243,7 @@ export type TermScreenPlacementOrderByWithRelationInput = {
 }
 
 export type TermScreenPlacementWhereUniqueInput = Prisma.AtLeast<{
-  schoolId_termId_bindingId?: Prisma.TermScreenPlacementSchoolIdTermIdBindingIdCompoundUniqueInput
+  schoolId_activationRequestId_bindingId?: Prisma.TermScreenPlacementSchoolIdActivationRequestIdBindingIdCompoundUniqueInput
   schoolId_requestId?: Prisma.TermScreenPlacementSchoolIdRequestIdCompoundUniqueInput
   AND?: Prisma.TermScreenPlacementWhereInput | Prisma.TermScreenPlacementWhereInput[]
   OR?: Prisma.TermScreenPlacementWhereInput[]
@@ -243,19 +252,21 @@ export type TermScreenPlacementWhereUniqueInput = Prisma.AtLeast<{
   requestId?: Prisma.UuidFilter<"TermScreenPlacement"> | string
   actorId?: Prisma.StringFilter<"TermScreenPlacement"> | string
   termId?: Prisma.StringFilter<"TermScreenPlacement"> | string
+  activationRequestId?: Prisma.UuidNullableFilter<"TermScreenPlacement"> | string | null
   bindingId?: Prisma.StringFilter<"TermScreenPlacement"> | string
   fromClassId?: Prisma.StringFilter<"TermScreenPlacement"> | string
   targetClassId?: Prisma.StringFilter<"TermScreenPlacement"> | string
   targetClass?: Prisma.JsonFilter<"TermScreenPlacement">
   createdAt?: Prisma.DateTimeFilter<"TermScreenPlacement"> | Date | string
   digest?: Prisma.StringFilter<"TermScreenPlacement"> | string
-}, "schoolId_requestId" | "schoolId_termId_bindingId">
+}, "schoolId_requestId" | "schoolId_activationRequestId_bindingId">
 
 export type TermScreenPlacementOrderByWithAggregationInput = {
   schoolId?: Prisma.SortOrder
   requestId?: Prisma.SortOrder
   actorId?: Prisma.SortOrder
   termId?: Prisma.SortOrder
+  activationRequestId?: Prisma.SortOrderInput | Prisma.SortOrder
   bindingId?: Prisma.SortOrder
   fromClassId?: Prisma.SortOrder
   targetClassId?: Prisma.SortOrder
@@ -275,6 +286,7 @@ export type TermScreenPlacementScalarWhereWithAggregatesInput = {
   requestId?: Prisma.UuidWithAggregatesFilter<"TermScreenPlacement"> | string
   actorId?: Prisma.StringWithAggregatesFilter<"TermScreenPlacement"> | string
   termId?: Prisma.StringWithAggregatesFilter<"TermScreenPlacement"> | string
+  activationRequestId?: Prisma.UuidNullableWithAggregatesFilter<"TermScreenPlacement"> | string | null
   bindingId?: Prisma.StringWithAggregatesFilter<"TermScreenPlacement"> | string
   fromClassId?: Prisma.StringWithAggregatesFilter<"TermScreenPlacement"> | string
   targetClassId?: Prisma.StringWithAggregatesFilter<"TermScreenPlacement"> | string
@@ -288,6 +300,7 @@ export type TermScreenPlacementCreateInput = {
   requestId: string
   actorId: string
   termId: string
+  activationRequestId?: string | null
   bindingId: string
   fromClassId: string
   targetClassId: string
@@ -301,6 +314,7 @@ export type TermScreenPlacementUncheckedCreateInput = {
   requestId: string
   actorId: string
   termId: string
+  activationRequestId?: string | null
   bindingId: string
   fromClassId: string
   targetClassId: string
@@ -314,6 +328,7 @@ export type TermScreenPlacementUpdateInput = {
   requestId?: Prisma.StringFieldUpdateOperationsInput | string
   actorId?: Prisma.StringFieldUpdateOperationsInput | string
   termId?: Prisma.StringFieldUpdateOperationsInput | string
+  activationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   bindingId?: Prisma.StringFieldUpdateOperationsInput | string
   fromClassId?: Prisma.StringFieldUpdateOperationsInput | string
   targetClassId?: Prisma.StringFieldUpdateOperationsInput | string
@@ -327,6 +342,7 @@ export type TermScreenPlacementUncheckedUpdateInput = {
   requestId?: Prisma.StringFieldUpdateOperationsInput | string
   actorId?: Prisma.StringFieldUpdateOperationsInput | string
   termId?: Prisma.StringFieldUpdateOperationsInput | string
+  activationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   bindingId?: Prisma.StringFieldUpdateOperationsInput | string
   fromClassId?: Prisma.StringFieldUpdateOperationsInput | string
   targetClassId?: Prisma.StringFieldUpdateOperationsInput | string
@@ -340,6 +356,7 @@ export type TermScreenPlacementCreateManyInput = {
   requestId: string
   actorId: string
   termId: string
+  activationRequestId?: string | null
   bindingId: string
   fromClassId: string
   targetClassId: string
@@ -353,6 +370,7 @@ export type TermScreenPlacementUpdateManyMutationInput = {
   requestId?: Prisma.StringFieldUpdateOperationsInput | string
   actorId?: Prisma.StringFieldUpdateOperationsInput | string
   termId?: Prisma.StringFieldUpdateOperationsInput | string
+  activationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   bindingId?: Prisma.StringFieldUpdateOperationsInput | string
   fromClassId?: Prisma.StringFieldUpdateOperationsInput | string
   targetClassId?: Prisma.StringFieldUpdateOperationsInput | string
@@ -366,6 +384,7 @@ export type TermScreenPlacementUncheckedUpdateManyInput = {
   requestId?: Prisma.StringFieldUpdateOperationsInput | string
   actorId?: Prisma.StringFieldUpdateOperationsInput | string
   termId?: Prisma.StringFieldUpdateOperationsInput | string
+  activationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   bindingId?: Prisma.StringFieldUpdateOperationsInput | string
   fromClassId?: Prisma.StringFieldUpdateOperationsInput | string
   targetClassId?: Prisma.StringFieldUpdateOperationsInput | string
@@ -374,9 +393,9 @@ export type TermScreenPlacementUncheckedUpdateManyInput = {
   digest?: Prisma.StringFieldUpdateOperationsInput | string
 }
 
-export type TermScreenPlacementSchoolIdTermIdBindingIdCompoundUniqueInput = {
+export type TermScreenPlacementSchoolIdActivationRequestIdBindingIdCompoundUniqueInput = {
   schoolId: string
-  termId: string
+  activationRequestId: string
   bindingId: string
 }
 
@@ -390,6 +409,7 @@ export type TermScreenPlacementCountOrderByAggregateInput = {
   requestId?: Prisma.SortOrder
   actorId?: Prisma.SortOrder
   termId?: Prisma.SortOrder
+  activationRequestId?: Prisma.SortOrder
   bindingId?: Prisma.SortOrder
   fromClassId?: Prisma.SortOrder
   targetClassId?: Prisma.SortOrder
@@ -403,6 +423,7 @@ export type TermScreenPlacementMaxOrderByAggregateInput = {
   requestId?: Prisma.SortOrder
   actorId?: Prisma.SortOrder
   termId?: Prisma.SortOrder
+  activationRequestId?: Prisma.SortOrder
   bindingId?: Prisma.SortOrder
   fromClassId?: Prisma.SortOrder
   targetClassId?: Prisma.SortOrder
@@ -415,6 +436,7 @@ export type TermScreenPlacementMinOrderByAggregateInput = {
   requestId?: Prisma.SortOrder
   actorId?: Prisma.SortOrder
   termId?: Prisma.SortOrder
+  activationRequestId?: Prisma.SortOrder
   bindingId?: Prisma.SortOrder
   fromClassId?: Prisma.SortOrder
   targetClassId?: Prisma.SortOrder
@@ -429,6 +451,7 @@ export type TermScreenPlacementSelect<ExtArgs extends runtime.Types.Extensions.I
   requestId?: boolean
   actorId?: boolean
   termId?: boolean
+  activationRequestId?: boolean
   bindingId?: boolean
   fromClassId?: boolean
   targetClassId?: boolean
@@ -442,6 +465,7 @@ export type TermScreenPlacementSelectCreateManyAndReturn<ExtArgs extends runtime
   requestId?: boolean
   actorId?: boolean
   termId?: boolean
+  activationRequestId?: boolean
   bindingId?: boolean
   fromClassId?: boolean
   targetClassId?: boolean
@@ -455,6 +479,7 @@ export type TermScreenPlacementSelectUpdateManyAndReturn<ExtArgs extends runtime
   requestId?: boolean
   actorId?: boolean
   termId?: boolean
+  activationRequestId?: boolean
   bindingId?: boolean
   fromClassId?: boolean
   targetClassId?: boolean
@@ -468,6 +493,7 @@ export type TermScreenPlacementSelectScalar = {
   requestId?: boolean
   actorId?: boolean
   termId?: boolean
+  activationRequestId?: boolean
   bindingId?: boolean
   fromClassId?: boolean
   targetClassId?: boolean
@@ -476,7 +502,7 @@ export type TermScreenPlacementSelectScalar = {
   digest?: boolean
 }
 
-export type TermScreenPlacementOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"schoolId" | "requestId" | "actorId" | "termId" | "bindingId" | "fromClassId" | "targetClassId" | "targetClass" | "createdAt" | "digest", ExtArgs["result"]["termScreenPlacement"]>
+export type TermScreenPlacementOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"schoolId" | "requestId" | "actorId" | "termId" | "activationRequestId" | "bindingId" | "fromClassId" | "targetClassId" | "targetClass" | "createdAt" | "digest", ExtArgs["result"]["termScreenPlacement"]>
 
 export type $TermScreenPlacementPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "TermScreenPlacement"
@@ -486,6 +512,7 @@ export type $TermScreenPlacementPayload<ExtArgs extends runtime.Types.Extensions
     requestId: string
     actorId: string
     termId: string
+    activationRequestId: string | null
     bindingId: string
     fromClassId: string
     targetClassId: string
@@ -919,6 +946,7 @@ export interface TermScreenPlacementFieldRefs {
   readonly requestId: Prisma.FieldRef<"TermScreenPlacement", 'String'>
   readonly actorId: Prisma.FieldRef<"TermScreenPlacement", 'String'>
   readonly termId: Prisma.FieldRef<"TermScreenPlacement", 'String'>
+  readonly activationRequestId: Prisma.FieldRef<"TermScreenPlacement", 'String'>
   readonly bindingId: Prisma.FieldRef<"TermScreenPlacement", 'String'>
   readonly fromClassId: Prisma.FieldRef<"TermScreenPlacement", 'String'>
   readonly targetClassId: Prisma.FieldRef<"TermScreenPlacement", 'String'>

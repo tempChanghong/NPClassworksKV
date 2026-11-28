@@ -81,10 +81,30 @@ export type KVStore = Prisma.KVStoreModel
  */
 export type School = Prisma.SchoolModel
 /**
+ * Model NpepWebsitePolicyState
+ * 
+ */
+export type NpepWebsitePolicyState = Prisma.NpepWebsitePolicyStateModel
+/**
+ * Model NpepClassroomActionState
+ * 
+ */
+export type NpepClassroomActionState = Prisma.NpepClassroomActionStateModel
+/**
  * Model SchoolProfileReceipt
  * 
  */
 export type SchoolProfileReceipt = Prisma.SchoolProfileReceiptModel
+/**
+ * Model SchoolStaffPolicyReceipt
+ * 
+ */
+export type SchoolStaffPolicyReceipt = Prisma.SchoolStaffPolicyReceiptModel
+/**
+ * Model ClassSubjectRuleReceipt
+ * 
+ */
+export type ClassSubjectRuleReceipt = Prisma.ClassSubjectRuleReceiptModel
 /**
  * Model SchoolHomeworkSettingsReceipt
  * 
@@ -151,6 +171,11 @@ export type SchoolTeacherAccountReceipt = Prisma.SchoolTeacherAccountReceiptMode
  */
 export type TermPreparationReceipt = Prisma.TermPreparationReceiptModel
 /**
+ * Model TermDetailsReceipt
+ * 
+ */
+export type TermDetailsReceipt = Prisma.TermDetailsReceiptModel
+/**
  * Model TermActivationReceipt
  * 
  */
@@ -160,6 +185,11 @@ export type TermActivationReceipt = Prisma.TermActivationReceiptModel
  * 
  */
 export type GradeTeachingPlanReceipt = Prisma.GradeTeachingPlanReceiptModel
+/**
+ * Model StaffConfigurationReceipt
+ * 
+ */
+export type StaffConfigurationReceipt = Prisma.StaffConfigurationReceiptModel
 /**
  * Model SchoolTeacherAllocationReceipt
  * 
@@ -175,6 +205,11 @@ export type SchoolOrganizationImportReceipt = Prisma.SchoolOrganizationImportRec
  * 
  */
 export type TermScreenPlacement = Prisma.TermScreenPlacementModel
+/**
+ * Model SchoolTermActivation
+ * 
+ */
+export type SchoolTermActivation = Prisma.SchoolTermActivationModel
 /**
  * Model CurrentCourseGroupReceipt
  * 
@@ -304,10 +339,20 @@ export type NpepScreenPairingTicket = Prisma.NpepScreenPairingTicketModel
  */
 export type NpepDevice = Prisma.NpepDeviceModel
 /**
+ * Model NpepManagedUninstallGrant
+ * 
+ */
+export type NpepManagedUninstallGrant = Prisma.NpepManagedUninstallGrantModel
+/**
  * Model NpepStudyDevice
  * Presentation-policy receipt only; does not certify capture or visible presentation.
  */
 export type NpepStudyDevice = Prisma.NpepStudyDeviceModel
+/**
+ * Model NpepFieldActionReceipt
+ * Private administrator receipts. Short device delivery history and school transfers do not own these records.
+ */
+export type NpepFieldActionReceipt = Prisma.NpepFieldActionReceiptModel
 /**
  * Model NpepSessionReceipt
  * 

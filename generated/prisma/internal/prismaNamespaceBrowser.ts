@@ -59,7 +59,11 @@ export const ModelName = {
   Device: 'Device',
   KVStore: 'KVStore',
   School: 'School',
+  NpepWebsitePolicyState: 'NpepWebsitePolicyState',
+  NpepClassroomActionState: 'NpepClassroomActionState',
   SchoolProfileReceipt: 'SchoolProfileReceipt',
+  SchoolStaffPolicyReceipt: 'SchoolStaffPolicyReceipt',
+  ClassSubjectRuleReceipt: 'ClassSubjectRuleReceipt',
   SchoolHomeworkSettingsReceipt: 'SchoolHomeworkSettingsReceipt',
   InstanceSetup: 'InstanceSetup',
   InstanceSchoolTransfer: 'InstanceSchoolTransfer',
@@ -73,11 +77,14 @@ export const ModelName = {
   CurrentGradeCreation: 'CurrentGradeCreation',
   SchoolTeacherAccountReceipt: 'SchoolTeacherAccountReceipt',
   TermPreparationReceipt: 'TermPreparationReceipt',
+  TermDetailsReceipt: 'TermDetailsReceipt',
   TermActivationReceipt: 'TermActivationReceipt',
   GradeTeachingPlanReceipt: 'GradeTeachingPlanReceipt',
+  StaffConfigurationReceipt: 'StaffConfigurationReceipt',
   SchoolTeacherAllocationReceipt: 'SchoolTeacherAllocationReceipt',
   SchoolOrganizationImportReceipt: 'SchoolOrganizationImportReceipt',
   TermScreenPlacement: 'TermScreenPlacement',
+  SchoolTermActivation: 'SchoolTermActivation',
   CurrentCourseGroupReceipt: 'CurrentCourseGroupReceipt',
   Grade: 'Grade',
   SchoolSubjectCreation: 'SchoolSubjectCreation',
@@ -103,7 +110,9 @@ export const ModelName = {
   NpepPairing: 'NpepPairing',
   NpepScreenPairingTicket: 'NpepScreenPairingTicket',
   NpepDevice: 'NpepDevice',
+  NpepManagedUninstallGrant: 'NpepManagedUninstallGrant',
   NpepStudyDevice: 'NpepStudyDevice',
+  NpepFieldActionReceipt: 'NpepFieldActionReceipt',
   NpepSessionReceipt: 'NpepSessionReceipt',
   NpepAudit: 'NpepAudit',
   NpepNoiseSchedulePolicy: 'NpepNoiseSchedulePolicy',
@@ -280,6 +289,24 @@ export const SchoolScalarFieldEnum = {
 export type SchoolScalarFieldEnum = (typeof SchoolScalarFieldEnum)[keyof typeof SchoolScalarFieldEnum]
 
 
+export const NpepWebsitePolicyStateScalarFieldEnum = {
+  schoolId: 'schoolId',
+  revision: 'revision',
+  data: 'data'
+} as const
+
+export type NpepWebsitePolicyStateScalarFieldEnum = (typeof NpepWebsitePolicyStateScalarFieldEnum)[keyof typeof NpepWebsitePolicyStateScalarFieldEnum]
+
+
+export const NpepClassroomActionStateScalarFieldEnum = {
+  schoolId: 'schoolId',
+  revision: 'revision',
+  data: 'data'
+} as const
+
+export type NpepClassroomActionStateScalarFieldEnum = (typeof NpepClassroomActionStateScalarFieldEnum)[keyof typeof NpepClassroomActionStateScalarFieldEnum]
+
+
 export const SchoolProfileReceiptScalarFieldEnum = {
   schoolId: 'schoolId',
   requestId: 'requestId',
@@ -290,6 +317,30 @@ export const SchoolProfileReceiptScalarFieldEnum = {
 } as const
 
 export type SchoolProfileReceiptScalarFieldEnum = (typeof SchoolProfileReceiptScalarFieldEnum)[keyof typeof SchoolProfileReceiptScalarFieldEnum]
+
+
+export const SchoolStaffPolicyReceiptScalarFieldEnum = {
+  schoolId: 'schoolId',
+  requestId: 'requestId',
+  actorId: 'actorId',
+  digest: 'digest',
+  result: 'result',
+  createdAt: 'createdAt'
+} as const
+
+export type SchoolStaffPolicyReceiptScalarFieldEnum = (typeof SchoolStaffPolicyReceiptScalarFieldEnum)[keyof typeof SchoolStaffPolicyReceiptScalarFieldEnum]
+
+
+export const ClassSubjectRuleReceiptScalarFieldEnum = {
+  schoolId: 'schoolId',
+  requestId: 'requestId',
+  actorId: 'actorId',
+  digest: 'digest',
+  result: 'result',
+  createdAt: 'createdAt'
+} as const
+
+export type ClassSubjectRuleReceiptScalarFieldEnum = (typeof ClassSubjectRuleReceiptScalarFieldEnum)[keyof typeof ClassSubjectRuleReceiptScalarFieldEnum]
 
 
 export const SchoolHomeworkSettingsReceiptScalarFieldEnum = {
@@ -449,6 +500,17 @@ export const TermPreparationReceiptScalarFieldEnum = {
 export type TermPreparationReceiptScalarFieldEnum = (typeof TermPreparationReceiptScalarFieldEnum)[keyof typeof TermPreparationReceiptScalarFieldEnum]
 
 
+export const TermDetailsReceiptScalarFieldEnum = {
+  schoolId: 'schoolId',
+  requestId: 'requestId',
+  actorId: 'actorId',
+  digest: 'digest',
+  result: 'result'
+} as const
+
+export type TermDetailsReceiptScalarFieldEnum = (typeof TermDetailsReceiptScalarFieldEnum)[keyof typeof TermDetailsReceiptScalarFieldEnum]
+
+
 export const TermActivationReceiptScalarFieldEnum = {
   schoolId: 'schoolId',
   requestId: 'requestId',
@@ -471,6 +533,17 @@ export const GradeTeachingPlanReceiptScalarFieldEnum = {
 } as const
 
 export type GradeTeachingPlanReceiptScalarFieldEnum = (typeof GradeTeachingPlanReceiptScalarFieldEnum)[keyof typeof GradeTeachingPlanReceiptScalarFieldEnum]
+
+
+export const StaffConfigurationReceiptScalarFieldEnum = {
+  schoolId: 'schoolId',
+  requestId: 'requestId',
+  actorId: 'actorId',
+  result: 'result',
+  digest: 'digest'
+} as const
+
+export type StaffConfigurationReceiptScalarFieldEnum = (typeof StaffConfigurationReceiptScalarFieldEnum)[keyof typeof StaffConfigurationReceiptScalarFieldEnum]
 
 
 export const SchoolTeacherAllocationReceiptScalarFieldEnum = {
@@ -500,6 +573,7 @@ export const TermScreenPlacementScalarFieldEnum = {
   requestId: 'requestId',
   actorId: 'actorId',
   termId: 'termId',
+  activationRequestId: 'activationRequestId',
   bindingId: 'bindingId',
   fromClassId: 'fromClassId',
   targetClassId: 'targetClassId',
@@ -509,6 +583,15 @@ export const TermScreenPlacementScalarFieldEnum = {
 } as const
 
 export type TermScreenPlacementScalarFieldEnum = (typeof TermScreenPlacementScalarFieldEnum)[keyof typeof TermScreenPlacementScalarFieldEnum]
+
+
+export const SchoolTermActivationScalarFieldEnum = {
+  schoolId: 'schoolId',
+  termId: 'termId',
+  requestId: 'requestId'
+} as const
+
+export type SchoolTermActivationScalarFieldEnum = (typeof SchoolTermActivationScalarFieldEnum)[keyof typeof SchoolTermActivationScalarFieldEnum]
 
 
 export const CurrentCourseGroupReceiptScalarFieldEnum = {
@@ -887,12 +970,36 @@ export const NpepDeviceScalarFieldEnum = {
 export type NpepDeviceScalarFieldEnum = (typeof NpepDeviceScalarFieldEnum)[keyof typeof NpepDeviceScalarFieldEnum]
 
 
+export const NpepManagedUninstallGrantScalarFieldEnum = {
+  deviceId: 'deviceId',
+  tokenHash: 'tokenHash',
+  installId: 'installId',
+  policyVersion: 'policyVersion',
+  expiresAt: 'expiresAt'
+} as const
+
+export type NpepManagedUninstallGrantScalarFieldEnum = (typeof NpepManagedUninstallGrantScalarFieldEnum)[keyof typeof NpepManagedUninstallGrantScalarFieldEnum]
+
+
 export const NpepStudyDeviceScalarFieldEnum = {
   deviceId: 'deviceId',
   data: 'data'
 } as const
 
 export type NpepStudyDeviceScalarFieldEnum = (typeof NpepStudyDeviceScalarFieldEnum)[keyof typeof NpepStudyDeviceScalarFieldEnum]
+
+
+export const NpepFieldActionReceiptScalarFieldEnum = {
+  schoolId: 'schoolId',
+  actorId: 'actorId',
+  requestId: 'requestId',
+  deviceId: 'deviceId',
+  commandId: 'commandId',
+  digest: 'digest',
+  data: 'data'
+} as const
+
+export type NpepFieldActionReceiptScalarFieldEnum = (typeof NpepFieldActionReceiptScalarFieldEnum)[keyof typeof NpepFieldActionReceiptScalarFieldEnum]
 
 
 export const NpepSessionReceiptScalarFieldEnum = {
