@@ -20,7 +20,7 @@ test("persisted revocation and concurrent queued uploads use real HTTP and Postg
     const database = new URL(process.env.DATABASE_URL);
     assert.ok(["127.0.0.1", "localhost", "[::1]"].includes(database.hostname), "test database must be local");
     assert.match(database.pathname, /^\/npclassworks_test(?:_[a-z0-9_]+)?$/, "only an explicitly named disposable test database is allowed");
-    const [{prisma}, {default: express}, {default: adminRouter}, {default: screenRouter}, {generateAccessToken}, {Client}] = await Promise.all([
+    const [{prisma}, {default: express}, {default: adminRouter}, {default: screenRouter}, {generateAccessToken, generateTokenPair}, {Client}] = await Promise.all([
         import("../utils/prisma.js"), import("express"), import("../routes/v2/academic-admin.js"),
         import("../routes/v2/classroom-screens.js"), import("../utils/tokenManager.js"), import("pg"),
     ]);
@@ -318,10 +318,12 @@ test("persisted revocation and concurrent queued uploads use real HTTP and Postg
             const f = await fixture();
             try {
                 assert.equal((await request(f.profile, f.adminHeaders)).status, 200);
+                const login = await generateTokenPair(f.accounts[0]);
+                const ownerSession = {Authorization: `Bearer ${login.accessToken}`};
                 const members = `/api/v2/admin/schools/${f.school.id}/members`;
                 const response = operation === "demote"
-                    ? await request(members, f.ownerHeaders, "PUT", {accountId: f.accounts[1].id, role: "VIEWER"})
-                    : await request(`${members}/${f.accounts[1].id}`, f.ownerHeaders, "DELETE");
+                    ? await request(members, ownerSession, "PUT", {accountId: f.accounts[1].id, role: "VIEWER"})
+                    : await request(`${members}/${f.accounts[1].id}`, ownerSession, "DELETE");
                 assert.equal(response.status, operation === "demote" ? 200 : 204);
                 const membership = await prisma.schoolMember.findUnique({where: {schoolId_accountId: {schoolId: f.school.id, accountId: f.accounts[1].id}}});
                 assert.equal(membership?.role ?? null, operation === "demote" ? "VIEWER" : null);

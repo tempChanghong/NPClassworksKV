@@ -47,7 +47,6 @@ try {
         "tests/scheduledNoticePublisherDatabase.integration.test.js",
         "tests/publicationActionDatabase.integration.test.js",
         "tests/publicationWeekDatabase.integration.test.js",
-        "tests/schoolMigrationDatabase.integration.test.js",
         "tests/schoolManagementOverview.integration.test.js",
         "tests/currentTeachingAssignments.integration.test.js",
         "tests/currentCourseGroups.integration.test.js",
@@ -69,13 +68,27 @@ try {
         "tests/schoolSubjectCatalog.integration.test.js",
         "tests/schoolHomeworkSettings.integration.test.js",
         "tests/schoolTeacherAccounts.integration.test.js",
-        "tests/workspaceAssignmentDatabase.integration.test.js",
         "tests/publicationIdempotencyDatabase.integration.test.js",
         "tests/sessionRevocationDatabase.integration.test.js",
         "tests/accountSessionDatabase.integration.test.js",
         "tests/publicationRevisionCleanupDatabase.integration.test.js",
         "tests/backupRestoreDatabase.integration.test.js"]),
     ], testEnv);
+    if (!process.argv.includes('--npep')) {
+        // These scenarios start with an empty instance and exercise singleton setup or transfer state.
+        const suites = [
+            ['npclassworks_test_migration', 'tests/schoolMigrationDatabase.integration.test.js'],
+            ['npclassworks_test_workspace_setup', 'tests/workspaceAssignmentDatabase.integration.test.js'],
+        ];
+        for (const [name, suite] of suites) {
+            run('docker', [...composeArgs, 'exec', '-T', 'postgres', 'createdb', '-U', user, name]);
+            const url = new URL(testEnv.DATABASE_URL);
+            url.pathname = `/${name}`;
+            const isolatedEnv = {...testEnv, DATABASE_URL: url.href};
+            run(process.execPath, [prismaCli, 'migrate', 'deploy'], isolatedEnv);
+            run(process.execPath, ['--test', suite], isolatedEnv);
+        }
+    }
     console.log("真实 PostgreSQL 集成测试通过。");
 } finally {
     run("docker", [...composeArgs, "down", "--volumes", "--remove-orphans"], process.env, {allowFailure: true});
