@@ -7,9 +7,11 @@ const LEGACY_ACTIONS = ['stopScheduledMonitoring', 'exitBackground'];
 const MODE_SWITCH = 'switchClassroomMode';
 const MANUAL_STUDY = 'startManualStudy';
 const MANUAL_RECORDING = 'startManualRecording';
+const UNINSTALL = 'uninstallTools';
 const V3_ACTIONS = [...LEGACY_ACTIONS, MODE_SWITCH];
 const V4_ACTIONS = [...V3_ACTIONS, MANUAL_STUDY];
-const ACTIONS = [...V4_ACTIONS, MANUAL_RECORDING];
+const V5_ACTIONS = [...V4_ACTIONS, MANUAL_RECORDING];
+const ACTIONS = [...V5_ACTIONS, UNINSTALL];
 const COMPAT_DENY = {mode: 'DENY', factor: null};
 const KEY_LIMIT = 32;
 const KIND = 'classroom-action-policy';
@@ -34,14 +36,16 @@ function changeValid(change) {
       !match(OPAQUE_ID, change.termId) || !match(OPAQUE_ID, change.scopeId) || !['GRADE', 'CLASS'].includes(change.scopeKind)) return false;
   const {operation, actions, usbKey, keyId} = change;
   if (overrides !== undefined) return operation === 'SET_POLICY' && change.scopeKind === 'CLASS' && actions === null &&
-    usbKey === null && keyId === null && (exact(overrides, V3_ACTIONS) || exact(overrides, V4_ACTIONS) || exact(overrides, ACTIONS)) &&
+    usbKey === null && keyId === null && [V3_ACTIONS, V4_ACTIONS, V5_ACTIONS, ACTIONS].some(keys => exact(overrides, keys)) &&
     Object.entries(overrides).every(([action, value]) => value === null || exact(value, ['rule']) &&
-      (ruleValid(value.rule) || !LEGACY_ACTIONS.includes(action) && value.rule === null));
+      (ruleValid(value.rule) && (action !== UNINSTALL || value.rule.mode !== 'ALLOW') ||
+        !LEGACY_ACTIONS.includes(action) && value.rule === null));
   if (operation === 'SET_POLICY') return usbKey === null && keyId === null &&
     (actions === null || (exact(actions, LEGACY_ACTIONS) || exact(actions, V3_ACTIONS) ||
-      change.scopeKind === 'GRADE' && (exact(actions, V4_ACTIONS) || exact(actions, ACTIONS))) &&
+      change.scopeKind === 'GRADE' && [V4_ACTIONS, V5_ACTIONS, ACTIONS].some(keys => exact(actions, keys))) &&
       LEGACY_ACTIONS.every(action => ruleValid(actions[action])) &&
-      [MODE_SWITCH, MANUAL_STUDY, MANUAL_RECORDING].every(action => actions[action] == null || ruleValid(actions[action])));
+      [MODE_SWITCH, MANUAL_STUDY, MANUAL_RECORDING, UNINSTALL].every(action => actions[action] == null ||
+        ruleValid(actions[action]) && (action !== UNINSTALL || actions[action].mode !== 'ALLOW')));
   if (operation === 'REGISTER_USB') return actions === null && keyId === null && keyProofValid(usbKey) &&
     exact(usbKey, ['keyId', 'mediaHash', 'secretHash', 'label', ...(Object.hasOwn(usbKey, 'replaces') ? ['replaces'] : [])]) &&
     (usbKey.replaces == null || exact(usbKey.replaces, ['keyId', 'mediaHash', 'secretHash']) && keyProofValid(usbKey.replaces) &&
@@ -57,7 +61,7 @@ const classScope = room => ({termId: room.termId, scopeKind: 'CLASS', scopeId: r
 const roomScopes = room => [classScope(room), gradeScope(room)];
 const ruleAt = (state, scope) => state.rules.find(row => isScope(row, scope));
 const needsUsb = (actions, supported) => supported.some(action => ['USB', 'ANY', 'ALL'].includes(actions?.[action]?.factor));
-const actionsForSchema = schema => schema >= 5 ? ACTIONS : schema === 4 ? V4_ACTIONS : V3_ACTIONS;
+const actionsForSchema = schema => schema >= 6 ? ACTIONS : schema === 5 ? V5_ACTIONS : schema === 4 ? V4_ACTIONS : V3_ACTIONS;
 
 function resolvePolicy(state, room) {
   const own = ruleAt(state, classScope(room));
@@ -81,6 +85,11 @@ function resolvePolicy(state, room) {
   const usbKeys = needsUsb(actions, ACTIONS) ? state.keys.filter(key => !key.revoked && roomScopes(room).some(scope => isScope(key, scope)))
     .map(({keyId, mediaHash, secretHash}) => ({keyId, mediaHash, secretHash})).sort((a, b) => a.keyId.localeCompare(b.keyId)) : [];
   return {sources: {3: sourceV3, 4: sourceV4, 5: sourceV5}, actions, actionOrigins, usbKeys};
+}
+
+function uninstallRuleMaterial({actions, usbKeys}) {
+  const rule = actions[UNINSTALL];
+  return {rule, usbKeys: needsUsb(actions, [UNINSTALL]) ? usbKeys : []};
 }
 
 function minimumReceiptSchema({sources, actions}, schemaVersion = 5) {
@@ -122,13 +131,13 @@ async function tableAvailable(tx) {
 
 async function readState(tx, schoolId) {
   const [row] = await tx.$queryRaw`SELECT revision::float8 AS revision, data FROM "NpepClassroomActionState" WHERE "schoolId"=${schoolId}`;
-  return row ? {revision: row.revision, rules: row.data.rules, keys: row.data.keys, effectiveRevisions: row.data.effectiveRevisions ?? {}} :
-    {revision: 0, rules: [], keys: [], effectiveRevisions: {}};
+  const {rules = [], keys = [], effectiveRevisions = {}, uninstallRevisions = {}} = row?.data ?? {};
+  return {revision: row?.revision ?? 0, rules, keys, effectiveRevisions, uninstallRevisions};
 }
 
-async function saveState(tx, schoolId, {revision, rules, keys, effectiveRevisions}) {
+async function saveState(tx, schoolId, {revision, rules, keys, effectiveRevisions, uninstallRevisions}) {
   await tx.$executeRaw`INSERT INTO "NpepClassroomActionState" ("schoolId", revision, data)
-    VALUES (${schoolId}, ${revision}::bigint, ${JSON.stringify({rules, keys, effectiveRevisions})}::jsonb)
+    VALUES (${schoolId}, ${revision}::bigint, ${JSON.stringify({rules, keys, effectiveRevisions, uninstallRevisions})}::jsonb)
     ON CONFLICT ("schoolId") DO UPDATE SET revision=EXCLUDED.revision, data=EXCLUDED.data`;
 }
 
@@ -144,7 +153,7 @@ function changeState(state, change, schemaVersion, inheritedModeSwitch) {
     // it could not preview. The new editor sends null to choose legacy behavior.
     const modeSwitch = actions && (Object.hasOwn(actions, MODE_SWITCH) ? actions[MODE_SWITCH] :
       saved ? saved.actions?.[MODE_SWITCH] : inheritedModeSwitch);
-    const newerRules = actions && Object.fromEntries([MANUAL_STUDY, MANUAL_RECORDING].flatMap(action => {
+    const newerRules = actions && Object.fromEntries([MANUAL_STUDY, MANUAL_RECORDING, UNINSTALL].flatMap(action => {
       const rule = Object.hasOwn(actions, action) ? actions[action] : saved?.actions?.[action];
       return rule ? [[action, rule]] : [];
     }));
@@ -234,10 +243,15 @@ function publicPolicy(state, room, schemaVersion) {
   const resolved = resolvePolicy(state, room);
   const {actionOrigins} = resolved;
   const projection = policyProjection(room, resolved, Math.max(2, schemaVersion));
-  const {source, actions, usbKeys} = projection;
+  const {actions, usbKeys} = projection;
+  const source = projection.source === 'LEGACY' && actions?.[UNINSTALL] ?
+    actionOrigins[UNINSTALL] : projection.source;
   const requiredRevision = Object.hasOwn(state.effectiveRevisions, room.id) ? state.effectiveRevisions[room.id] : 0;
+  // Uninstall is authorized online. Its setting never changes a background
+  // policy receipt or makes a v5 Host claim to have enabled uninstall.
   return {source, actions: source === 'LEGACY' ? null : actions,
-    policyId: schemaVersion >= 5 ? projection.policyId : policyId(room, resolved), usbCount: usbKeys.length, requiredRevision,
+    policyId: schemaVersion >= 5 ? policyProjection(room, resolved, 5).policyId : policyId(room, resolved),
+    usbCount: usbKeys.length, requiredRevision,
     ...(schemaVersion >= 3 ? {
       actionOrigins: Object.fromEntries(actionsForSchema(schemaVersion).map(action => [action, actionOrigins[action]])),
       minimumReceiptSchema: minimumReceiptSchema(resolved, schemaVersion)
@@ -301,7 +315,7 @@ async function scopeDetails(tx, config, schoolId, state, scope, {target, rooms},
   const classRoom = scope.scopeKind === 'CLASS' ? rooms[0] : null;
   let inheritedGradeActions = classRoom ? ruleAt(state, gradeScope(classRoom))?.actions ?? null : null;
   let savedClassActionOverrides = saved?.classActionOverrides ?? null;
-  if (schemaVersion < 5) {
+  if (schemaVersion < 6) {
     const visible = actionsForSchema(schemaVersion);
     const prior = row => row && Object.fromEntries(Object.entries(row).filter(([action]) => visible.includes(action)));
     savedActions = prior(savedActions);
@@ -315,9 +329,15 @@ async function scopeDetails(tx, config, schoolId, state, scope, {target, rooms},
     usbKeys: state.keys.filter(key => !key.revoked && isScope(key, scope)).map(({keyId, label}) => ({keyId, label}))};
 }
 
+function effectiveChanged(room) {
+  return room.before.policyId !== room.after.policyId ||
+    digest(room.before.actions?.[UNINSTALL] ?? null) !== digest(room.after.actions?.[UNINSTALL] ?? null) ||
+    (room.before.actions?.[UNINSTALL]?.factor && room.before.usbCount !== room.after.usbCount);
+}
+
 function issuesFor(result) {
   return result.rooms.flatMap(room => {
-    if (room.before.policyId === room.after.policyId) return [];
+    if (!effectiveChanged(room)) return [];
     return ACTIONS.filter(action => {
       const factor = room.after.actions?.[action]?.factor;
       if (factor === 'CLASS_PASSWORD') return !room.passwordConfigured;
@@ -347,7 +367,7 @@ async function prepare(tx, config, schoolId, change, schemaVersion) {
   if (schemaVersion < 3 && (change.classActionOverrides || ruleAt(state, change)?.classActionOverrides ||
       selection.rooms.some(room => ruleAt(state, classScope(room))?.classActionOverrides)))
     fail(409, 'ACTION_POLICY_CLIENT_UPGRADE_REQUIRED');
-  if (schemaVersion < 5) {
+  if (schemaVersion < 6 && change.operation === 'SET_POLICY') {
     const visible = actionsForSchema(schemaVersion);
     const scopes = [change, ...selection.rooms.flatMap(roomScopes)].map(scope => ruleAt(state, scope));
     const unsupported = ACTIONS.filter(action => !visible.includes(action));
@@ -361,9 +381,15 @@ async function prepare(tx, config, schoolId, change, schemaVersion) {
   const after = historicalAfter ?? changeState(state, change, schemaVersion, inheritedModeSwitch);
   // Restoring an earlier set of rules can reproduce its digest. Require a
   // receipt from this publication when there were intervening effective rules.
-  after.effectiveRevisions = {...state.effectiveRevisions, ...Object.fromEntries(selection.rooms
-    .filter(room => policyId(room, resolvePolicy(state, room)) !== policyId(room, resolvePolicy(after, room)))
-    .map(room => [room.id, after.revision]))};
+  after.effectiveRevisions = {...state.effectiveRevisions};
+  after.uninstallRevisions = {...state.uninstallRevisions};
+  for (const room of selection.rooms) {
+    const previous = resolvePolicy(state, room), next = resolvePolicy(after, room);
+    if (policyId(room, previous) !== policyId(room, next)) after.effectiveRevisions[room.id] = after.revision;
+    // A real uninstall change invalidates grants even if a later publication restores the same rule.
+    if (digest(uninstallRuleMaterial(previous)) !== digest(uninstallRuleMaterial(next)))
+      after.uninstallRevisions[room.id] = after.revision;
+  }
   const scope = await scopeDetails(tx, config, schoolId, state, change, selection, after, schemaVersion);
   const issues = issuesFor(scope);
   const canApply = issues.length === 0 || change.operation !== 'SET_POLICY' ||
@@ -380,6 +406,26 @@ export function createClassroomActionPolicyService(base) {
     return execute(tx, config);
   });
   return {
+    async uninstallPolicy(tx, device) {
+      if (!await tableAvailable(tx)) fail(503, 'ACTION_POLICY_UPGRADE_REQUIRED');
+      const room = await tx.workspace.findUnique({where: {id: device.administrativeClassId},
+        select: {id: true, termId: true, gradeId: true, name: true, grade: {select: {termId: true}}}});
+      if (!room) fail(409, 'BINDING_CHANGED');
+      if (room.grade?.termId !== room.termId) room.gradeId = null;
+      const state = await readState(tx, device.schoolId);
+      const {rule, usbKeys} = uninstallRuleMaterial(resolvePolicy(state, room));
+      const factor = rule?.mode === 'VERIFY' ? rule.factor : null;
+      const credential = ['CLASS_PASSWORD', 'ANY', 'ALL'].includes(factor) ?
+        await schoolManagementRepository.credential(tx, device.schoolId, room.id) : null;
+      const binding = await tx.classroomScreenBinding.findUnique({where: {id: device.screenBindingId},
+        select: {name: true, school: {select: {name: true}}}});
+      const identity = {deviceId: device.id, bindingId: device.screenBindingId, bindingRevision: device.bindingRevision,
+        schoolId: device.schoolId, classId: room.id, serverInstanceId: device.serverInstanceId, deploymentEpoch: device.deploymentEpoch};
+      const version = digest({identity, termId: room.termId, uninstallRevision: state.uninstallRevisions[room.id] ?? 0, rule, usbKeys,
+        credentialRevision: credential?.revision ?? null});
+      return {identity: {...identity, installationId: device.installationId}, version, rule, usbKeys, credential,
+        target: [binding?.school.name, room.name, binding?.name].filter(Boolean).join(' · ')};
+    },
     async devicePolicy(tx, device, schemaVersion) {
       if (!await tableAvailable(tx)) return undefined;
       const room = await tx.workspace.findUnique({where: {id: device.administrativeClassId}, select: {id: true, termId: true,
@@ -390,11 +436,12 @@ export function createClassroomActionPolicyService(base) {
       const resolved = resolvePolicy(state, room);
       return {schemaVersion, revision: state.revision, ...policyProjection(room, resolved, schemaVersion)};
     },
-    catalog: (claims, schoolId) => admin(claims, schoolId, async tx => ({
-      schoolId, ...await termCatalog(tx, await activeTerm(tx, schoolId)),
-      supportsClassroomModeSwitch: true, supportsClassroomActionInheritance: true, supportsManualStudyPolicy: true,
-      supportsManualRecordingPolicy: true
-    })),
+    catalog: (claims, schoolId) => admin(claims, schoolId, async tx => {
+      const [storage] = await tx.$queryRaw`SELECT to_regclass('"NpepManagedUninstallGrant"') IS NOT NULL AS available`;
+      return {schoolId, ...await termCatalog(tx, await activeTerm(tx, schoolId)),
+        supportsClassroomModeSwitch: true, supportsClassroomActionInheritance: true, supportsManualStudyPolicy: true,
+        supportsManualRecordingPolicy: true, supportsManagedUninstallPolicy: storage?.available === true};
+    }),
     history: (claims, schoolId) => admin(claims, schoolId, async tx => ({schoolId,
       keys: await historicalKeys(tx, schoolId, await activeTerm(tx, schoolId), await readState(tx, schoolId))})),
     scope: (claims, schoolId, scope, schemaVersion) => admin(claims, schoolId, async (tx, config) => {
@@ -422,7 +469,7 @@ export function createClassroomActionPolicyService(base) {
       await saveState(tx, schoolId, after);
       const {termId, scopeId, scopeKind, operation, usbKey, keyId} = body.change;
       const receipt = {requestId: body.requestId, schoolId, termId, scopeId, scopeKind, operation, revision: after.revision,
-        keyId: usbKey?.keyId ?? keyId, changedClasses: result.rooms.filter(room => room.before.policyId !== room.after.policyId).length};
+        keyId: usbKey?.keyId ?? keyId, changedClasses: result.rooms.filter(effectiveChanged).length};
       await schoolManagementRepository.saveRequest(tx, schoolId, body.requestId, {kind: KIND, actorId: claims.accountId, digest: signature, result: receipt});
       const action = {SET_POLICY: 'CLASSROOM_ACTION_POLICY_UPDATED', REGISTER_USB: 'CLASSROOM_USB_KEY_REGISTERED', REVOKE_USB: 'CLASSROOM_USB_KEY_REVOKED'}[operation];
       await tx.npepAudit.create({data: {id: randomUUID(), schoolId, actorId: claims.accountId, action, objectId: receipt.keyId ?? scopeId}});

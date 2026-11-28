@@ -171,6 +171,16 @@ export function createNpepService(prisma, deploymentProvider) {
       }
       return operation(tx, await device(tx, auth, config));
     }),
+    withManagedUninstallGrant: (tokenHash, operation) => transaction(async (tx, config) => {
+      const available = await tx.$queryRaw`SELECT to_regclass('"NpepManagedUninstallGrant"') IS NOT NULL AS available`;
+      if (!available[0]?.available) fail(503, 'UNINSTALL_UPGRADE_REQUIRED');
+      const [first] = await tx.$queryRaw`SELECT "deviceId" FROM "NpepManagedUninstallGrant" WHERE "tokenHash"=${tokenHash}`;
+      if (!first) fail(403, 'UNINSTALL_GRANT_INVALID');
+      const prior = await tx.npepDevice.findUnique({where: {id: first.deviceId}});
+      if (!prior) fail(403, 'UNINSTALL_GRANT_INVALID');
+      const current = await device(tx, {id: prior.credentialId, hash: prior.secretHash}, config);
+      return operation(tx, current);
+    }),
     withRuntimeAdmin: (claims, schoolId, id, operation) => transaction(async (tx, config) => {
       await schoolLock(tx, schoolId);
       await administrator(tx, claims, schoolId);

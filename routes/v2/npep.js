@@ -33,6 +33,7 @@ import {createNpepStudyDeviceService} from '../../services/npepStudyDeviceServic
 import {validateStudyDevice} from '../../domain/npep/studyDevice.js';
 import {createSchoolManagementService, schoolManagementRepository} from '../../services/npepSchoolManagementService.js';
 import {createClassroomActionPolicyService} from '../../services/npepClassroomActionPolicyService.js';
+import {createManagedUninstallService} from '../../services/npepManagedUninstallService.js';
 import {createWebsitePolicyService} from '../../services/npepWebsitePolicyService.js';
 import {createSoftwareUpdateService} from '../../services/npepSoftwareUpdateService.js';
 import {connectionDiagnostics} from '../../domain/npep/connectionDiagnostics.js';
@@ -44,6 +45,7 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   router.use(connectionDiagnostics({write: diagnosticLog, clock: diagnosticClock}));
   const service = createNpepService(client, deployment);
   const classroomPolicy = createClassroomActionPolicyService(service);
+  const managedUninstall = createManagedUninstallService(service, classroomPolicy);
   const websitePolicy = createWebsitePolicyService(service);
   const schoolManagement = createSchoolManagementService(service, schoolManagementRepository, classroomPolicy, websitePolicy);
   const softwareUpdate = createSoftwareUpdateService(service);
@@ -90,6 +92,7 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
       if (/^\/(?:pairings\/replacement|schools\/[^/]+\/screen-bindings\/[^/]+\/replacements(?:\/[^/]+(?:\/(?:approve|reject))?)?)\/?$/i.test(req.path)) req.npepVersion = '0.16';
       if (/^\/(?:device\/software-update\/exchange|schools\/[^/]+\/devices\/[^/]+\/software-update)\/?$/i.test(req.path)) req.npepVersion = '0.18';
       if (/^\/schools\/[^/]+\/devices\/[^/]+\/field-actions(?:\/requests\/[^/]+)?\/?$/i.test(req.path)) req.npepVersion = '0.19';
+      if (/^\/device\/managed-uninstall(?:\/(?:issue|redeem))?\/?$/i.test(req.path)) req.npepVersion = '0.20';
       if (req.get('X-NPEP-Version') !== req.npepVersion) fail(426, 'PROTOCOL_UNSUPPORTED');
       if (req.method === 'POST' && !req.is('application/json')) fail(400, 'INVALID_REQUEST');
       next();
@@ -176,7 +179,8 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
     const schema = req.get('X-NPEP-Classroom-Action-Policy');
     if (schema === '3' || schema === '2' && req.get('X-NPEP-Classroom-Action-Inheritance') === '1') {
       if (req.get('X-NPEP-Manual-Study-Policy') !== '1') return 3;
-      return req.get('X-NPEP-Manual-Recording-Policy') === '1' ? 5 : 4;
+      if (req.get('X-NPEP-Manual-Recording-Policy') !== '1') return 4;
+      return req.get('X-NPEP-Managed-Uninstall-Policy') === '1' ? 6 : 5;
     }
     return schema === '2' ? 2 : 1;
   };
@@ -220,9 +224,23 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
     await deviceRate(auth,'school-management',30,60);
     const website = req.get('X-NPEP-Website-Policy') === '1';
     const automation = req.get('X-NPEP-Website-Policy-Automation') === '1';
-    return schoolManagement.devicePolicy(auth, actionPolicySchema(req), website ? automation ? websiteTiming(req) ? 3 : 2 : 1 : 0);
+    return schoolManagement.devicePolicy(auth, Math.min(5, actionPolicySchema(req)), website ? automation ? websiteTiming(req) ? 3 : 2 : 1 : 0);
   }));
   router.post('/device/school-management/receipt',noQuery,send(async req=>{const auth=deviceAuth(req);await deviceRate(auth,'school-management-receipts',30,60);return schoolManagement.observe(auth,req.body);}));
+  router.get('/device/managed-uninstall', noQuery, send(async req => {
+    const auth = deviceAuth(req);
+    await deviceRate(auth, 'managed-uninstall-check', 24, 60);
+    return managedUninstall.check(auth);
+  }));
+  router.post('/device/managed-uninstall/issue', noQuery, send(async req => {
+    const auth = deviceAuth(req);
+    await deviceRate(auth, 'managed-uninstall-issue', 6, 60);
+    return managedUninstall.issue(auth, req.body);
+  }));
+  router.post('/device/managed-uninstall/redeem', noQuery, send(async req => {
+    await rate('managed-uninstall-redeem', req.ip, 60, 60);
+    return managedUninstall.redeem(req.body);
+  }));
   const noiseBody = name => (req, _res, next) => next(validateNoise(name, req.body) ? undefined : new NpepError(400, 'INVALID_REQUEST'));
   const screenToken = req => req.get('X-Classworks-Screen-Token') || '';
   router.get('/screen/pairing', noQuery, send(req => service.screenPairingStatus(screenToken(req))));

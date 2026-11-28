@@ -33,7 +33,8 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
           ...(actionSchema > 1 ? {'X-NPEP-Classroom-Action-Policy': '2'} : {}),
           ...(actionSchema >= 3 ? {'X-NPEP-Classroom-Action-Inheritance': '1'} : {}),
           ...(actionSchema >= 4 ? {'X-NPEP-Manual-Study-Policy': '1'} : {}),
-          ...(actionSchema === 5 ? {'X-NPEP-Manual-Recording-Policy': '1'} : {}),
+          ...(actionSchema >= 5 ? {'X-NPEP-Manual-Recording-Policy': '1'} : {}),
+          ...(actionSchema >= 6 ? {'X-NPEP-Managed-Uninstall-Policy': '1'} : {}),
           ...(website ? {'X-NPEP-Website-Policy': '1'} : {}),
           ...(website >= 2 ? {'X-NPEP-Website-Policy-Automation': '1'} : {}),
           ...(website === 3 ? {'X-NPEP-Website-Policy-Timing': '1'} : {})},
@@ -60,12 +61,12 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
     const grade = await prisma.grade.create({data: {termId: term.id, name: '高二', code: 'G2'}});
     const room = async (name, code) => prisma.workspace.create({data: {termId: term.id, gradeId: grade.id, type: 'ADMIN_CLASS', name, code}});
     const seven = await room('七班', '07'), eight = await room('八班', '08');
-    async function device(room, title) {
-      const binding = await prisma.classroomScreenBinding.create({data: {schoolId: school.id, administrativeClassId: room.id,
-        name: title, tokenHash: hex(), createdByAccountId: owner.account.id}});
+    async function device(room, title, scope = {school, owner}) {
+      const binding = await prisma.classroomScreenBinding.create({data: {schoolId: scope.school.id, administrativeClassId: room.id,
+        name: title, tokenHash: hex(), createdByAccountId: scope.owner.account.id}});
       const secret = randomBytes(32).toString('base64url');
       const row = await prisma.npepDevice.create({data: {...identity, id: randomUUID(), installationId: randomUUID(), credentialId: randomUUID(),
-        schoolId: school.id, administrativeClassId: room.id, screenBindingId: binding.id, bindingRevision: binding.npepBindingRevision,
+        schoolId: scope.school.id, administrativeClassId: room.id, screenBindingId: binding.id, bindingRevision: binding.npepBindingRevision,
         deviceName: `${title} NPEduTools`, secretHash: secretHash(secret), credentialExpiresAt: new Date(Date.now() + HOUR)}});
       const bearer = `npep1.${row.credentialId}.${secret}`;
       const runId = randomUUID();
@@ -102,6 +103,77 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
         ...(actionPolicyReceipt === undefined ? {} : {actionPolicyReceipt})});
     const gradeKey = key('老师值班 U 盘');
     const gradeRules = rules(choice('VERIFY', 'USB'), choice('VERIFY', 'ANY'));
+
+    await t.test('managed uninstall uses the original binding and atomically redeems a fresh policy once', async () => {
+      const school = await makeSchool('卸载专项学校');
+      const owner = await session(school.id, 'OWNER');
+      const term = await prisma.academicTerm.create({data: {schoolId: school.id, name: '测试学期', academicYear: 2099, semester: 1, status: 'ACTIVE'}});
+      const grade = await prisma.grade.create({data: {termId: term.id, name: '高二', code: 'G2'}});
+      const room = async (name, code) => prisma.workspace.create({data: {termId: term.id, gradeId: grade.id, type: 'ADMIN_CLASS', name, code}});
+      const seven = await room('七班', '07'), eight = await room('八班', '08');
+      const front = await device(seven, '七班前屏', {school, owner}), rear = await device(seven, '七班后屏', {school, owner});
+      const neighbor = await device(eight, '八班前屏', {school, owner});
+      const path = `/schools/${school.id}/${schoolPolicy}`;
+      const change = (scopeKind, scopeId, operation, {actions = null, usbKey = null, keyId = null} = {}) =>
+        ({termId: term.id, scopeKind, scopeId, operation, actions, usbKey, keyId});
+      const check = device => request('/device/managed-uninstall', device.bearer, undefined, '0.20');
+      const issue = (device, installId, policyVersion) => request('/device/managed-uninstall/issue', device.bearer,
+        {requestId: randomUUID(), installId, policyVersion}, '0.20');
+      const redeem = (installId, token) => request('/device/managed-uninstall/redeem', '', {requestId: randomUUID(), installId, token}, '0.20');
+      const publish = async draft => {
+        const shown = await request(path + '/preview', owner.token, {requestId: randomUUID(), change: draft}, '0.16', 6);
+        assert.equal(shown.status, 200, JSON.stringify(shown.error));
+        assert.equal(shown.data.canApply, true);
+        const saved = await request(path, owner.token, {requestId: randomUUID(), change: draft, expectedVersion: shown.data.version}, '0.16', 6);
+        assert.equal(saved.status, 200, JSON.stringify(saved.error));
+        return saved.data;
+      };
+      const edit = mode => change('GRADE', grade.id, 'SET_POLICY', {actions: {
+        ...rules(choice('ALLOW'), choice('ALLOW')), switchClassroomMode: null, startManualStudy: null,
+        startManualRecording: null, uninstallTools: choice(mode, mode === 'VERIFY' ? 'USB' : null)
+      }});
+      const before = await check(front);
+      assert.equal(before.status, 200, JSON.stringify(before.error));
+      assert.equal(before.data.rule, null);
+      const install = randomUUID();
+      assert.equal((await issue(front, install, before.data.version)).status, 409);
+      await publish(change('GRADE', grade.id, 'REGISTER_USB', {usbKey: key('卸载验证用测试钥匙')}));
+      assert.equal((await publish(edit('VERIFY'))).changedClasses, 2);
+      const latest = await check(front);
+      assert.equal(latest.data.identity.bindingId, front.binding.id);
+      assert.equal(latest.data.identity.installationId, front.row.installationId);
+      assert.notEqual(latest.data.identity.installationId, rear.row.installationId);
+      assert.equal(latest.data.rule.factor, 'USB');
+      assert.equal(latest.data.usbKeys.length, 1);
+      const classDeny = {...change('CLASS', seven.id, 'SET_POLICY'), classActionOverrides: {
+        stopScheduledMonitoring: null, exitBackground: null, switchClassroomMode: null,
+        startManualStudy: null, startManualRecording: null, uninstallTools: {rule: choice('DENY')}
+      }};
+      const neighborBefore = await check(neighbor);
+      const issued = await issue(neighbor, install, neighborBefore.data.version);
+      assert.equal(issued.status, 200, JSON.stringify(issued.error));
+      await publish(classDeny);
+      assert.equal((await check(rear)).data.rule.mode, 'DENY');
+      assert.equal((await check(neighbor)).data.version, neighborBefore.data.version, 'another class is unrelated');
+      assert.equal((await issue(front, install, latest.data.version)).status, 409);
+      const changeStop = edit('VERIFY');
+      changeStop.actions.stopScheduledMonitoring = choice('DENY');
+      await publish(changeStop);
+      assert.equal((await check(neighbor)).data.version, neighborBefore.data.version, 'changing another action is unrelated');
+      const originalV5 = await getPolicy(neighbor, 5);
+      assert.equal('uninstallTools' in originalV5.actions, false);
+      assert.equal((await redeem(randomUUID(), issued.data.token)).status, 403);
+      const redemptions = await Promise.all([redeem(install, issued.data.token), redeem(install, issued.data.token)]);
+      assert.deepEqual(redemptions.map(r => r.status).sort(), [200, 403]);
+      assert.equal(redemptions.find(r => r.status === 200).data.deviceId, neighbor.row.id);
+      const next = await issue(neighbor, install, (await check(neighbor)).data.version);
+      await publish({...changeStop, actions: {...changeStop.actions, uninstallTools: choice('DENY')}});
+      assert.equal((await redeem(install, next.data.token)).status, 409);
+      await publish(changeStop);
+      assert.equal((await redeem(install, next.data.token)).status, 409, 'restoring VERIFY does not revive an old grant');
+      assert.equal((await getPolicy(neighbor, 5)).policyId, originalV5.policyId,
+        'uninstall remains separate from previously applied background policy');
+    });
 
     await t.test('website policy uses original term and binding, reports receipt without claiming Edge application', async () => {
       const website = `/schools/${school.id}/website-policy`;
@@ -240,7 +312,9 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
 
     await t.test('register by school scope, no write without factors, then inherit the grade rule on both classes', async () => {
       const set = change('GRADE', grade.id, 'SET_POLICY', {actions: gradeRules});
-      const blocked = (await preview(set)).data;
+      const blockedResponse = await preview(set);
+      assert.equal(blockedResponse.status, 200, JSON.stringify(blockedResponse.error));
+      const blocked = blockedResponse.data;
       assert.equal(blocked.canApply, false);
       assert.equal(blocked.issues.length, 4);
       assert.equal((await apply(set, blocked.version)).error.code, 'ACTION_POLICY_STALE');
