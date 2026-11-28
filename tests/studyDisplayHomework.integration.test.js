@@ -106,9 +106,9 @@ test('学校自习展示与当天作业：双投递按发布去重、可见范�
     const walkingRule = (f, room, subjectRow) => prisma.administrativeClassSubject.create({data: {
         administrativeClassId: room.id, subjectId: subjectRow.id, deliveryMode: 'COURSE_GROUP', isCompulsory: false}});
     const assignment = (f, {title, content = '', subjectId = null, boardDate = DAY, status = 'PUBLISHED',
-        publishAt = new Date(Date.now() - HOUR), targets = []}) => prisma.publication.create({data: {id: randomUUID(),
+        publishAt = new Date(Date.now() - HOUR), expiresAt = null, targets = []}) => prisma.publication.create({data: {id: randomUUID(),
         type: 'ASSIGNMENT', status, title, content, subjectId,
-        boardDate: boardDate ? new Date(`${boardDate}T00:00:00Z`) : null, publishAt, revision: 1,
+        boardDate: boardDate ? new Date(`${boardDate}T00:00:00Z`) : null, publishAt, expiresAt, revision: 1,
         targets: {create: targets.map(workspaceId => ({workspaceId}))}}});
 
     const base = f => `/schools/${f.row.id}/study-settings`;
@@ -156,6 +156,9 @@ test('学校自习展示与当天作业：双投递按发布去重、可见范�
     const future = await assignment(f, {title: '物理：还没到点', content: '到点才显示', subjectId: physics.id,
         targets: [c1.id], publishAt: new Date(Date.now() + HOUR)});
 
+    const expired = await assignment(f, {title: '物理：已过可见期', content: '已过期', targets: [c1.id],
+        expiresAt: new Date(Date.now() - HOUR / 2)});
+
     // ---- 1. 双投递：一条作业投给两个来源，只在展示里出现一次并带两个来源标签 ------------
 
     await t.test('双投递按发布 ID 去重，两个来源都出现在标签里', async () => {
@@ -194,6 +197,7 @@ test('学校自习展示与当天作业：双投递按发布去重、可见范�
         assert.ok(!ids.includes(draft.id), '草稿不能出现在展示里');
         assert.ok(!ids.includes(tomorrow.id), 'boardDate 是次日的作业不该出现在今天');
         assert.ok(!ids.includes(future.id), 'publishAt 未来的作业不该提前出现');
+        assert.ok(!ids.includes(expired.id), '过了 expiresAt 的作业不该出现在教室展示');
         const only = page.items.find(item => item.id === groupOnly.id);
         assert.ok(only, '只投给走班组的作业，本班大屏仍应看到');
         assert.deepEqual(only.sources.map(source => source.id), [a1.id], '只投给走班组时只有走班组标签');

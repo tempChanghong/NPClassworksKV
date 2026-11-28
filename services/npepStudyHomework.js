@@ -32,7 +32,9 @@ export async function projectStudyHomework(tx, scope, homework, date, repository
     const ids = homework.sourceMode === 'SelectedClasses' ? homework.sourceClassIds : [scope.classId];
     sources = knownSources ?? await repository.homeworkSources(tx, scope.schoolId, scope.termId, ids);
     const sourceById = new Map(sources.map(source => [source.id, source]));
-    const where = {type: 'ASSIGNMENT', status: 'PUBLISHED', publishAt: {lte: new Date()},
+    const now = new Date();
+    const where = {type: 'ASSIGNMENT', status: 'PUBLISHED', publishAt: {lte: now},
+      OR: [{expiresAt: null}, {expiresAt: {gt: now}}],
       boardDate: new Date(`${date}T00:00:00Z`), targets: {some: {workspaceId: {in: [...sourceById.keys()]}}}};
     const query = {where, orderBy: {id: 'asc'}, take: 501,
       select: {id: true, revision: true, title: true, content: true, contentJson: true, dueAt: true, subject: {select: {name: true}},
