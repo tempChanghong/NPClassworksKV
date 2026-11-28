@@ -172,6 +172,24 @@ test('save/read is versioned, idempotent, audited, and rejects a changed preview
   await assert.rejects(f.service.preview(f.claims,'school',body({targetId:'foreign'})),{code:'NOT_FOUND'});
 });
 
+test('inactive homework preserves an unchanged retired source but rejects enabling it or adding an unknown source', async () => {
+  const f = fixture(), policy = enabled();
+  Object.assign(policy.settings.homework, {enabled: false, sourceMode: 'SelectedClasses', sourceClassIds: ['retired']});
+  f.rows.push({targetType: 'CLASS', targetId: 'one', revision: 4, policy: structuredClone(policy)});
+  policy.settings.schedule.rules[0].start = '19:25';
+  const input = body({targetType: 'CLASS', targetId: 'one', expectedRevision: 4, policy});
+  await f.service.save(f.claims, 'school', await prepared(f, input));
+  assert.equal(f.rows[0].policy.settings.schedule.rules[0].start, '19:25');
+  assert.deepEqual(f.rows[0].policy.settings.homework.sourceClassIds, ['retired']);
+
+  const enabledAgain = structuredClone(policy);
+  enabledAgain.settings.homework.enabled = true;
+  await assert.rejects(f.service.preview(f.claims, 'school', {...input, expectedRevision: 5, policy: enabledAgain}), {code: 'STUDY_SOURCE_UNAVAILABLE'});
+  const unknown = structuredClone(policy);
+  unknown.settings.homework.sourceClassIds = ['new-foreign'];
+  await assert.rejects(f.service.preview(f.claims, 'school', {...input, expectedRevision: 5, policy: unknown}), {code: 'STUDY_SOURCE_UNAVAILABLE'});
+});
+
 test('source repository includes every related same-subject walk group, excludes unrelated groups and deduplicates shared sources', async () => {
   const classes=[{id:'one',name:'一班',gradeId:'grade',termId:'term',type:'ADMIN_CLASS',subjectRules:[{subjectId:'physics',deliveryMode:'COURSE_GROUP'}]},
     {id:'two',name:'二班',gradeId:'grade',termId:'term',type:'ADMIN_CLASS',subjectRules:[{subjectId:'physics',deliveryMode:'COURSE_GROUP'}]}];

@@ -58,7 +58,8 @@ export function createNpepStudySettingsService(base, repo = studySettingsReposit
     const rows = await repo.settings(tx, schoolId, body.termId);
     if ((entry(rows, body.targetType, body.targetId)?.revision ?? 0) !== body.expectedRevision) fail(409, 'STUDY_SETTING_VERSION_CONFLICT');
     checkDisplayEdit(rows, catalog, body);
-    const existingNoise = entry(rows, body.targetType, body.targetId)?.policy.settings?.noise;
+    const existingSettings = entry(rows, body.targetType, body.targetId)?.policy.settings;
+    const existingNoise = existingSettings?.noise;
     const incomingNoise = body.policy.settings?.noise;
     if (incomingNoise && !Object.hasOwn(incomingNoise, 'highContinuousSeconds') && existingNoise
       && (existingNoise.mediumLineDbfs != null || existingNoise.disciplineCooldownSeconds != null && existingNoise.disciplineCooldownSeconds !== 600 || existingNoise.highContinuousSeconds != null && existingNoise.highContinuousSeconds !== body.policy.settings.photos?.continuousSeconds)) {
@@ -66,7 +67,13 @@ export function createNpepStudySettingsService(base, repo = studySettingsReposit
     }
     if (incomingNoise && existingNoise?.estimated && !Object.hasOwn(incomingNoise, 'estimated')) fail(409, 'STUDY_SETTING_UPGRADE_REQUIRED');
     const h = body.policy.settings?.homework;
-    if (h?.sourceMode === 'SelectedClasses' && h.sourceClassIds.some(id => !catalog.classes.some(c => c.id === id))) fail(404, 'STUDY_SOURCE_UNAVAILABLE');
+    const oldHomework = existingSettings?.homework;
+    const sameSources = h?.sourceMode === oldHomework?.sourceMode &&
+      digest(h?.sourceClassIds ?? []) === digest(oldHomework?.sourceClassIds ?? []);
+    // Keep a retired reference while it is unused. The effective enabled policies
+    // below still reject it, as does selecting a new unknown class.
+    if (!sameSources && h?.sourceMode === 'SelectedClasses' &&
+      h.sourceClassIds.some(id => !catalog.classes.some(c => c.id === id))) fail(404, 'STUDY_SOURCE_UNAVAILABLE');
     const selected = catalog.classes.filter(c => body.targetType === 'GRADE' ? c.gradeId === body.targetId : c.id === body.targetId);
     const affected = [];
     let changedClasses = 0, pairedDevices = 0;
