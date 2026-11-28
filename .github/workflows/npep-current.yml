@@ -26,8 +26,8 @@ permissions:
 jobs:
   current:
     # Pin the reusable workflow definition; normal runs resolve the current source commits.
-    uses: tempChanghong/NPEduTools/.github/workflows/npep-current.yml@6af947ff4026e11e0180ec86e1a84c2fc56bbd2e
+    uses: tempChanghong/NPEduTools/.github/workflows/npep-current.yml@4d9cf7795a0e4092cbcb2177fbf8bdd03a0a7e52
     with:
-      desktop_sha: ${{ inputs.desktop_sha || (github.event_name == 'pull_request' && github.head_ref == 'integration/npep-main-20261129' && '6af947ff4026e11e0180ec86e1a84c2fc56bbd2e') || '' }}
-      web_sha: ${{ inputs.web_sha || (github.event_name == 'pull_request' && github.head_ref == 'integration/npep-main-20261129' && '135d32e107a0fe904652aa98bba7ebae4a0fab3a') || '' }}
+      desktop_sha: ${{ inputs.desktop_sha || (github.event_name == 'pull_request' && github.head_ref == 'integration/npep-main-20261129' && '4d9cf7795a0e4092cbcb2177fbf8bdd03a0a7e52') || '' }}
+      web_sha: ${{ inputs.web_sha || (github.event_name == 'pull_request' && github.head_ref == 'integration/npep-main-20261129' && 'e00e1008d83d30fddf47e7e1e94b5b2025982007') || '' }}
       backend_sha: ${{ inputs.backend_sha || '' }}
