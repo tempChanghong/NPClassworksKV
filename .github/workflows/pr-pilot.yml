@@ -1,0 +1,42 @@
+name: PR checks (isolated pilot)
+
+on:
+  pull_request:
+    branches: ['ci/pr-pilot/v2-base']
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-pilot-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+
+jobs:
+  quick-check:
+    name: PR quick check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Materialize pinned workflow files for static configuration tests
+        run: git restore --source=5b31dbcb5b44095fb338c1dea41d224b314b3487 -- .github/workflows/production-deploy.yml .github/workflows/docker-publish.yml
+      - name: Run unit tests
+        run: pnpm test
+      - name: Verify checked-in Docker Compose configuration
+        run: |
+          docker compose --env-file deploy/.env.production.example -f docker-compose.yml config --quiet
+          docker compose --env-file deploy/.env.production.example -f docker-compose.shared.yml config --quiet
