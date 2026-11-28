@@ -45,6 +45,11 @@ model Account {
   administrativeClassLeaderships    AdministrativeClassLeadership[]
   auditLogs                         AuditLog[]                         @relation("AuditLogAccountActor")
   issuedScreenCommands              ClassroomScreenCommand[]          @relation("ScreenCommandIssuer")
+  schoolManagementLogins           SchoolManagementLogin[]
+  schoolManagementAccountReceipts  SchoolManagementAccountReceipt[]
+  schoolProfileReceipts            SchoolProfileReceipt[]
+  schoolStaffPolicyReceipts        SchoolStaffPolicyReceipt[]
+  classSubjectRuleReceipts         ClassSubjectRuleReceipt[]
 
   @@unique([provider, providerId])
 }
@@ -76,6 +81,7 @@ model AccountSession {
   updatedAt        DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
 
   account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  schoolManagementLogin SchoolManagementLogin?
 
   @@index([accountId, revokedAt])
   @@index([expiresAt])
@@ -245,6 +251,8 @@ model School {
   teacherSharedPasswordHash String?         @db.VarChar(191)
   homeworkQuickDeadlines    Json?           @db.Json
   homeworkQuickInputs       Json?           @db.Json
+  homeworkDeadlinesVersion  Int             @default(0)
+  homeworkInputsVersion     Int             @default(0)
   gradeLeaderMustBeHomeroom Boolean         @default(true)
   gradeLeaderMustTeach      Boolean         @default(true)
   homeroomMustTeach         Boolean         @default(true)
@@ -256,6 +264,85 @@ model School {
   members          SchoolMember[]
   classroomScreens ClassroomScreenBinding[]
   auditLogs         AuditLog[]
+  homeworkSettingsReceipts SchoolHomeworkSettingsReceipt[]
+  managementLogins SchoolManagementLogin[]
+  managementAccountReceipts SchoolManagementAccountReceipt[]
+  profileReceipts   SchoolProfileReceipt[]
+  staffPolicyReceipts SchoolStaffPolicyReceipt[]
+  classSubjectRuleReceipts ClassSubjectRuleReceipt[]
+  classroomActionState NpepClassroomActionState?
+  websitePolicyState   NpepWebsitePolicyState?
+}
+
+model NpepWebsitePolicyState {
+  schoolId String @id @db.VarChar(191)
+  revision BigInt
+  data     Json
+  school   School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+}
+
+model NpepClassroomActionState {
+  schoolId String @id @db.VarChar(191)
+  revision BigInt
+  data     Json
+  school   School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+}
+
+model SchoolProfileReceipt {
+  schoolId String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId String @db.VarChar(191)
+  digest String @db.Char(64)
+  result Json @db.JsonB
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  actor Account @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@id([schoolId, requestId])
+  @@index([actorId])
+}
+
+model SchoolStaffPolicyReceipt {
+  schoolId  String   @db.VarChar(191)
+  requestId String   @db.Uuid
+  actorId   String   @db.VarChar(191)
+  digest    String   @db.Char(64)
+  result    Json     @db.JsonB
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  actor  Account @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@id([schoolId, requestId])
+  @@index([actorId])
+}
+
+model ClassSubjectRuleReceipt {
+  schoolId  String   @db.VarChar(191)
+  requestId String   @db.Uuid
+  actorId   String   @db.VarChar(191)
+  digest    String   @db.Char(64)
+  result    Json     @db.JsonB
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  actor  Account @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@id([schoolId, requestId])
+  @@index([actorId])
+}
+
+model SchoolHomeworkSettingsReceipt {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  digest    String @db.Char(64)
+  result    Json   @db.JsonB
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@id([schoolId, requestId])
 }
 
 /// 实例级首次配置状态。业务数据决定实际进度，本表只记录 OOBE 生命周期与版本。
@@ -269,6 +356,14 @@ model InstanceSetup {
   updatedAt            DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
 }
 
+model InstanceSchoolTransfer {
+  id            String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  singleton     Boolean @unique @default(true)
+  migrationId   String? @unique @db.Uuid
+  packageDigest String? @db.Char(64)
+  result        Json?   @db.JsonB
+}
+
 model SchoolMember {
   schoolId  String           @db.VarChar(191)
   accountId String           @db.VarChar(191)
@@ -278,9 +373,52 @@ model SchoolMember {
 
   school  School  @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  managementAuthority SchoolManagementAuthority?
 
   @@id([schoolId, accountId])
   @@index([accountId, role])
+}
+
+model SchoolManagementAuthority {
+  schoolId   String @db.VarChar(191)
+  accountId  String @db.VarChar(191)
+  adminEpoch String? @db.Uuid
+  ownerEpoch String? @db.Uuid
+  membership SchoolMember @relation(fields: [schoolId, accountId], references: [schoolId, accountId], onDelete: Cascade)
+
+  @@id([schoolId, accountId])
+}
+
+model SchoolManagementLogin {
+  sessionId   String @id @db.VarChar(191)
+  accountId   String @db.VarChar(191)
+  schoolId    String? @db.VarChar(191)
+  method      String @db.VarChar(16)
+  tokenVersion Int
+  verifiedAt  DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  grants      Json
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  session AccountSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  school School? @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, verifiedAt(sort: Desc)])
+  @@index([schoolId])
+}
+
+model SchoolManagementAccountReceipt {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  digest    String @db.VarChar(64)
+  result    Json
+  createdAt DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  actor Account @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@id([schoolId, requestId])
+  @@index([actorId])
 }
 
 /// 每个班级与教学班都必须归属一个学期，避免跨学年复用“高二5班”。
@@ -304,6 +442,163 @@ model AcademicTerm {
   @@index([schoolId, status])
 }
 
+/// Binds a desktop class creation attempt to its original result, even if the class is later removed.
+model AdministrativeClassCreation {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  digest    String @db.Char(64)
+  classId   String @db.VarChar(191)
+
+  @@id([schoolId, requestId])
+}
+
+/// Preserves the original actor's batch result independently of later class edits.
+model AdministrativeClassBatchCreation {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  termId    String @db.VarChar(191)
+  gradeId   String @db.VarChar(191)
+  digest    String @db.Char(64)
+  classes   Json   @db.JsonB
+
+  @@id([schoolId, requestId])
+}
+
+/// Records desktop grade creation independently of the grade's later edits or removal.
+model CurrentGradeCreation {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  termId    String @db.VarChar(191)
+  digest    String @db.Char(64)
+  gradeId   String @db.VarChar(191)
+
+  @@id([schoolId, requestId])
+}
+
+/// Records a teacher account operation for its original school administrator. No credentials are stored here.
+model SchoolTeacherAccountReceipt {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  accountId String @db.VarChar(191)
+  action    String @db.VarChar(16)
+  digest    String @db.Char(64)
+
+  @@id([schoolId, requestId])
+}
+
+model TermPreparationReceipt {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  termId    String @db.VarChar(191)
+  counts    Json   @db.JsonB
+  digest    String @db.Char(64)
+
+  @@id([schoolId, requestId])
+}
+
+model TermDetailsReceipt {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  digest    String @db.Char(64)
+  result    Json   @db.JsonB
+
+  @@id([schoolId, requestId])
+}
+
+model TermActivationReceipt {
+  schoolId  String   @db.VarChar(191)
+  requestId String   @db.Uuid
+  actorId   String   @db.VarChar(191)
+  termId    String   @db.VarChar(191)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  result    Json     @db.JsonB
+  digest    String   @db.Char(64)
+
+  @@id([schoolId, requestId])
+  @@index([schoolId, actorId, createdAt])
+  @@index([schoolId, termId, createdAt])
+}
+
+model GradeTeachingPlanReceipt {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  result    Json   @db.JsonB
+  digest    String @db.Char(64)
+
+  @@id([schoolId, requestId])
+}
+
+model StaffConfigurationReceipt {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  result    Json   @db.JsonB
+  digest    String @db.Char(64)
+
+  @@id([schoolId, requestId])
+}
+
+model SchoolTeacherAllocationReceipt {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  result    Json   @db.JsonB
+  digest    String @db.Char(64)
+
+  @@id([schoolId, requestId])
+}
+
+model SchoolOrganizationImportReceipt {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  result    Json   @db.JsonB
+  digest    String @db.Char(64)
+
+  @@id([schoolId, requestId])
+}
+
+model TermScreenPlacement {
+  schoolId      String   @db.VarChar(191)
+  requestId     String   @db.Uuid
+  actorId       String   @db.VarChar(191)
+  termId        String   @db.VarChar(191)
+  activationRequestId String? @db.Uuid
+  bindingId     String   @db.VarChar(191)
+  fromClassId   String   @db.VarChar(191)
+  targetClassId String   @db.VarChar(191)
+  targetClass   Json     @db.JsonB
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  digest        String   @db.Char(64)
+
+  @@id([schoolId, requestId])
+  @@unique([schoolId, activationRequestId, bindingId])
+}
+
+model SchoolTermActivation {
+  schoolId  String @id @db.VarChar(191)
+  termId    String @db.VarChar(191)
+  requestId String @db.Uuid
+}
+
+model CurrentCourseGroupReceipt {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  termId    String @db.VarChar(191)
+  groupId   String @db.VarChar(191)
+  digest    String @db.Char(64)
+
+  @@id([schoolId, requestId])
+}
+
 model Grade {
   id        String   @id @default(cuid()) @db.VarChar(191)
   termId    String   @db.VarChar(191)
@@ -319,6 +614,17 @@ model Grade {
 
   @@unique([termId, code])
   @@index([termId, sortOrder])
+}
+
+/// School-admin creation receipts retain the original subject identity through later edits.
+model SchoolSubjectCreation {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  subjectId String @db.VarChar(191)
+  digest    String @db.Char(64)
+
+  @@id([schoolId, requestId])
 }
 
 model Subject {
@@ -577,10 +883,15 @@ model ClassroomScreenBinding {
   credentialVersion     Int       @default(1)
   npepBindingRevision   Float     @default(1)
   npepPairingEnabled    Boolean   @default(false)
+  npepPrepared          Boolean   @default(false)
   npepPairingRevision   Float     @default(1)
   activatedAt           DateTime? @db.Timestamptz(6)
   lastUsedAt            DateTime? @db.Timestamptz(6)
   lastHeartbeatAt       DateTime? @db.Timestamptz(6)
+  webLoginCredentialVersion Int?
+  firstWebLoginAt           DateTime?
+  heartbeatBindingRevision Float?
+  heartbeatCredentialVersion Int?
   runtimeStatus         Json?     @db.Json
   createdByAccountId    String    @db.VarChar(191)
   createdAt             DateTime  @default(now()) @db.Timestamptz(6)
@@ -727,12 +1038,15 @@ model NpepDevice {
   lastSequence Float @default(0)
   lastStatusDigest String? @db.VarChar(64)
   lastSeenAt DateTime? @db.Timestamptz(3)
+  lastReportedAt DateTime? @db.Timestamptz(3)
+  reportHistoryComplete Boolean @default(true)
   status Json?
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   revokedAt DateTime? @db.Timestamptz(3)
   notificationSnapshot NpepNotificationSnapshot?
   noiseScheduleState NpepNoiseScheduleDevice?
   studyConfigurationState NpepStudyDevice?
+  managedUninstallGrant NpepManagedUninstallGrant?
   notificationExposures NpepNotificationExposure[]
   notificationReceipts NpepNotificationReceipt[]
   @@index([schoolId, id])
@@ -740,11 +1054,32 @@ model NpepDevice {
   @@index([credentialExpiresAt])
 }
 
+model NpepManagedUninstallGrant {
+  deviceId String @id @db.Uuid
+  device NpepDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  tokenHash String @unique
+  installId String @db.Uuid
+  policyVersion String
+  expiresAt DateTime @db.Timestamptz(3)
+}
+
 /// Presentation-policy receipt only; does not certify capture or visible presentation.
 model NpepStudyDevice {
   deviceId String @id @db.Uuid
   data Json
   device NpepDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+}
+
+/// Private administrator receipts. Short device delivery history and school transfers do not own these records.
+model NpepFieldActionReceipt {
+  schoolId String @db.VarChar(191)
+  actorId String @db.VarChar(191)
+  requestId String @db.Uuid
+  deviceId String @db.Uuid
+  commandId String? @unique @db.Uuid
+  digest String @db.VarChar(64)
+  data Json
+  @@id([schoolId, actorId, requestId])
 }
 
 model NpepSessionReceipt {
@@ -935,6 +1270,8 @@ model ClassroomScreenCommand {
   result             Json?     @db.Json
   deliveredAt        DateTime? @db.Timestamptz(6)
   acknowledgedAt     DateTime? @db.Timestamptz(6)
+  bindingRevision    Float?
+  credentialVersion  Int?
   expiresAt          DateTime  @db.Timestamptz(6)
   createdAt          DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt          DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
@@ -944,6 +1281,16 @@ model ClassroomScreenCommand {
 
   @@index([screenBindingId, status, expiresAt])
   @@index([issuedByAccountId, createdAt])
+}
+
+model ClassroomScreenManagementReceipt {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  digest    String @db.Char(64)
+  result    Json   @db.JsonB
+
+  @@id([schoolId, requestId])
 }
 
 /// 班级大屏对通知当前版本的接收与展示回执，不跟踪个人学生阅读状态。
@@ -1158,6 +1505,12 @@ model NpepManagementRequest {
 }
 
 model NpepEquipmentPolicy {
+  deviceId String @id @db.Uuid
+  data Json
+}
+
+/// NPEduTools single-device maintenance consent, approved release, and last live Host observation.
+model NpepSoftwareUpdate {
   deviceId String @id @db.Uuid
   data Json
 }

@@ -2,17 +2,28 @@ import bcrypt from "bcrypt";
 import crypto from "node:crypto";
 import {promisify} from "node:util";
 import packageJson from "../package.json" with {type: "json"};
+import {Prisma} from "../generated/prisma/client.ts";
 import {prisma} from "../utils/prisma.js";
-import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
+import {assertSchoolManager, authorizationError, lockInitialSchoolCreation} from "./academicAuthorizationService.js";
 import {isSchoolLocalAccount} from "./schoolAccountPolicy.js";
+import {assertManagementWriteSession, lockSchoolManagement} from "./schoolOwnerPolicy.js";
+import {consumeExportReauthentication, supportsExportReauthentication} from "./schoolMigrationReauthentication.js";
+import {migrationOwnerRoutes, restoredAuthorities, migrationScreenActions, validateMigrationScope} from "./schoolMigrationScope.js";
+import {migrationStudyCounts, portableCredential, readMigrationStudyData, restoreMigrationStudyData,
+    SCHOOL_TRANSFER_LIMIT, transferCollections} from "./schoolMigrationStudyData.js";
 
 const FORMAT = "npclassworks-school-transfer";
-const FORMAT_VERSION = 1;
-const DATABASE_SCHEMA = "20260822173000_default_notice_expiry";
-const MAX_PACKAGE_BYTES = 64 * 1024 * 1024;
+const FORMAT_VERSION = 2;
+const DATABASE_SCHEMAS = {1: "20260822173000_default_notice_expiry", 2: "20261122120000_school_transfer_boundary"};
+const MAX_PACKAGE_BYTES = SCHOOL_TRANSFER_LIMIT;
 const MIN_PASSPHRASE_LENGTH = 12;
 const DUMMY_HASH = "$2b$12$C6UzMDM.H6dfI/f/IKcEe.5l4KJg7jL7vY4PZwXH0mD7tZKX8zXn2";
 const scrypt = promisify(crypto.scrypt);
+const migrationIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const retainedAudit = row => /STUDY_(?:PHOTO|EXIT|PROCESS_RECOVERED)|\/study-(?:photos|exit-events)(?:[/?]|$)/i
+    .test(`${row.action} ${row.requestPath ?? ""}`);
+const exclusions = ["ACCOUNT_SESSIONS", "MANAGEMENT_LOGIN_PROOFS", "OAUTH_TOKENS", "SCREEN_DEVICE_TOKENS",
+    "PENDING_SCREEN_COMMANDS", "STUDY_PHOTOS", "STUDY_EXIT_EVENTS", "LEGACY_CLASSWORKS_1"];
 
 const DATE_FIELDS = {
     accounts: ["createdAt", "updatedAt", "lastLoginAt"],
@@ -69,19 +80,21 @@ async function deriveKey(passphrase, salt) {
     return scrypt(passphrase, salt, 32, {N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024});
 }
 
-export async function encryptMigrationPayload(payload, passphrase) {
+export async function encryptMigrationPayload(payload, passphrase, version = FORMAT_VERSION) {
     validatePassphrase(passphrase);
     const salt = crypto.randomBytes(16);
     const iv = crypto.randomBytes(12);
     const key = await deriveKey(passphrase, salt);
-    const aad = Buffer.from(`${FORMAT}:${FORMAT_VERSION}`, "utf8");
+    const aad = Buffer.from(`${FORMAT}:${version}`, "utf8");
     const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
     cipher.setAAD(aad);
     const plaintext = Buffer.from(JSON.stringify(payload), "utf8");
+    if (plaintext.length > Math.floor((MAX_PACKAGE_BYTES - 1024) * .75))
+        throw migrationError("学校迁移包超过 64 MB 限制", "MIGRATION_PACKAGE_SIZE_INVALID", 413);
     const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
     const envelope = {
         format: FORMAT,
-        version: FORMAT_VERSION,
+        version,
         encryption: {
             algorithm: "aes-256-gcm",
             kdf: "scrypt",
@@ -105,7 +118,7 @@ export async function decryptMigrationPackage(packageBuffer, passphrase) {
     } catch {
         throw migrationError("无法解析迁移包", "MIGRATION_PACKAGE_INVALID", 422);
     }
-    if (envelope?.format !== FORMAT || envelope?.version !== FORMAT_VERSION ||
+    if (envelope?.format !== FORMAT || ![1, FORMAT_VERSION].includes(envelope?.version) ||
         envelope?.encryption?.algorithm !== "aes-256-gcm" || envelope?.encryption?.kdf !== "scrypt") {
         throw migrationError("迁移包格式或版本不受支持", "MIGRATION_PACKAGE_UNSUPPORTED", 422);
     }
@@ -116,47 +129,50 @@ export async function decryptMigrationPackage(packageBuffer, passphrase) {
         const ciphertext = Buffer.from(envelope.ciphertext, "base64url");
         const key = await deriveKey(passphrase, salt);
         const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
-        decipher.setAAD(Buffer.from(`${FORMAT}:${FORMAT_VERSION}`, "utf8"));
+        decipher.setAAD(Buffer.from(`${FORMAT}:${envelope.version}`, "utf8"));
         decipher.setAuthTag(authTag);
         const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-        return JSON.parse(plaintext.toString("utf8"));
+        const payload = JSON.parse(plaintext.toString("utf8"));
+        if (payload.manifest?.formatVersion !== envelope.version) throw new Error("Unexpected manifest version");
+        return payload;
     } catch {
         throw migrationError("迁移密码错误，或迁移包已经损坏", "MIGRATION_PACKAGE_DECRYPT_FAILED", 422);
     }
 }
 
-async function verifyManagerConfirmation({managerAccountId, schoolId, currentPin, confirmationSchoolCode}) {
-    const manager = await assertSchoolManager(managerAccountId, schoolId);
+async function verifyManagerConfirmation(tx, {managerAccountId, schoolId, currentPin, requestId, reauthId}) {
+    const manager = await lockSchoolManagement(tx, managerAccountId, schoolId);
     if (manager.role !== "OWNER") throw migrationError("只有学校所有者可以导出含账号凭据的迁移包", "SCHOOL_OWNER_REQUIRED", 403);
+    await assertManagementWriteSession(tx, managerAccountId);
     const [account, school] = await Promise.all([
-        prisma.account.findUnique({where: {id: managerAccountId}}),
-        prisma.school.findUnique({where: {id: schoolId}}),
+        tx.account.findUnique({where: {id: managerAccountId}}),
+        tx.school.findUnique({where: {id: schoolId}}),
     ]);
     if (!school) throw migrationError("学校不存在", "SCHOOL_NOT_FOUND", 404);
-    if (account?.localPasswordHash) {
+    if (isSchoolLocalAccount(account, school)) {
         const matches = await bcrypt.compare(String(currentPin || ""), account.localPasswordHash || DUMMY_HASH);
-        if (!matches) throw migrationError("管理员 PIN 不正确", "MIGRATION_REAUTH_FAILED", 401);
-        return {school, reauthMethod: "PIN"};
+        if (!matches || !account.localPasswordHash) throw migrationError("所有者本人 PIN 不正确", "MIGRATION_REAUTH_FAILED", 401);
+    } else {
+        consumeExportReauthentication({managerAccountId, schoolId, provider: account?.provider, subject: account?.providerId,
+            requestId, reauthId});
     }
-    if (String(confirmationSchoolCode || "").trim().toUpperCase() !== school.code.toUpperCase()) {
-        throw migrationError("请输入完整学校代码确认迁出", "MIGRATION_REAUTH_FAILED", 401);
-    }
-    return {school, reauthMethod: "SCHOOL_CODE"};
 }
 
-async function collectSchoolData(client, schoolId) {
+async function collectSchoolData(client, schoolId, includeImages = false) {
     const school = await client.school.findUnique({where: {id: schoolId}});
     if (!school) throw migrationError("学校不存在", "SCHOOL_NOT_FOUND", 404);
     const terms = await client.academicTerm.findMany({where: {schoolId}, orderBy: {id: "asc"}});
     const termIds = terms.map((item) => item.id);
-    const [grades, subjects, workspaces, schoolMembers, screens, auditLogs] = await Promise.all([
+    const [grades, subjects, workspaces, schoolMembers, screens, originalAudits, study] = await Promise.all([
         client.grade.findMany({where: {termId: {in: termIds}}, orderBy: {id: "asc"}}),
         client.subject.findMany({where: {schoolId}, orderBy: {id: "asc"}}),
         client.workspace.findMany({where: {termId: {in: termIds}}, orderBy: {id: "asc"}}),
         client.schoolMember.findMany({where: {schoolId}, orderBy: {accountId: "asc"}}),
         client.classroomScreenBinding.findMany({where: {schoolId}, orderBy: {id: "asc"}}),
         client.auditLog.findMany({where: {schoolId}, orderBy: [{createdAt: "asc"}, {id: "asc"}]}),
+        readMigrationStudyData(client, schoolId, includeImages),
     ]);
+    const auditLogs = originalAudits.filter(row => !retainedAudit(row));
     const gradeIds = grades.map((item) => item.id);
     const workspaceIds = workspaces.map((item) => item.id);
     const screenIds = screens.map((item) => item.id);
@@ -175,6 +191,8 @@ async function collectSchoolData(client, schoolId) {
             client.classAttendanceDay.findMany({where: {administrativeClassId: {in: workspaceIds}}, orderBy: {attendanceDate: "asc"}}),
         ]);
     const publicationIds = unique(publicationTargets.map((item) => item.publicationId));
+    if (await client.publicationTarget.count({where: {publicationId: {in: publicationIds}, workspace: {term: {schoolId: {not: schoolId}}}}}))
+        throw migrationError("存在跨校发布目标，请先核对这些发布记录后重新导出", "MIGRATION_SCOPE_INVALID", 422);
     const [publications, publicationRevisions, notificationDeliveries] = await Promise.all([
         client.publication.findMany({where: {id: {in: publicationIds}}, orderBy: {id: "asc"}}),
         client.publicationRevision.findMany({where: {publicationId: {in: publicationIds}}, orderBy: [{publicationId: "asc"}, {revision: "asc"}]}),
@@ -197,7 +215,7 @@ async function collectSchoolData(client, schoolId) {
         ...auditLogs.map((item) => item.actorAccountId),
     ]);
     const accounts = await client.account.findMany({
-        where: {id: {in: accountIds}},
+        where: {OR: [{id: {in: accountIds}}, {provider: "school-local", providerId: {startsWith: school.code + ":"}}]},
         orderBy: {id: "asc"},
         select: {
             id: true, provider: true, providerId: true, email: true, name: true, avatarUrl: true,
@@ -238,27 +256,24 @@ async function collectSchoolData(client, schoolId) {
         workspaceInvites,
         publications,
         publicationTargets,
-        screens: screens.map((screen) => ({
-            ...screen,
-            deviceFingerprint: null,
-            tokenHash: sha256(crypto.randomBytes(32)),
-            loginFailures: 0,
-            lockedUntil: null,
-            credentialVersion: screen.credentialVersion + 1,
-            activatedAt: null,
-            lastUsedAt: null,
-            lastHeartbeatAt: null,
-            runtimeStatus: null,
-        })),
+        screens: screens.map(resetScreen),
         auditLogs,
         notificationDeliveries,
         students,
         attendanceDays,
         publicationRevisions,
+        ...study,
     };
 }
 
-function summarize(data) {
+function resetScreen(screen) {
+    return {...screen, deviceFingerprint: null, tokenHash: sha256(crypto.randomBytes(32)),
+        loginFailures: 0, lockedUntil: null, credentialVersion: screen.credentialVersion + 1, activatedAt: null,
+        lastUsedAt: null, lastHeartbeatAt: null, firstWebLoginAt: null, webLoginCredentialVersion: null,
+        heartbeatBindingRevision: null, heartbeatCredentialVersion: null, runtimeStatus: null};
+}
+
+function summarize(data, version = FORMAT_VERSION) {
     return {
         accounts: data.accounts.length,
         administrators: data.schoolMembers.filter((item) => ["OWNER", "ADMIN"].includes(item.role)).length,
@@ -273,67 +288,40 @@ function summarize(data) {
         publications: data.publications.length,
         revisions: data.publicationRevisions.length,
         auditLogs: data.auditLogs.length,
+        ...(version === 1 ? {} : migrationStudyCounts(data)),
     };
 }
 
 export async function getSchoolMigrationReadiness({managerAccountId, schoolId}) {
-    const membership = await assertSchoolManager(managerAccountId, schoolId);
-    const [school, account, accounts, terms, grades, subjects, workspaces, teachingAssignments,
-        screens, students, attendanceDays, publications, revisions, auditLogs] = await Promise.all([
-        prisma.school.findUnique({where: {id: schoolId}, select: {id: true, code: true, name: true, updatedAt: true}}),
-        prisma.account.findUnique({where: {id: managerAccountId}, select: {localPasswordHash: true}}),
-        prisma.schoolMember.count({where: {schoolId}}),
-        prisma.academicTerm.count({where: {schoolId}}),
-        prisma.grade.count({where: {term: {schoolId}}}),
-        prisma.subject.count({where: {schoolId}}),
-        prisma.workspace.count({where: {term: {schoolId}}}),
-        prisma.teachingAssignment.count({where: {workspace: {term: {schoolId}}}}),
-        prisma.classroomScreenBinding.count({where: {schoolId}}),
-        prisma.administrativeClassStudent.count({where: {administrativeClass: {term: {schoolId}}}}),
-        prisma.classAttendanceDay.count({where: {administrativeClass: {term: {schoolId}}}}),
-        prisma.publication.count({where: {targets: {some: {workspace: {term: {schoolId}}}}}}),
-        prisma.publicationRevision.count({where: {publication: {targets: {some: {workspace: {term: {schoolId}}}}}}}),
-        prisma.auditLog.count({where: {schoolId}}),
-    ]);
-    const counts = {
-        accounts,
-        administrators: await prisma.schoolMember.count({where: {schoolId, role: {in: ["OWNER", "ADMIN"]}}}),
-        terms,
-        grades,
-        subjects,
-        workspaces,
-        teachers: teachingAssignments,
-        screens,
-        students,
-        attendanceDays,
-        publications,
-        revisions,
-        auditLogs,
-    };
-    return {
-        format: FORMAT,
-        formatVersion: FORMAT_VERSION,
-        school,
-        role: membership.role,
-        reauthMethod: account?.localPasswordHash ? "PIN" : "SCHOOL_CODE",
-        counts,
-        exclusions: ["ACCOUNT_SESSIONS", "OAUTH_TOKENS", "SCREEN_DEVICE_TOKENS", "PENDING_SCREEN_COMMANDS", "LEGACY_CLASSWORKS_1"],
-        requiresEmptyTarget: true,
-    };
+    return prisma.$transaction(async tx => {
+        const membership = await assertSchoolManager(managerAccountId, schoolId, tx);
+        const data = await collectSchoolData(tx, schoolId);
+        const account = data.accounts.find(row => row.id === managerAccountId);
+        const reauthMethod = isSchoolLocalAccount(account, data.school) ? "PIN" :
+            supportsExportReauthentication(account?.provider) ? "OAUTH" : "UNAVAILABLE";
+        const {id, code, name, updatedAt} = data.school;
+        return {format: FORMAT, formatVersion: FORMAT_VERSION, school: {id, code, name, updatedAt}, role: membership.role,
+            reauthMethod, hasActiveTerm: data.terms.filter(row => row.status === "ACTIVE").length === 1,
+            counts: summarize(data), retained: data.retained, screenActions: migrationScreenActions(data),
+            exclusions, requiresEmptyTarget: true};
+    }, {isolationLevel: "RepeatableRead", timeout: 120000});
 }
 
-export async function createSchoolMigrationPackage({
-    managerAccountId,
-    schoolId,
-    currentPin,
-    confirmationSchoolCode,
-    passphrase,
-}) {
-    const {school} = await verifyManagerConfirmation({managerAccountId, schoolId, currentPin, confirmationSchoolCode});
-    const data = await prisma.$transaction(async (tx) => collectSchoolData(tx, schoolId), {
+export async function createSchoolMigrationPackage(input) {
+    const {schoolId, passphrase, managerAccountId} = input;
+    validatePassphrase(passphrase);
+    const collected = await prisma.$transaction(async tx => {
+        await verifyManagerConfirmation(tx, input);
+        return collectSchoolData(tx, schoolId, true);
+    }, {
         isolationLevel: "RepeatableRead",
         timeout: 120000,
     });
+    const {school, retained, seatSize, ...transferred} = collected;
+    const data = {...transferred, school, classCredentials: transferred.classCredentials.filter(portableCredential)};
+    validateMigrationScope(data, FORMAT_VERSION);
+    if (data.terms.filter(row => row.status === "ACTIVE").length !== 1)
+        throw migrationError("源服务器需要正好一个启用学期。请先核对学期设置再导出", "MIGRATION_ACTIVE_TERM_MISSING", 422);
     const dataJson = JSON.stringify(data);
     const summary = summarize(data);
     const migrationId = crypto.randomUUID();
@@ -343,9 +331,10 @@ export async function createSchoolMigrationPackage({
         migrationId,
         exportedAt: new Date().toISOString(),
         applicationVersion: packageJson.version,
-        databaseSchema: DATABASE_SCHEMA,
+        databaseSchema: DATABASE_SCHEMAS[FORMAT_VERSION],
         school: {id: school.id, code: school.code, name: school.name},
         counts: summary,
+        retained,
         dataSha256: sha256(dataJson),
         security: {
             sessionsIncluded: false,
@@ -354,6 +343,11 @@ export async function createSchoolMigrationPackage({
         },
     };
     const buffer = await encryptMigrationPayload({manifest, data}, passphrase);
+    await prisma.$transaction(async tx => {
+        const member = await lockSchoolManagement(tx, managerAccountId, schoolId);
+        if (member.role !== "OWNER") throw migrationError("本校所有者权限已变化，无法导出", "SCHOOL_OWNER_REQUIRED", 403);
+        await assertManagementWriteSession(tx, managerAccountId);
+    });
     return {
         buffer,
         filename: `${safeFilename(school.code)}-${new Date().toISOString().slice(0, 10)}.npcw-transfer`,
@@ -363,17 +357,18 @@ export async function createSchoolMigrationPackage({
 
 function reviveDates(data) {
     const revived = {...data};
-    for (const [collection, fields] of Object.entries(DATE_FIELDS)) {
-        if (collection === "school") {
-            revived.school = {...revived.school};
-            for (const field of fields) if (revived.school[field]) revived.school[field] = new Date(revived.school[field]);
-            continue;
+    const toDates = (record, fields) => {
+        const row = {...record};
+        for (const field of fields) {
+            if (row[field] == null) continue;
+            if (typeof row[field] !== "string" || !Number.isFinite(Date.parse(row[field])))
+                throw migrationError("迁移包包含不可识别的日期。请在新版源服重导", "MIGRATION_PAYLOAD_INVALID", 422);
+            row[field] = new Date(row[field]);
         }
-        revived[collection] = (revived[collection] || []).map((record) => {
-            const item = {...record};
-            for (const field of fields) if (item[field]) item[field] = new Date(item[field]);
-            return item;
-        });
+        return row;
+    };
+    for (const [collection, fields] of Object.entries(DATE_FIELDS)) {
+        revived[collection] = collection === "school" ? toDates(data.school, fields) : data[collection].map(row => toDates(row, fields));
     }
     return revived;
 }
@@ -381,68 +376,127 @@ function reviveDates(data) {
 function validatePayload(payload) {
     const manifest = payload?.manifest;
     const data = payload?.data;
-    if (manifest?.format !== FORMAT || manifest?.formatVersion !== FORMAT_VERSION || !data?.school) {
+    const version = manifest?.formatVersion;
+    if (manifest?.format !== FORMAT || ![1, FORMAT_VERSION].includes(version) || !data?.school ||
+        !migrationIdPattern.test(manifest.migrationId ?? "") || !Number.isFinite(Date.parse(manifest.exportedAt))) {
         throw migrationError("迁移内容结构不受支持", "MIGRATION_PAYLOAD_UNSUPPORTED", 422);
     }
-    const requiredCollections = Object.keys(DATE_FIELDS).filter((key) => key !== "school");
-    if (!requiredCollections.every((key) => Array.isArray(data[key]))) {
+    const requiredCollections = [...Object.keys(DATE_FIELDS).filter(key => key !== "school"), ...(version === 1 ? [] : transferCollections)];
+    if (!requiredCollections.every(key => Array.isArray(data[key]) &&
+        data[key].every(row => row && typeof row === "object" && !Array.isArray(row))) ||
+        Object.keys(data).some(key => key !== "school" && !requiredCollections.includes(key))) {
         throw migrationError("迁移包缺少必要的数据集合", "MIGRATION_PAYLOAD_INCOMPLETE", 422);
     }
-    if (manifest.databaseSchema !== DATABASE_SCHEMA) {
+    if (manifest.databaseSchema !== DATABASE_SCHEMAS[version]) {
         throw migrationError(
             "迁移包与当前数据库结构版本不兼容；请先将两台服务器升级到相同版本",
             "MIGRATION_SCHEMA_INCOMPATIBLE",
             409,
-            {source: manifest.databaseSchema, target: DATABASE_SCHEMA},
+            {source: manifest.databaseSchema, target: DATABASE_SCHEMAS[FORMAT_VERSION]},
         );
     }
     const dataJson = JSON.stringify(data);
     if (sha256(dataJson) !== manifest.dataSha256) {
         throw migrationError("迁移内容完整性检查失败", "MIGRATION_CHECKSUM_MISMATCH", 422);
     }
-    const actualCounts = summarize(data);
-    if (JSON.stringify(actualCounts) !== JSON.stringify(manifest.counts)) {
+    const actualCounts = summarize(data, version);
+    if (!manifest.counts || Object.keys(actualCounts).length !== Object.keys(manifest.counts).length ||
+        Object.entries(actualCounts).some(([key, value]) => manifest.counts[key] !== value)) {
         throw migrationError("迁移包数据计数与清单不一致", "MIGRATION_COUNT_MISMATCH", 422);
     }
     if (!data.schoolMembers.some((item) => item.schoolId === data.school.id && item.role === "OWNER")) {
         throw migrationError("迁移包没有学校所有者", "MIGRATION_OWNER_MISSING", 422);
     }
-    if (!data.terms.some((item) => item.schoolId === data.school.id && item.status === "ACTIVE")) {
-        throw migrationError("迁移包没有启用学期", "MIGRATION_ACTIVE_TERM_MISSING", 422);
+    if (data.terms.filter(item => item.schoolId === data.school.id && item.status === "ACTIVE").length !== 1)
+        throw migrationError("迁移包必须有一个启用学期。请在源服务器核对学期状态并重新导出", "MIGRATION_ACTIVE_TERM_MISSING", 422);
+    validateMigrationScope(data, version);
+    if (manifest.school?.id !== data.school.id || manifest.school?.code !== data.school.code || manifest.school?.name !== data.school.name)
+        throw migrationError("迁移清单的学校与包内记录不一致", "MIGRATION_SCOPE_INVALID", 422);
+    const revived = reviveDates(data);
+    if (version === 1) {
+        for (const name of transferCollections) revived[name] = [];
     }
-    return {manifest, data: reviveDates(data), counts: actualCounts};
+    revived.auditLogs = revived.auditLogs.filter(row => !retainedAudit(row));
+    const ownerRoutes = migrationOwnerRoutes(revived);
+    if (!ownerRoutes.some(row => row.available))
+        throw migrationError("目标服没有可用的所有者登录途径。请启用对应身份提供方，或在源服确认可用的本地所有者后重导",
+            "MIGRATION_NO_AVAILABLE_OWNER", 422);
+    const retained = version !== 1 && [manifest.retained?.photos, manifest.retained?.exitEvents]
+        .every(value => Number.isSafeInteger(value) && value >= 0) ? {photos: manifest.retained.photos, exitEvents: manifest.retained.exitEvents} : null;
+    return {manifest: {format: FORMAT, formatVersion: version, migrationId: manifest.migrationId.toLowerCase(), exportedAt: manifest.exportedAt,
+        applicationVersion: manifest.applicationVersion, databaseSchema: manifest.databaseSchema,
+        school: {id: data.school.id, code: data.school.code, name: data.school.name}, counts: actualCounts,
+        retained}, data: revived, counts: actualCounts, retained, ownerRoutes, screenActions: migrationScreenActions(revived)};
 }
 
-async function assertEmptyTarget(client = prisma) {
-    const [schools, accounts, terms, workspaces, publications] = await Promise.all([
-        client.school.count(),
-        client.account.count(),
-        client.academicTerm.count(),
-        client.workspace.count(),
-        client.publication.count(),
-    ]);
-    if (schools || accounts || terms || workspaces || publications) {
-        throw migrationError(
-            "目标实例不是空白实例；第一版迁移不支持合并或覆盖现有数据",
-            "MIGRATION_TARGET_NOT_EMPTY",
-            409,
-            {schools, accounts, terms, workspaces, publications},
-        );
+async function assertEmptyTarget(client = prisma, lockWrites = false) {
+    // With Prisma-managed relations, even a table such as NpepStudyExitEvent can contain
+    // records without their owning school/workspace. Only deployment metadata may preexist.
+    const tables = await client.$queryRaw`
+        SELECT format('%I.%I', schemaname, tablename) AS identifier
+          FROM pg_catalog.pg_tables
+         WHERE schemaname = current_schema()
+           AND tablename NOT IN ('_prisma_migrations', 'NpepDeployment', 'NpepRateLimit', 'InstanceSchoolTransfer')
+         ORDER BY tablename`;
+    const identifiers = tables.map(({identifier}) => Prisma.raw(identifier));
+    if (lockWrites) {
+        // The setup lock serializes school creation. These locks also exclude independent
+        // classroom writes between the emptiness check and the migration commit.
+        await client.$executeRaw(Prisma.sql`LOCK TABLE ${Prisma.join(identifiers)} IN SHARE ROW EXCLUSIVE MODE`);
     }
+    const checks = identifiers.map(table => Prisma.sql`SELECT 1 WHERE EXISTS (SELECT 1 FROM ${table})`);
+    checks.push(Prisma.sql`SELECT 1 FROM "InstanceSchoolTransfer" WHERE "migrationId" IS NOT NULL`);
+    const [{occupied}] = await client.$queryRaw(Prisma.sql`SELECT EXISTS (${Prisma.join(checks, " UNION ALL ")}) AS occupied`);
+    if (!occupied) return;
+
+    const [details] = await client.$queryRaw`
+        SELECT (SELECT count(*)::int FROM "School") AS schools,
+               (SELECT count(*)::int FROM "Account") AS accounts,
+               (SELECT count(*)::int FROM "AcademicTerm") AS terms,
+               (SELECT count(*)::int FROM "Workspace") AS workspaces,
+               (SELECT count(*)::int FROM "Publication") AS publications`;
+    throw migrationError("目标实例已有学校、账号或教室等业务数据。请使用空白实例迁入",
+        "MIGRATION_TARGET_NOT_EMPTY", 409, details);
 }
 
-export async function previewSchoolMigrationImport({packageBuffer, passphrase}) {
+async function transferBoundary(client = prisma) {
+    return (await client.$queryRaw`SELECT id,"migrationId","packageDigest",result FROM "InstanceSchoolTransfer" WHERE singleton`)[0];
+}
+
+function previewProof(target, packageDigest, setupNonce, expiresAt) {
+    return crypto.createHmac("sha256", process.env.BOOTSTRAP_SETUP_KEY ?? "")
+        .update(JSON.stringify(["school-transfer", target, packageDigest, setupNonce, expiresAt])).digest();
+}
+
+function checkPreview(proof, target, digest, setupNonce) {
+    const [expires, signature, extra] = typeof proof === "string" ? proof.split(".") : [];
+    const until = Number(expires);
+    const proofBytes = Buffer.from(signature ?? "", "base64url");
+    if (!Number.isSafeInteger(until) || until < Date.now() || until > Date.now() + 15 * 60_000 || extra ||
+        proofBytes.length !== 32 || !setupNonce || !crypto.timingSafeEqual(proofBytes, previewProof(target, digest, setupNonce, until)))
+        throw migrationError("请用本实例和这份文件重新预检后再迁入", "MIGRATION_PREVIEW_REQUIRED", 428);
+}
+
+export async function previewSchoolMigrationImport({packageBuffer, passphrase, setupNonce}) {
     await assertEmptyTarget();
     const payload = await decryptMigrationPackage(packageBuffer, passphrase);
-    const {manifest, counts} = validatePayload(payload);
+    const {manifest, counts, screenActions, retained, ownerRoutes} = validatePayload(payload);
+    const {id} = await transferBoundary();
+    const expires = Date.now() + 15 * 60_000;
     return {
         valid: true,
         manifest,
         counts,
+        screenActions,
+        retained,
+        ownerRoutes,
+        previewToken: `${expires}.${previewProof(id, sha256(packageBuffer), setupNonce, expires).toString("base64url")}`,
         warnings: [
             "所有网页登录会话都会失效，用户需要重新登录。",
             "大屏账号和 PIN 会保留，但每台大屏需要重新绑定设备。",
             "OAuth 用户需要在新服务器重新完成授权。",
+            "自习照片及退出记录留在源服务器。原生设备需要按现场流程重新配对。",
+            ...(manifest.formatVersion === 1 ? ["旧包没有学校自习策略、座位表和班级管理口令。需要这些数据时，请在新版源服重新导出。"] : []),
         ],
     };
 }
@@ -452,19 +506,26 @@ async function createMany(client, model, records) {
     await client[model].createMany({data: records});
 }
 
-export async function importSchoolMigrationPackage({packageBuffer, passphrase}) {
-    await assertEmptyTarget();
+export async function importSchoolMigrationPackage({packageBuffer, passphrase, setupNonce, previewToken}) {
     const payload = await decryptMigrationPackage(packageBuffer, passphrase);
-    const {manifest, data, counts} = validatePayload(payload);
-    await prisma.$transaction(async (tx) => {
-        await assertEmptyTarget(tx);
-        await createMany(tx, "account", data.accounts);
+    const {manifest, data, counts, screenActions, retained, ownerRoutes} = validatePayload(payload);
+    const packageDigest = sha256(packageBuffer);
+    return prisma.$transaction(async tx => {
+        await lockInitialSchoolCreation(tx);
+        const target = await transferBoundary(tx);
+        if (target.migrationId === manifest.migrationId && target.packageDigest === packageDigest) return target.result;
+        await assertEmptyTarget(tx, true);
+        checkPreview(previewToken, target.id, packageDigest, setupNonce);
+        await createMany(tx, "account", data.accounts.map(account => ({...account, accessToken: null, refreshToken: null,
+            refreshTokenExpiry: null, tokenVersion: account.tokenVersion + 1, localLoginFailures: 0, localLockedUntil: null,
+            localPasswordHash: account.provider === "school-local" ? account.localPasswordHash : null,
+            providerData: account.provider === "school-local" ? {schoolCode: data.school.code, migrated: true} : null})));
         await tx.school.create({data: data.school});
         await createMany(tx, "schoolMember", data.schoolMembers);
         await createMany(tx, "academicTerm", data.terms);
         await createMany(tx, "grade", data.grades);
         await createMany(tx, "subject", data.subjects);
-        await createMany(tx, "workspace", data.workspaces);
+        await createMany(tx, "workspace", data.workspaces.map(row => ({...row, legacyDeviceId: null})));
         await createMany(tx, "workspaceSourceClass", data.workspaceSources);
         await createMany(tx, "administrativeClassSubject", data.administrativeClassSubjects);
         await createMany(tx, "workspaceMember", data.workspaceMembers);
@@ -472,7 +533,8 @@ export async function importSchoolMigrationPackage({packageBuffer, passphrase}) 
         await createMany(tx, "gradeLeadership", data.gradeLeaderships);
         await createMany(tx, "administrativeClassLeadership", data.classLeaderships);
         await createMany(tx, "workspaceMemberInvite", data.workspaceInvites);
-        await createMany(tx, "classroomScreenBinding", data.screens);
+        await createMany(tx, "classroomScreenBinding", data.screens.map(row => ({...resetScreen(row),
+            npepPairingEnabled: row.npepPairingEnabled === true && data.classCredentials.some(item => item.classId === row.administrativeClassId)})));
         await createMany(tx, "publication", data.publications);
         await createMany(tx, "publicationTarget", data.publicationTargets);
         await createMany(tx, "publicationRevision", data.publicationRevisions);
@@ -480,6 +542,7 @@ export async function importSchoolMigrationPackage({packageBuffer, passphrase}) 
         await createMany(tx, "administrativeClassStudent", data.students);
         await createMany(tx, "classAttendanceDay", data.attendanceDays);
         await createMany(tx, "auditLog", data.auditLogs);
+        await restoreMigrationStudyData(tx, {...data, managementAuthority: restoredAuthorities(data)});
         await tx.auditLog.create({
             data: {
                 schoolId: data.school.id,
@@ -493,15 +556,21 @@ export async function importSchoolMigrationPackage({packageBuffer, passphrase}) 
             },
         });
         await tx.instanceSetup.create({data: {id: "default", setupVersion: 2}});
+        const result = {imported: true, school: manifest.school, manifest, counts, screenActions, retained, ownerRoutes,
+            requiresOwnerLoginTest: true, screensRequireRebind: screenActions.filter(row => row.isActive).length};
+        await tx.$executeRaw`UPDATE "InstanceSchoolTransfer" SET "migrationId"=${manifest.migrationId}::uuid,
+            "packageDigest"=${packageDigest}, result=${JSON.stringify(result)}::jsonb WHERE id=${target.id}::uuid`;
+        return result;
     }, {timeout: 180000});
-    return {
-        imported: true,
-        school: {id: data.school.id, code: data.school.code, name: data.school.name},
-        manifest,
-        counts,
-        requiresOwnerLoginTest: true,
-        screensRequireRebind: data.screens.length,
-    };
+}
+
+export async function getSchoolMigrationReceipt(migrationId) {
+    if (!migrationIdPattern.test(migrationId ?? ""))
+        throw migrationError("迁移编号无效", "MIGRATION_REQUEST_INVALID", 422);
+    const recorded = await transferBoundary();
+    if (recorded.migrationId !== migrationId.toLowerCase())
+        throw migrationError("此实例尚未确认迁入这份迁移包", "MIGRATION_RECEIPT_NOT_FOUND", 404);
+    return recorded.result;
 }
 
 export {FORMAT, FORMAT_VERSION, MAX_PACKAGE_BYTES, MIN_PASSPHRASE_LENGTH};

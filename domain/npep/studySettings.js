@@ -117,12 +117,22 @@ export function validateStudyWrite(body, preview = false) {
   const keys = ['requestId', 'termId', 'targetType', 'targetId', 'expectedRevision', 'policy'];
   if (!preview) keys.push('expectedPreviewFingerprint');
   if (preview && Object.hasOwn(body, 'previewDate')) keys.push('previewDate');
+  if (Object.hasOwn(body, 'displayEdit')) keys.push('displayEdit');
+  if (preview && Object.hasOwn(body, 'displayClassId')) keys.push('displayClassId');
   return exact(body, keys) && typeof body.requestId === 'string'
     && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.requestId)
     && id(body.termId) && id(body.targetId) && ['GRADE', 'CLASS'].includes(body.targetType)
     && integer(body.expectedRevision, 0, 2147483646) && !validateStudyPolicy(body.policy, body.targetType === 'GRADE')
     && (preview || typeof body.expectedPreviewFingerprint === 'string' && /^[a-f0-9]{64}$/.test(body.expectedPreviewFingerprint))
-    && (!Object.hasOwn(body, 'previewDate') || validStudyDate(body.previewDate));
+    && (!Object.hasOwn(body, 'previewDate') || validStudyDate(body.previewDate))
+    && (!Object.hasOwn(body, 'displayEdit') || body.policy.mode === 'Override' && validateDisplayEdit(body.targetType, body.displayEdit))
+    && (!Object.hasOwn(body, 'displayClassId') || Boolean(body.displayEdit) && id(body.displayClassId) && validStudyDate(body.previewDate));
+}
+
+function validateDisplayEdit(type, edit) {
+  if (edit?.makeIndependent === false) return exact(edit, ['makeIndependent']);
+  return type === 'CLASS' && edit?.makeIndependent === true && exact(edit, ['makeIndependent', 'expectedGradeId', 'expectedGradeRevision'])
+    && id(edit.expectedGradeId) && integer(edit.expectedGradeRevision, 1, 2147483647);
 }
 
 export function resolveStudyPolicy(grade, classroom) {

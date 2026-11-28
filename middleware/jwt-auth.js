@@ -15,6 +15,7 @@ import {
 import {verifyToken} from "../utils/jwt.js";
 import errors from "../utils/errors.js";
 import { prisma } from "../utils/prisma.js";
+import {withAccountRequest} from "../utils/accountRequestContext.js";
 
 /**
  * 新的JWT认证中间件（支持refresh token系统）
@@ -51,7 +52,7 @@ export const jwtAuth = async (req, res, next) => {
                 res.set('X-Token-Refreshed', 'true');
             }
 
-            next();
+            withAccountRequest(decoded, next);
         } catch (newTokenError) {
             // 如果新token系统验证失败，尝试旧的验证方式（向后兼容）
             try {
@@ -79,7 +80,7 @@ export const jwtAuth = async (req, res, next) => {
                 res.locals.tokenDecoded = decoded;
                 res.locals.isLegacyToken = true; // 标记为旧版token
 
-                next();
+                withAccountRequest(decoded, next);
             } catch (legacyTokenError) {
                 // 两种验证方式都失败
                 if (newTokenError.name === 'JsonWebTokenError' || legacyTokenError.name === 'JsonWebTokenError') {

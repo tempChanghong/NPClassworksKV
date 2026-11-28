@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import bcrypt from 'bcrypt';
+import {withAccountRequest} from '../utils/accountRequestContext.js';
+import {generateTokenPair, verifyAccessToken} from '../utils/tokenManager.js';
 import {randomUUID, randomBytes} from 'node:crypto';
 import {mkdtemp, writeFile, readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -13,11 +16,13 @@ import {readDeployment} from '../domain/npep/deployment.js';
 import {closeBeforeRestore, activateDeployment} from '../scripts/npep-deployment.js';
 import {verifyNoiseScheduleDatabase} from './helpers/noiseScheduleDatabase.js';
 import {verifyScreenPairingDatabase} from './helpers/screenPairingDatabase.js';
+import {verifyReplacementPairingDatabase} from './helpers/replacementPairingDatabase.js';
 import {verifyPairingBatchDatabase} from './helpers/pairingBatchDatabase.js';
 import {verifyNoiseScheduleRuntimeDatabase} from './helpers/noiseScheduleRuntimeDatabase.js';
 import {verifyNoiseManagementDatabase} from './helpers/noiseManagementDatabase.js';
 import {verifyNoiseDisplayPresenceDatabase} from './helpers/noiseDisplayPresenceDatabase.js';
 import {verifyDeviceOverviewDatabase} from './helpers/deviceOverviewDatabase.js';
+import {verifySoftwareUpdateDatabase} from './helpers/softwareUpdateDatabase.js';
 
 test('N1 real HTTP/PostgreSQL pairing, lifecycle fencing and recovery gate', {skip: process.env.RUN_DATABASE_TESTS !== 'true', timeout: 360000}, async t => {
   const url = new URL(process.env.DATABASE_URL);
@@ -47,7 +52,13 @@ test('N1 real HTTP/PostgreSQL pairing, lifecycle fencing and recovery gate', {sk
     const result = await response.json();
     assert.equal(response.headers.get('cache-control'), 'no-store');
     if (!response.ok && headers['X-NPEP-Version'] === '0.4') assert.equal(validateRuntime('errorEnvelope', result), true, 'N3 error shape');
-    else if (!response.ok && !['0.7', '0.8', '0.9'].includes(result.protocolVersion)
+    else if (headers['X-NPEP-Version'] === '0.16') {
+      assert.equal(result.protocolVersion, '0.16');
+      if (!response.ok) {
+        assert.match(result.error.code, /^[A-Z][A-Z0-9_]+$/);
+        assert.equal(result.error.message, result.error.code);
+      }
+    } else if (!response.ok && !['0.7', '0.8', '0.9', '0.18'].includes(result.protocolVersion)
       && !['0.2', '0.6'].includes(headers['X-NPEP-Version']))
       assert.equal(validate('error', result), true, 'error must have the agreed public shape');
     if (headers['X-NPEP-Version'] === '0.7') assert.equal(result.protocolVersion, '0.7');
@@ -103,6 +114,7 @@ test('N1 real HTTP/PostgreSQL pairing, lifecycle fencing and recovery gate', {sk
       classIsland: {connection: 'DISCONNECTED', bridgeVersion: null}, examAware: {connection: 'UNKNOWN', bridgeVersion: null}}});
 
   await verifyDeviceOverviewDatabase(t, {fixture, request, prisma, activate, open, sample});
+  await verifySoftwareUpdateDatabase(t, {fixture, request, activate, open, sample, directory, identity});
   await verifyNoiseManagementDatabase(t, {fixture, request, prisma, req, activate, open, identity});
   await verifyNoiseDisplayPresenceDatabase(t, {fixture, request, prisma, req, activate, open, identity});
 
@@ -507,7 +519,20 @@ test('N1 real HTTP/PostgreSQL pairing, lifecycle fencing and recovery gate', {sk
     await prisma.schoolMember.update({where: {schoolId_accountId: {schoolId: f.school.id, accountId: f.account.id}}, data: {role: 'OWNER'}});
     const {createSchoolMigrationPackage, decryptMigrationPackage} = await import('../services/schoolMigrationService.js');
     const passphrase = randomBytes(32).toString('base64url');
-    const exported = await createSchoolMigrationPackage({managerAccountId: f.account.id, schoolId: f.school.id, confirmationSchoolCode: f.school.code, passphrase});
+    await assert.rejects(() => createSchoolMigrationPackage({
+      managerAccountId: f.account.id, schoolId: f.school.id, confirmationSchoolCode: f.school.code, passphrase,
+    }), {code: 'MANAGEMENT_LOGIN_REQUIRED'});
+    const pin = '482615';
+    const owner = await prisma.account.create({data: {
+      provider: 'school-local', providerId: f.school.code + ':owner',
+      localUsername: 'owner', localPasswordHash: await bcrypt.hash(pin, 10),
+    }});
+    accounts.push(owner.id);
+    await prisma.schoolMember.create({data: {schoolId: f.school.id, accountId: owner.id, role: 'OWNER'}});
+    const login = await generateTokenPair(owner);
+    const exported = await withAccountRequest(verifyAccessToken(login.accessToken), () => createSchoolMigrationPackage({
+      managerAccountId: owner.id, schoolId: f.school.id, currentPin: pin, passphrase,
+    }));
     const plain = JSON.stringify(await decryptMigrationPackage(exported.buffer, passphrase));
     const device = await prisma.npepDevice.findUnique({where: {id: d.deviceId}});
     const pair = await prisma.npepPairing.findUnique({where: {id: d.p.pairingId}});
@@ -534,7 +559,74 @@ test('N1 real HTTP/PostgreSQL pairing, lifecycle fencing and recovery gate', {sk
   });
   await verifyNoiseScheduleDatabase(t, {fixture, request, prisma, req, activate});
   await verifyScreenPairingDatabase(t, {fixture, request, prisma, req, identity, activate, directory, origin});
+  await verifyReplacementPairingDatabase(t, {fixture, request, prisma, req, identity, activate, open, sample});
   await verifyPairingBatchDatabase(t, {fixture, request, prisma, req, identity, activate});
+  await t.test('Desktop approval reads the original author and binding, with separate confirmation and reported states', async () => {
+    const f = await fixture();
+    const rear = await prisma.classroomScreenBinding.create({data: {schoolId: f.school.id,
+      administrativeClassId: f.workspace.id, name: '桌面后屏', tokenHash: hash(secret()), createdByAccountId: f.account.id}});
+    const front = await activate(f), frontSession = await open(front);
+    assert.equal((await request('/device/status', {auth: front.auth, body: sample(frontSession)})).status, 200);
+    const p = await pending(), root = `/schools/${f.school.id}`, desktop = root + '/management-connections';
+    const catalog = await request(desktop, {auth: f.admin});
+    assert.equal(catalog.status, 200);
+    assert.equal(catalog.data.term.id, f.term.id);
+    assert.equal(catalog.data.screens.find(row => row.id === rear.id).device, null);
+    assert.equal(catalog.data.screens.find(row => row.id === f.binding.id).device.id, front.deviceId);
+    const resolved = await request(desktop + '/resolve', {auth: f.admin, body: req({userCode: p.userCode})});
+    assert.equal(resolved.data.source, 'ADMIN');
+    assert.equal(resolved.data.screenBindingId, null);
+    const write = body => request(root + `/pairings/${p.pairingId}/approve`, {auth: f.admin, body});
+    const envelope = req({screenBindingId: rear.id, expectedBindingRevision: rear.npepBindingRevision, capabilities: ['device.status']});
+    assert.equal((await write({...envelope, expectedBindingRevision: rear.npepBindingRevision + 1})).error.code, 'BINDING_CHANGED');
+    const approval = await write(envelope);
+    assert.equal(approval.status, 200, approval.error?.code);
+    const resultPath = desktop + `/pairings/${p.pairingId}/approvals/${envelope.requestId}`;
+    const result = () => request(resultPath, {auth: f.admin});
+    const approved = (await result()).data;
+    assert.equal(approved.state, 'APPROVED');
+    assert.equal(approved.reportedAt, null);
+    assert.equal(approved.screenBindingId, rear.id);
+    const wrong = await fixture();
+    await prisma.schoolMember.create({data: {schoolId: f.school.id, accountId: wrong.account.id, role: 'ADMIN'}});
+    assert.equal((await request(resultPath, {auth: wrong.admin})).status, 404);
+    assert.equal((await request(resultPath.replace(envelope.requestId, randomUUID()), {auth: f.admin})).status, 404);
+    const credentials = req({...identity, approvalId: approval.data.approvalId, credentialId: randomUUID(), deviceSecret: secret()});
+    const confirmed = await request(`/pairings/${p.pairingId}/confirm`, {auth: p.auth, body: credentials});
+    assert.equal(confirmed.status, 201, confirmed.error?.code);
+    const withoutReport = (await result()).data;
+    assert.equal(withoutReport.state, 'ACTIVATED');
+    assert.equal(withoutReport.deviceId, confirmed.data.deviceId);
+    assert.equal(withoutReport.reportedAt, null, 'the front screen reported, but it is not this approval');
+    const linked = {auth: `npep1.${credentials.credentialId}.${credentials.deviceSecret}`};
+    const rearSession = await open(linked);
+    assert.equal((await request('/device/status', {auth: linked.auth, body: sample(rearSession)})).status, 200);
+    const received = (await result()).data;
+    assert.equal(received.bindingCurrent, true);
+    assert.equal(received.deviceCurrent, true);
+    assert.ok(received.reportedAt);
+    await prisma.accountSession.update({where: {id: f.session.id}, data: {revokedAt: new Date()}});
+    assert.equal((await result()).status, 401);
+  });
+  await t.test('Desktop class approval stops when the exact requested binding revision changes', async () => {
+    const f = await fixture();
+    const created = await request('/pairings/apply', {body: req({...identity, installationId: randomUUID(),
+      deviceName: '班级正常接入', appVersion: 'test', pairingSecret: secret(), requestedCapabilities: ['device.status'],
+      screenBindingId: f.binding.id})});
+    assert.equal(created.status, 201, created.error?.code);
+    const root = `/schools/${f.school.id}`;
+    const lookup = path => request(root + path, {auth: f.admin, body: req({userCode: created.data.userCode})});
+    const original = await lookup('/management-connections/resolve');
+    assert.equal(original.data.source, 'CLASS_APPLY');
+    assert.equal(original.data.screenBindingId, f.binding.id);
+    await prisma.classroomScreenBinding.update({where: {id: f.binding.id}, data: {npepBindingRevision: {increment: 1}}});
+    assert.equal((await lookup('/management-connections/resolve')).error.code, 'BINDING_CHANGED');
+    assert.equal((await lookup('/pairings/resolve')).status, 200, 'the legacy lookup contract is unchanged');
+    const write = await request(root + `/pairings/${created.data.pairingId}/approve`, {auth: f.admin,
+      body: req({screenBindingId: f.binding.id, expectedBindingRevision: f.binding.npepBindingRevision + 1, capabilities: ['device.status']})});
+    assert.equal(write.error.code, 'BINDING_CHANGED');
+    assert.equal((await prisma.npepPairing.findUniqueOrThrow({where: {id: created.data.pairingId}})).state, 'PENDING');
+  });
   await verifyNoiseScheduleRuntimeDatabase(t, {fixture,request,prisma,req,activate,open,identity,directory,origin});
   await t.test('external epoch blocks restored authorization rows and explicit recovery revokes them', async () => {
     const f = await fixture(), d = await activate(f);

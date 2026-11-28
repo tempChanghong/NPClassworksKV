@@ -31,14 +31,24 @@ import {createNpepStudySettingsService} from '../../services/npepStudySettingsSe
 import {validateStudyWrite} from '../../domain/npep/studySettings.js';
 import {createNpepStudyDeviceService} from '../../services/npepStudyDeviceService.js';
 import {validateStudyDevice} from '../../domain/npep/studyDevice.js';
-import {createSchoolManagementService} from '../../services/npepSchoolManagementService.js';
+import {createSchoolManagementService, schoolManagementRepository} from '../../services/npepSchoolManagementService.js';
+import {createClassroomActionPolicyService} from '../../services/npepClassroomActionPolicyService.js';
+import {createManagedUninstallService} from '../../services/npepManagedUninstallService.js';
+import {createWebsitePolicyService} from '../../services/npepWebsitePolicyService.js';
+import {createSoftwareUpdateService} from '../../services/npepSoftwareUpdateService.js';
 import {connectionDiagnostics} from '../../domain/npep/connectionDiagnostics.js';
+import {createNpepFieldActionService} from '../../services/npepFieldActionService.js';
+import {fieldActionBodyValid, fieldActionQueryValid} from '../../domain/npep/deviceFieldActions.js';
 
 export function createNpepRouter({client = prisma, deployment = readDeployment, authenticate = verifyAccessToken, rateLimits = true, diagnosticLog, diagnosticClock} = {}) {
   const router = express.Router();
   router.use(connectionDiagnostics({write: diagnosticLog, clock: diagnosticClock}));
   const service = createNpepService(client, deployment);
-  const schoolManagement = createSchoolManagementService(service);
+  const classroomPolicy = createClassroomActionPolicyService(service);
+  const managedUninstall = createManagedUninstallService(service, classroomPolicy);
+  const websitePolicy = createWebsitePolicyService(service);
+  const schoolManagement = createSchoolManagementService(service, schoolManagementRepository, classroomPolicy, websitePolicy);
+  const softwareUpdate = createSoftwareUpdateService(service);
   const notifications = createNpepNotificationService(service);
   const runtime = createNpepRuntimeService(service);
   const plans = createNpepExamPlanService(service);
@@ -50,6 +60,7 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   const noiseManagement = createNpepNoiseManagementService(service, noise);
   const studySettings = createNpepStudySettingsService(service);
   const studyDevice = createNpepStudyDeviceService(service);
+  const fieldActions = createNpepFieldActionService(service, studyDevice);
   const studyReports = createNpepStudyReportsService(service);
   router.use(createNpepSeatingRouter({base: service, study: studyDevice, authenticate, rateLimits}));
   router.use(createNpepPhotoRouter({base: service, study: studyDevice, authenticate, rateLimits}));
@@ -59,15 +70,15 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
     const headerId = req.get('X-Request-Id');
     if (UUID.test(headerId || '')) req.npepRequestId = headerId;
     try {
-      req.npepVersion = /^\/(?:device\/runtime-(?:control-policy|status|operations(?:\/[^/]+\/(?:start|resolve))?|operation-events)|schools\/[^/]+\/devices\/[^/]+\/runtime-(?:status|operations(?:\/[^/]+\/cancel)?))\/?$/i.test(req.path) ? '0.4'
+      req.npepVersion = /^\/(?:device\/runtime-(?:control-policy|status|operations(?:\/[^/]+\/(?:start|resolve))?|operation-events)|schools\/[^/]+\/devices\/[^/]+\/runtime-(?:status|operations(?:\/[^/]+\/cancel|\/receipts\/[^/]+)?))\/?$/i.test(req.path) ? '0.4'
         : /^\/device\/(notifications|notification-receipts)\/?$/i.test(req.path) ? '0.2' : '0.1';
-      if (/^\/(?:device\/exam-plan(?:-status|s(?:\/[^/]+\/(?:grant|result))?)|schools\/[^/]+\/devices\/[^/]+\/exam-plans(?:\/[^/]+\/(?:start|cancel))?)\/?$/i.test(req.path)) req.npepVersion='0.5';
+      if (/^\/(?:device\/exam-plan(?:-status|s(?:\/[^/]+\/(?:grant|result))?)|schools\/[^/]+\/devices\/[^/]+\/exam-plans(?:\/receipts\/[^/]+|\/[^/]+(?:\/(?:cancel|start(?:\/receipts\/[^/]+)?))?)?)\/?$/i.test(req.path)) req.npepVersion='0.5';
       if (/^\/(?:device\/noise-exchange|screen\/noise(?:\/commands)?|schools\/[^/]+\/devices\/[^/]+\/noise)\/?$/i.test(req.path)) req.npepVersion = '0.6';
       if (/^\/schools\/[^/]+\/noise-schedules(?:\/preview)?\/?$/i.test(req.path)) req.npepVersion = '0.7';
       if (/^\/(?:device\/noise-schedule|screen\/noise-schedule(?:\/resume)?|schools\/[^/]+\/devices\/[^/]+\/noise-schedule)\/?$/i.test(req.path)) req.npepVersion = '0.7';
       if (/^\/(?:screen\/noise-display(?:\/return)?|schools\/[^/]+\/noise-display-settings|device\/noise-management\/(?:status|authorize)|screen\/noise-management\/commands)\/?$/i.test(req.path)) req.npepVersion = '0.8';
       if (/^\/(?:screen\/noise-display\/presence|device\/noise-display\/(?:observe|return))\/?$/i.test(req.path)) req.npepVersion = '0.9';
-      if (/^\/schools\/[^/]+\/study-settings(?:\/preview)?\/?$/i.test(req.path)) req.npepVersion = '0.10';
+      if (/^\/schools\/[^/]+\/study-settings(?:\/(?:preview|calendar|display|requests\/[^/]+))?\/?$/i.test(req.path)) req.npepVersion = '0.10';
       if (/^\/device\/study-settings(?:\/(?:receipt|execution))?\/?$/i.test(req.path)) req.npepVersion = '0.10';
       if (/^\/schools\/[^/]+\/study-sessions\/?$/i.test(req.path)) req.npepVersion = '0.17';
       if (/^\/schools\/[^/]+\/devices\/[^/]+\/study-settings\/?$/i.test(req.path)) req.npepVersion = '0.10';
@@ -76,7 +87,12 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
       if (/^\/device\/study-settings\/presentation\/?$/i.test(req.path)) {
         req.npepVersion = '0.13'; req.studyPresentationStartedAt = performance.now();
       }
-      if (/^\/(?:admission\/catalog|device\/school-management(?:\/receipt)?|schools\/[^/]+\/(?:class-management\/[^/]+|devices\/[^/]+\/equipment))\/?$/i.test(req.path)) req.npepVersion = '0.16';
+      if (/^\/(?:admission\/catalog(?:\/lookup)?|device\/school-management(?:\/receipt)?|schools\/[^/]+\/(?:class-management\/[^/]+|devices\/[^/]+\/equipment|classes\/[^/]+\/first-screen))\/?$/i.test(req.path)) req.npepVersion = '0.16';
+      if (/^\/schools\/[^/]+\/(?:classroom-action-policy|website-policy)(?:\/(?:scope\/[^/]+\/[^/]+\/[^/]+|history-usb|preview|receipts\/[^/]+))?\/?$/i.test(req.path)) req.npepVersion = '0.16';
+      if (/^\/(?:pairings\/replacement|schools\/[^/]+\/screen-bindings\/[^/]+\/replacements(?:\/[^/]+(?:\/(?:approve|reject))?)?)\/?$/i.test(req.path)) req.npepVersion = '0.16';
+      if (/^\/(?:device\/software-update\/exchange|schools\/[^/]+\/devices\/[^/]+\/software-update)\/?$/i.test(req.path)) req.npepVersion = '0.18';
+      if (/^\/schools\/[^/]+\/devices\/[^/]+\/field-actions(?:\/requests\/[^/]+)?\/?$/i.test(req.path)) req.npepVersion = '0.19';
+      if (/^\/device\/managed-uninstall(?:\/(?:issue|redeem))?\/?$/i.test(req.path)) req.npepVersion = '0.20';
       if (req.get('X-NPEP-Version') !== req.npepVersion) fail(426, 'PROTOCOL_UNSUPPORTED');
       if (req.method === 'POST' && !req.is('application/json')) fail(400, 'INVALID_REQUEST');
       next();
@@ -108,7 +124,9 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   };
   router.param('id', (req, _res, next, id) => next(UUID.test(id) ? undefined : new NpepError(400, 'INVALID_REQUEST')));
   router.param('operationId', (req, _res, next, id) => next(UUID.test(id) ? undefined : new NpepError(400, 'INVALID_REQUEST')));
+  router.param('receiptId', (req, _res, next, id) => next(UUID.test(id) ? undefined : new NpepError(400, 'INVALID_REQUEST')));
   router.param('bindingId', (req, _res, next, id) => next(OPAQUE_ID.test(id) ? undefined : new NpepError(400, 'INVALID_REQUEST')));
+  router.param('classId', (req, _res, next, id) => next(OPAQUE_ID.test(id) ? undefined : new NpepError(400, 'INVALID_REQUEST')));
   router.param('deviceId', (req, _res, next, id) => next(UUID.test(id) ? undefined : new NpepError(400, 'INVALID_REQUEST')));
   router.param('schoolId', (req, _res, next, id) => next(OPAQUE_ID.test(id) ? undefined : new NpepError(400, 'INVALID_REQUEST')));
   const admin = async (req, _res, next) => {
@@ -134,16 +152,95 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   const runtimeBody = name => (req, _res, next) => next(validateRuntime(name, req.body) ? undefined : new NpepError(400, 'INVALID_REQUEST'));
   const noQuery = (req, _res, next) => next(Object.keys(req.query).length ? new NpepError(400, 'INVALID_REQUEST') : undefined);
   router.get('/admission/catalog', noQuery, send(async req => { await rate('class-catalog',req.ip,30,60); return service.classCatalogue(); }));
+  router.post('/admission/catalog/lookup', noQuery, send(async req => {
+    await rate('class-catalog', req.ip, 30, 60);
+    return service.findClassScreens(req.body);
+  }));
   for(const [path,password] of [['apply',false],['password',true]]) router.post(`/pairings/${path}`,noQuery,body(password?'passwordClassPairing':'applyClassPairing'),send(async req=>{
     await rate('class-admission',hashScreenToken(req.ip),10,60);
     return service.createClassPairing(req.body,password);
   }));
+  router.post('/pairings/replacement', noQuery, body('passwordClassPairing'), send(async req => {
+    await rate('class-admission', hashScreenToken(req.ip), 10, 60);
+    return service.createReplacementPairing(req.body);
+  }));
+  const replacements = '/schools/:schoolId/screen-bindings/:bindingId/replacements';
+  router.get(replacements, admin, noQuery, send(req =>
+    service.replacements(req.npepClaims, req.params.schoolId, req.params.bindingId)));
+  router.get(`${replacements}/:id`, admin, noQuery, send(req =>
+    service.replacementDetail(req.npepClaims, req.params.schoolId, req.params.bindingId, req.params.id)));
+  for (const decision of ['approve', 'reject']) {
+    router.post(`${replacements}/:id/${decision}`, admin, noQuery, body('reviewReplacement'), send(req =>
+      service.reviewReplacement(req.npepClaims, req.params.schoolId, req.params.bindingId, req.params.id, req.body, decision === 'approve')));
+  }
   router.get('/schools/:schoolId/class-management/:bindingId',admin,noQuery,send(req=>schoolManagement.read(req.npepClaims,req.params.schoolId,req.params.bindingId)));
+  const actionPolicyPath = '/schools/:schoolId/classroom-action-policy';
+  const actionPolicySchema = req => {
+    const schema = req.get('X-NPEP-Classroom-Action-Policy');
+    if (schema === '3' || schema === '2' && req.get('X-NPEP-Classroom-Action-Inheritance') === '1') {
+      if (req.get('X-NPEP-Manual-Study-Policy') !== '1') return 3;
+      if (req.get('X-NPEP-Manual-Recording-Policy') !== '1') return 4;
+      return req.get('X-NPEP-Managed-Uninstall-Policy') === '1' ? 6 : 5;
+    }
+    return schema === '2' ? 2 : 1;
+  };
+  router.get(actionPolicyPath, admin, noQuery, send(req => classroomPolicy.catalog(req.npepClaims, req.params.schoolId)));
+  router.get(`${actionPolicyPath}/history-usb`, admin, noQuery, send(req => classroomPolicy.history(req.npepClaims, req.params.schoolId)));
+  router.get(`${actionPolicyPath}/scope/:termId/:scopeKind/:scopeId`, admin, noQuery, send(req => {
+    const {schoolId, termId, scopeKind, scopeId} = req.params;
+    return classroomPolicy.scope(req.npepClaims, schoolId, {termId, scopeKind, scopeId}, actionPolicySchema(req));
+  }));
+  router.post(`${actionPolicyPath}/preview`, admin, noQuery, send(req => classroomPolicy.preview(req.npepClaims, req.params.schoolId, req.body, actionPolicySchema(req))));
+  router.post(actionPolicyPath, admin, noQuery, send(req => classroomPolicy.apply(req.npepClaims, req.params.schoolId, req.body, actionPolicySchema(req))));
+  router.get(`${actionPolicyPath}/receipts/:receiptId`, admin, noQuery, send(req => classroomPolicy.receipt(req.npepClaims, req.params.schoolId, req.params.receiptId)));
+  const websitePolicyPath = '/schools/:schoolId/website-policy';
+  const websiteTiming = req => req.get('X-NPEP-Website-Policy-Timing') === '1';
+  router.get(websitePolicyPath, admin, noQuery, send(req => websitePolicy.catalog(req.npepClaims, req.params.schoolId)));
+  router.get(`${websitePolicyPath}/scope/:termId/:scopeKind/:scopeId`, admin, noQuery, send(req => {
+    const {schoolId, termId, scopeKind, scopeId} = req.params;
+    return websitePolicy.scope(req.npepClaims, schoolId, {termId, scopeKind, scopeId},
+      req.get('X-NPEP-Website-Policy-Automation') === '1', websiteTiming(req));
+  }));
+  router.post(`${websitePolicyPath}/preview`, admin, noQuery, send(req => websitePolicy.preview(req.npepClaims, req.params.schoolId, req.body,
+    req.get('X-NPEP-Website-Policy-Automation') === '1', websiteTiming(req))));
+  router.post(websitePolicyPath, admin, noQuery, send(req => websitePolicy.apply(req.npepClaims, req.params.schoolId, req.body, websiteTiming(req))));
+  router.get(`${websitePolicyPath}/receipts/:requestId`, admin, noQuery, send(req => websitePolicy.receipt(req.npepClaims, req.params.schoolId, req.params.requestId)));
+  router.post('/schools/:schoolId/classes/:classId/first-screen',admin,noQuery,
+    send(req=>schoolManagement.prepareFirstScreen(req.npepClaims,req.params.schoolId,req.params.classId,req.body)));
   router.post('/schools/:schoolId/class-management/:bindingId',admin,noQuery,send(req=>schoolManagement.write(req.npepClaims,req.params.schoolId,req.params.bindingId,req.body)));
   router.get('/schools/:schoolId/devices/:deviceId/equipment',admin,noQuery,send(req=>schoolManagement.equipment(req.npepClaims,req.params.schoolId,req.params.deviceId)));
   router.post('/schools/:schoolId/devices/:deviceId/equipment',admin,noQuery,send(req=>schoolManagement.setEquipment(req.npepClaims,req.params.schoolId,req.params.deviceId,req.body)));
-  router.get('/device/school-management',noQuery,send(async req=>{const auth=deviceAuth(req);await deviceRate(auth,'school-management',30,60);return schoolManagement.devicePolicy(auth);}));
+  router.get('/schools/:schoolId/devices/:deviceId/software-update',admin,noQuery,
+    send(req=>softwareUpdate.read(req.npepClaims,req.params.schoolId,req.params.deviceId)));
+  router.post('/schools/:schoolId/devices/:deviceId/software-update',admin,noQuery,
+    send(req=>softwareUpdate.write(req.npepClaims,req.params.schoolId,req.params.deviceId,req.body)));
+  router.post('/device/software-update/exchange',noQuery,send(async req=>{
+    const auth=deviceAuth(req);
+    await deviceRate(auth,'software-update-exchange',30,60);
+    return softwareUpdate.exchange(auth,req.body);
+  }));
+  router.get('/device/school-management',noQuery,send(async req=>{
+    const auth=deviceAuth(req);
+    await deviceRate(auth,'school-management',30,60);
+    const website = req.get('X-NPEP-Website-Policy') === '1';
+    const automation = req.get('X-NPEP-Website-Policy-Automation') === '1';
+    return schoolManagement.devicePolicy(auth, Math.min(5, actionPolicySchema(req)), website ? automation ? websiteTiming(req) ? 3 : 2 : 1 : 0);
+  }));
   router.post('/device/school-management/receipt',noQuery,send(async req=>{const auth=deviceAuth(req);await deviceRate(auth,'school-management-receipts',30,60);return schoolManagement.observe(auth,req.body);}));
+  router.get('/device/managed-uninstall', noQuery, send(async req => {
+    const auth = deviceAuth(req);
+    await deviceRate(auth, 'managed-uninstall-check', 24, 60);
+    return managedUninstall.check(auth);
+  }));
+  router.post('/device/managed-uninstall/issue', noQuery, send(async req => {
+    const auth = deviceAuth(req);
+    await deviceRate(auth, 'managed-uninstall-issue', 6, 60);
+    return managedUninstall.issue(auth, req.body);
+  }));
+  router.post('/device/managed-uninstall/redeem', noQuery, send(async req => {
+    await rate('managed-uninstall-redeem', req.ip, 60, 60);
+    return managedUninstall.redeem(req.body);
+  }));
   const noiseBody = name => (req, _res, next) => next(validateNoise(name, req.body) ? undefined : new NpepError(400, 'INVALID_REQUEST'));
   const screenToken = req => req.get('X-Classworks-Screen-Token') || '';
   router.get('/screen/pairing', noQuery, send(req => service.screenPairingStatus(screenToken(req))));
@@ -160,6 +257,8 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
     return service.claimScreenPairing(req.body);
   }));
   router.get('/schools/:schoolId/pairing-access', admin, noQuery, send(req => service.pairingAccess(req.npepClaims, req.params.schoolId)));
+  router.get('/schools/:schoolId/management-connections', admin, noQuery, send(req =>
+    service.connectionCatalog(req.npepClaims, req.params.schoolId)));
   router.post('/schools/:schoolId/pairing-access/preview', admin, noQuery, body('previewPairingAccessBatch'),
     send(req => service.previewPairingAccessBatch(req.npepClaims, req.params.schoolId, req.body)));
   router.post('/schools/:schoolId/pairing-access/batch', admin, noQuery, body('setPairingAccessBatch'),
@@ -216,6 +315,12 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   router.get('/schools/:schoolId/study-settings', admin,
     (req, _res, next) => next(validateScheduleQuery(req.query) ? undefined : new NpepError(400, 'INVALID_REQUEST')),
     send(req => studySettings.list(req.npepClaims, req.params.schoolId, req.query.termId)));
+  router.get('/schools/:schoolId/study-settings/calendar', admin,
+    send(req => studySettings.calendar(req.npepClaims, req.params.schoolId, req.query)));
+  router.get('/schools/:schoolId/study-settings/display', admin,
+    send(req => studySettings.display(req.npepClaims, req.params.schoolId, req.query)));
+  router.get('/schools/:schoolId/study-settings/requests/:id', admin, noQuery,
+    send(req => studySettings.receipt(req.npepClaims, req.params.schoolId, req.params.id)));
   router.get('/device/study-settings', noQuery, send(async req => {
     const auth = deviceAuth(req);
     await deviceRate(auth, 'study-settings', 30, 60);
@@ -247,6 +352,14 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
     }));
   router.get('/schools/:schoolId/devices/:id/study-settings' , admin, noQuery,
     send(req => studyDevice.management(req.npepClaims, req.params.schoolId, req.params.id)));
+  const fieldScope = (req, _res, next) => next(fieldActionQueryValid(req.query) ? undefined : new NpepError(400, 'INVALID_REQUEST'));
+  router.get('/schools/:schoolId/devices/:id/field-actions', admin, fieldScope,
+    send(req => fieldActions.read(req.npepClaims, req.params.schoolId, req.params.id, req.query)));
+  router.post('/schools/:schoolId/devices/:id/field-actions', admin, noQuery,
+    (req, _res, next) => next(fieldActionBodyValid(req.body) ? undefined : new NpepError(400, 'INVALID_REQUEST')),
+    send(req => fieldActions.write(req.npepClaims, req.params.schoolId, req.params.id, req.body)));
+  router.get('/schools/:schoolId/devices/:id/field-actions/requests/:receiptId', admin, fieldScope,
+    send(req => fieldActions.receipt(req.npepClaims, req.params.schoolId, req.params.id, req.params.receiptId, req.query)));
   router.post('/schools/:schoolId/devices/:id/study-settings/resume', admin, noQuery,
     (req, _res, next) => next(validateStudyDevice('resumeRequest', req.body) ? undefined : new NpepError(400, 'INVALID_REQUEST')),
     send(req => studyDevice.resume(req.npepClaims, req.params.schoolId, req.params.id, req.body)));
@@ -303,6 +416,12 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   router.post('/device/exam-plans/:operationId/grant', planBody('deviceRequest'), runtimeSend((req,auth)=>plans.grant(auth,req.params.operationId,req.body)));
   router.post('/device/exam-plans/:operationId/result', planBody('resultRequest'), runtimeSend((req,auth)=>plans.result(auth,req.params.operationId,req.body)));
   router.get('/schools/:schoolId/devices/:id/exam-plans', admin, noQuery, send(req=>plans.management(req.npepClaims,req.params.schoolId,req.params.id)));
+  router.get('/schools/:schoolId/devices/:id/exam-plans/receipts/:receiptId', admin, noQuery,
+    send(req=>plans.receipt(req.npepClaims,req.params.schoolId,req.params.id,req.params.receiptId)));
+  router.get('/schools/:schoolId/devices/:id/exam-plans/:operationId/start/receipts/:receiptId', admin, noQuery,
+    send(req=>plans.startReceipt(req.npepClaims,req.params.schoolId,req.params.id,req.params.operationId,req.params.receiptId)));
+  router.get('/schools/:schoolId/devices/:id/exam-plans/:operationId', admin, noQuery,
+    send(req=>plans.detail(req.npepClaims,req.params.schoolId,req.params.id,req.params.operationId)));
   router.post('/schools/:schoolId/devices/:id/exam-plans', admin, planBody('createRequest'), send(req=>plans.create(req.npepClaims,req.params.schoolId,req.params.id,req.body)));
   router.post('/schools/:schoolId/devices/:id/exam-plans/:operationId/start', admin, planBody('startRequest'), send(req=>plans.start(req.npepClaims,req.params.schoolId,req.params.id,req.params.operationId,req.body)));
   router.post('/schools/:schoolId/devices/:id/exam-plans/:operationId/cancel', admin, planBody('cancelRequest'), send(req=>plans.cancel(req.npepClaims,req.params.schoolId,req.params.id,req.params.operationId)));
@@ -313,6 +432,8 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   router.post('/device/runtime-operations/:operationId/resolve', runtimeBody('resolveRequest'), runtimeSend((req, auth) => runtime.resolve(auth, req.params.operationId, req.body)));
   router.get('/schools/:schoolId/devices/:id/runtime-status', admin, noQuery, send(req => runtime.managementStatus(req.npepClaims, req.params.schoolId, req.params.id)));
   router.get('/schools/:schoolId/devices/:id/runtime-operations', admin, noQuery, send(req => runtime.list(req.npepClaims, req.params.schoolId, req.params.id)));
+  router.get('/schools/:schoolId/devices/:id/runtime-operations/receipts/:receiptId', admin, noQuery,
+    send(req => runtime.receipt(req.npepClaims, req.params.schoolId, req.params.id, req.params.receiptId)));
   router.post('/schools/:schoolId/devices/:id/runtime-operations', admin, runtimeBody('createRequest'), send(req => runtime.create(req.npepClaims, req.params.schoolId, req.params.id, req.body)));
   router.post('/schools/:schoolId/devices/:id/runtime-operations/:operationId/cancel', admin, runtimeBody('cancelRequest'), send(req => runtime.cancel(req.npepClaims, req.params.schoolId, req.params.id, req.params.operationId)));
   router.post('/pairings', body('createPairing'), send(async req => {
@@ -330,11 +451,17 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   }));
   router.post('/pairings/:id/confirm', body('confirmPairing'), send(req => service.confirm(req.params.id, pairAuth(req), req.body)));
   router.post('/pairings/:id/cancel', body('cancelPairing'), send(req => service.cancel(req.params.id, pairAuth(req))));
-  router.post('/schools/:schoolId/pairings/resolve', admin, body('resolvePairing'), send(async req => {
+  const resolvePairing = forDesktop => send(async req => {
     await rate('resolve-minute', req.npepClaims.accountId, 10, 60);
     await rate('resolve-hour', req.npepClaims.accountId, 100, 3600);
     await rate('resolve-global', 'global', 1000, 60);
-    return service.resolve(req.npepClaims, req.params.schoolId, req.body);
+    return service.resolve(req.npepClaims, req.params.schoolId, req.body, forDesktop);
+  });
+  router.post('/schools/:schoolId/pairings/resolve', admin, body('resolvePairing'), resolvePairing(false));
+  router.post('/schools/:schoolId/management-connections/resolve', admin, noQuery, body('resolvePairing'), resolvePairing(true));
+  router.get('/schools/:schoolId/management-connections/pairings/:id/approvals/:requestId', admin, noQuery, send(req => {
+    if (!UUID.test(req.params.id) || !UUID.test(req.params.requestId)) fail(400, 'INVALID_REQUEST');
+    return service.approvalResult(req.npepClaims, req.params.schoolId, req.params.id, req.params.requestId);
   }));
   router.post('/schools/:schoolId/pairings/:id/approve', admin, body('approvePairing'), send(req => service.approve(req.npepClaims, req.params.schoolId, req.params.id, req.body)));
   router.post('/schools/:schoolId/pairings/:id/cancel', admin, body('cancelPairing'), send(req => service.cancel(req.params.id, null, req.npepClaims, req.params.schoolId)));

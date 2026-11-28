@@ -5,6 +5,7 @@ import {localProviderId} from "../domain/localAccount.js";
 import {validateStaffConfigurationImport} from "../domain/staffConfigurationImport.js";
 import {mapWithConcurrency} from "../utils/asyncPool.js";
 import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
+import {assertOwnerTargetChange, lockSchoolManagement} from "./schoolOwnerPolicy.js";
 
 const LOCAL_PROVIDER = "school-local";
 const BCRYPT_ROUNDS = Math.min(14, Math.max(10, Number(process.env.LOCAL_AUTH_BCRYPT_ROUNDS) || 10));
@@ -36,7 +37,7 @@ export async function importStaffConfiguration({managerAccountId, schoolId, term
     const school = await prisma.school.findUnique({where: {id: schoolId}});
     if (!school) throw importError("学校不存在", "SCHOOL_NOT_FOUND", 404);
     const validation = validateStaffConfigurationImport(document, school.teacherAuthMode);
-    if (!validation.valid) return {...validation, imported: false, dryRun};
+    if (!validation.valid) return {...validation, normalized: undefined, imported: false, dryRun};
     const normalized = validation.normalized;
     const scopeErrors = [];
     const scopeWarnings = [];
@@ -159,9 +160,14 @@ export async function importStaffConfiguration({managerAccountId, schoolId, term
     });
 
     const result = await prisma.$transaction(async (tx) => {
+        const manager = await lockSchoolManagement(tx, managerAccountId, schoolId);
         const accountsByUsername = new Map();
         let createdAccounts = 0;
         for (const plan of credentialPlans) {
+            const existing = await tx.account.findUnique({where: {provider_providerId: {
+                provider: LOCAL_PROVIDER, providerId: plan.providerId,
+            }}});
+            await assertOwnerTargetChange(tx, {manager, schoolId, accountId: existing?.id});
             const account = await tx.account.upsert({
                 where: {provider_providerId: {provider: LOCAL_PROVIDER, providerId: plan.providerId}},
                 update: {

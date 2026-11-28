@@ -30,6 +30,8 @@ before(async () => {
     stub(prisma.schoolMember, "findMany", async ({where, include}) =>
         [...members.values()].filter((m) => (!where.schoolId || m.schoolId === where.schoolId) && (!where.accountId || m.accountId === where.accountId))
             .map((m) => include?.school ? {...m, school: {...school, terms: []}} : m));
+    stub(prisma.schoolMember, "findFirst", async ({where}) => [...members.values()].find(
+        m => m.accountId === where.accountId && where.role.in.includes(m.role)) || null);
     stub(prisma.schoolMember, "count", async ({where}) =>
         [...members.values()].filter((m) => m.schoolId === where.schoolId && m.role === where.role).length);
     stub(prisma.schoolMember, "upsert", async ({where, update, create}) => {
@@ -171,4 +173,20 @@ test("VIEWER school context never returns shared password hashes", async () => {
     assert.equal(data.length, 1);
     assert.equal(data[0].school.id, "school-a");
     assert.equal(Object.hasOwn(data[0].school, "teacherSharedPasswordHash"), false);
+});
+
+test("school status requires a current school administrator for every refresh", async () => {
+    const path = "/api/v2/me/server-status";
+    const anonymous = await request(path);
+    assert.equal(anonymous.status, 401);
+    assert.match(anonymous.headers.get("cache-control"), /no-store/);
+    for (const role of ["VIEWER", "MANAGER"]) {
+        members.get(key("school-a", "teacher")).role = role;
+        const denied = await request(path, {actor: "teacher"});
+        assert.equal(denied.status, 403);
+        assert.equal((await denied.json()).code, "SCHOOL_ADMIN_REQUIRED");
+    }
+    members.delete(key("school-a", "admin"));
+    assert.equal((await request(path, {actor: "admin"})).status, 403);
+    assert.equal(writes, 0);
 });

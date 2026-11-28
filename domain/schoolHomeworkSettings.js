@@ -29,6 +29,11 @@ export function sanitizeHomeworkQuickDeadlines(value, {strict = false} = {}) {
         if (strict) throw new Error("快捷截止时间必须包含1至8项");
         return DEFAULT_HOMEWORK_QUICK_DEADLINES.map((item) => ({...item}));
     }
+    if (strict && value.some(item => item?.dateRule === "next-weekday"
+        ? !Number.isInteger(item.weekday)
+        : (item?.dateRule != null && item.dateRule !== "relative") || !Number.isInteger(item?.dayOffset))) {
+        throw new Error("请为每个快捷时间选择有效的日期规则");
+    }
 
     const normalized = value.map((item) => {
         const common = {
@@ -60,7 +65,11 @@ export function sanitizeHomeworkQuickInputs(value, {strict = false} = {}) {
         if (strict) throw new Error("作业快捷词必须包含0至64项");
         return DEFAULT_HOMEWORK_QUICK_INPUTS.map((item) => ({...item, subjectIds: []}));
     }
-    const normalized = value.map((item) => ({
+    const invalidScope = item => item && Object.hasOwn(item, "subjectIds") && (!Array.isArray(item.subjectIds) ||
+        item.subjectIds.some(id => typeof id !== "string" || !id.trim() || id.trim().length > 191));
+    if (strict && value.some(invalidScope)) throw new Error("快捷词的适用学科无效");
+    // Preserve valid historical IDs. A corrupted scope must never become a global shortcut.
+    const normalized = value.filter(item => !invalidScope(item)).map((item) => ({
         label: typeof item?.label === "string" ? item.label.trim() : "",
         text: typeof item?.text === "string" ? item.text.trim() : "",
         group: typeof item?.group === "string" ? item.group.trim() : "",

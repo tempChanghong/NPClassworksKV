@@ -1,5 +1,4 @@
 import {fail, digest, displayText} from '../domain/npep/wire.js';
-import {schoolManagementRepository} from './npepSchoolManagementService.js';
 
 // Bulk operations affect an explicit preview of existing screens, not future screens.
 export function createPairingBatch({transaction, schoolLock, administrator, audit}) {
@@ -23,6 +22,13 @@ export function createPairingBatch({transaction, schoolLock, administrator, audi
       include: {administrativeClass: true}, orderBy: {id: 'asc'},
     });
     const eligible = screens.filter(b => b.isActive && b.administrativeClass.isActive && b.administrativeClass.type === 'ADMIN_CLASS');
+    const credentialRows = body.enabled ? await tx.$queryRaw`SELECT m."classId", m.revision::float8 AS revision
+      FROM "NpepClassManagement" m JOIN "Workspace" w ON w.id = m."classId"
+      WHERE m."schoolId" = ${schoolId} AND w."termId" = ${term.id}` : [];
+    const revisions = new Map(credentialRows.map(row => [row.classId, row.revision]));
+    const changed = eligible.filter(b => b.npepPairingEnabled !== body.enabled);
+    const missing = new Map(changed.filter(b => body.enabled && !revisions.has(b.administrativeClassId))
+      .map(b => [b.administrativeClassId, displayText(b.administrativeClass.name)]));
     const items = eligible.map(b => ({screenBindingId: b.id, name: displayText(b.name),
       administrativeClassId: b.administrativeClassId, administrativeClassName: displayText(b.administrativeClass.name),
       enabled: b.npepPairingEnabled, revision: b.npepPairingRevision, changed: b.npepPairingEnabled !== body.enabled}));
@@ -32,13 +38,15 @@ export function createPairingBatch({transaction, schoolLock, administrator, audi
       screens: screens.map(b => ({id: b.id, classId: b.administrativeClassId, name: b.name, className: b.administrativeClass.name,
         active: b.isActive, classActive: b.administrativeClass.isActive, classType: b.administrativeClass.type,
         gradeId: b.administrativeClass.gradeId, revision: b.npepPairingRevision, enabled: b.npepPairingEnabled,
-        bindingRevision: b.npepBindingRevision, credentialVersion: b.credentialVersion}))});
+        bindingRevision: b.npepBindingRevision, credentialVersion: b.credentialVersion,
+        classCredentialRevision: body.enabled ? revisions.get(b.administrativeClassId) ?? null : null}))});
     const data = {termId: term.id, termName: displayText(term.name), targetType: body.targetType, targetId: body.targetId,
       targetName: grade ? displayText(grade.name) : '全校', enabled: body.enabled, previewDigest,
       totalScreens: items.length, changedScreens: items.filter(i => i.changed).length,
       unchangedScreens: items.filter(i => !i.changed).length, excludedScreens: screens.length - items.length,
-      items: items.slice(0, 50), truncated: items.length > 50};
-    return {data, changed: eligible.filter(b => b.npepPairingEnabled !== body.enabled)};
+      items: items.slice(0, 50), truncated: items.length > 50,
+      missingCredentials: [...missing].map(([classId, className]) => ({classId, className}))};
+    return {data, changed};
   }
   async function execute(claims, schoolId, body, save) {
     return transaction(async (tx, config) => {
@@ -47,7 +55,7 @@ export function createPairingBatch({transaction, schoolLock, administrator, audi
       if (!save) return data;
       if (data.previewDigest !== body.previewDigest) fail(409, 'PREAUTHORIZATION_CHANGED');
       if (changed.some(b => b.npepPairingRevision >= Number.MAX_SAFE_INTEGER)) fail(409, 'REVISION_CONFLICT');
-      if(body.enabled)for(const b of changed)if(!await schoolManagementRepository.credential(tx,schoolId,b.administrativeClassId))fail(409,'MANAGEMENT_NOT_CONFIGURED');
+      if (data.missingCredentials.length) fail(409,'MANAGEMENT_NOT_CONFIGURED');
       const ids = changed.map(b => b.id);
       if (ids.length) {
         await tx.classroomScreenBinding.updateMany({where: {id: {in: ids}}, data: {npepPairingEnabled: body.enabled, npepPairingRevision: {increment: 1}}});

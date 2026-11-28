@@ -1,7 +1,11 @@
 import {prisma} from "../utils/prisma.js";
-import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
+import {authorizationError} from "./academicAuthorizationService.js";
 import {getResponsibilityWorkspaceIds} from "./staffAuthorizationService.js";
 import {assertAccountSchoolScope} from "./schoolAccountPolicy.js";
+import {lockSchoolManagement} from "./schoolOwnerPolicy.js";
+import {authorizedSchoolMemberships, isSchoolManagementRole} from "./schoolManagementAuthority.js";
+import {normalizeAssignmentEmail} from "../domain/workspaceAssignmentImport.js";
+import {findWorkspaceEmailAccounts, lockWorkspaceEmails, trustedWorkspaceEmail} from "./workspaceInvitationClaimService.js";
 
 const WORKSPACE_ROLES = new Set(["OWNER", "TEACHER", "ASSISTANT", "VIEWER"]);
 
@@ -29,67 +33,95 @@ const myWorkspaceInclude = {
     },
 };
 
-async function getManagedWorkspace(accountId, workspaceId) {
-    const workspace = await prisma.workspace.findUnique({
+async function getManagedWorkspace(tx, accountId, workspaceId) {
+    const workspace = await tx.workspace.findUnique({
         where: {id: workspaceId},
         include: {term: {select: {schoolId: true}}},
     });
     if (!workspace) throw authorizationError("教学空间不存在", "WORKSPACE_NOT_FOUND", 404);
-    await assertSchoolManager(accountId, workspace.term.schoolId);
+    await lockSchoolManagement(tx, accountId, workspace.term.schoolId);
     return workspace;
 }
 
-async function resolveAccount({accountId, email}) {
-    if (accountId) return prisma.account.findUnique({where: {id: accountId}});
-    if (email) return prisma.account.findFirst({where: {email: {equals: email.trim(), mode: "insensitive"}}});
+async function resolveAccount(tx, {accountId, email}) {
+    if (accountId) return tx.account.findUnique({where: {id: accountId}});
+    if (email) {
+        await lockWorkspaceEmails(tx, [email]);
+        return tx.account.findFirst({where: {email: {equals: email.trim(), mode: "insensitive"}}});
+    }
     return null;
 }
 
-export async function upsertWorkspaceMember({managerAccountId, workspaceId, accountId, email, role}) {
-    const workspace = await getManagedWorkspace(managerAccountId, workspaceId);
+/**
+ * 旧网页直接加/删成员时要联动的邮箱：先用账号快照里的邮箱拿锁，再在锁内重读唯一身份，
+ * 不拿锁前看到的候选下结论（按 accountId 操作的窗口里登录资料可能并发变更）。
+ * 学校当前是否允许 OAuth 认领不参与判断：这里只负责把已成历史的邀请收口。
+ */
+async function trustedInvitationEmail(tx, account) {
+    const candidate = normalizeAssignmentEmail(account?.email);
+    if (!candidate) return null;
+    await lockWorkspaceEmails(tx, [candidate]);
+    const matches = (await findWorkspaceEmailAccounts(tx, [candidate])).get(candidate) ?? [];
+    if (matches.length !== 1 || matches[0].id !== account.id || matches[0].localDisabled) return null;
+    return trustedWorkspaceEmail(matches[0]) === candidate ? candidate : null;
+}
+
+/**
+ * 保留邀请历史：只把同班、同邮箱、尚未认领的那张标记成已由该账号认领，
+ * 这样他重新登录认领时不会再把刚被移除的访问还回来。
+ */
+async function consumePendingInvitation(tx, workspaceId, accountId, email) {
+    await tx.workspaceMemberInvite.updateMany({
+        where: {workspaceId, normalizedEmail: email, claimedAt: null},
+        data: {claimedAt: new Date(), claimedByAccountId: accountId},
+    });
+}
+
+export function upsertWorkspaceMember({managerAccountId, workspaceId, accountId, email, role}) {
     if (!WORKSPACE_ROLES.has(role)) {
         throw authorizationError("无效的教学空间角色", "INVALID_WORKSPACE_ROLE", 400, {role});
     }
-    const account = await resolveAccount({accountId, email});
-    if (!account) throw authorizationError("未找到需要添加的教师账户", "ACCOUNT_NOT_FOUND", 404);
-    await assertAccountSchoolScope(account, workspace.term.schoolId);
-
-    const membership = await prisma.workspaceMember.upsert({
-        where: {workspaceId_accountId: {workspaceId, accountId: account.id}},
-        update: {role},
-        create: {workspaceId, accountId: account.id, role},
-        include: {
-            account: {select: {id: true, name: true, email: true, avatarUrl: true}},
-        },
+    return prisma.$transaction(async tx => {
+        const workspace = await getManagedWorkspace(tx, managerAccountId, workspaceId);
+        const account = await resolveAccount(tx, {accountId, email});
+        if (!account) throw authorizationError("未找到需要添加的教师账户", "ACCOUNT_NOT_FOUND", 404);
+        await assertAccountSchoolScope(account, workspace.term.schoolId, tx);
+        const invitationEmail = await trustedInvitationEmail(tx, account);
+        if (invitationEmail) await consumePendingInvitation(tx, workspaceId, account.id, invitationEmail);
+        return tx.workspaceMember.upsert({where: {workspaceId_accountId: {workspaceId, accountId: account.id}},
+            update: {role}, create: {workspaceId, accountId: account.id, role},
+            include: {account: {select: {id: true, name: true, email: true, avatarUrl: true}}}});
     });
-    return membership;
 }
 
-export async function removeWorkspaceMember({managerAccountId, workspaceId, accountId}) {
-    await getManagedWorkspace(managerAccountId, workspaceId);
-    const existing = await prisma.workspaceMember.findUnique({
-        where: {workspaceId_accountId: {workspaceId, accountId}},
-    });
-    if (!existing) throw authorizationError("教学空间成员不存在", "WORKSPACE_MEMBER_NOT_FOUND", 404);
-    await prisma.workspaceMember.delete({
-        where: {workspaceId_accountId: {workspaceId, accountId}},
+export function removeWorkspaceMember({managerAccountId, workspaceId, accountId}) {
+    return prisma.$transaction(async tx => {
+        await getManagedWorkspace(tx, managerAccountId, workspaceId);
+        const account = await tx.account.findUnique({
+            where: {id: accountId},
+            select: {id: true, provider: true, email: true, providerData: true, localDisabled: true},
+        });
+        if (!account) throw authorizationError("教学空间成员不存在", "WORKSPACE_MEMBER_NOT_FOUND", 404);
+        // 先把同班待认领的邀请收口，再删直接成员：撤销要留得住，重新登录不能复活。
+        const invitationEmail = await trustedInvitationEmail(tx, account);
+        if (invitationEmail) await consumePendingInvitation(tx, workspaceId, accountId, invitationEmail);
+        const removed = await tx.workspaceMember.deleteMany({where: {workspaceId, accountId}});
+        if (removed.count !== 1) throw authorizationError("教学空间成员不存在", "WORKSPACE_MEMBER_NOT_FOUND", 404);
     });
 }
 
 export async function listMyWorkspaces({accountId, termId}) {
+    const workspaceScope = {isActive: true, ...(termId ? {termId} : {term: {status: "ACTIVE"}})};
     const [account, schoolManagerMemberships, memberships, responsibilityAccess] = await Promise.all([
         prisma.account.findUnique({where: {id: accountId}, select: {provider: true}}),
         prisma.schoolMember.findMany({
             where: {accountId, role: {in: ["OWNER", "ADMIN"]}},
-            select: {schoolId: true},
+            select: {schoolId: true, role: true},
         }),
         prisma.workspaceMember.findMany({
         where: {
             accountId,
-            workspace: {
-                isActive: true,
-                ...(termId ? {termId} : {term: {status: "ACTIVE"}}),
-            },
+            workspace: workspaceScope,
         },
         orderBy: {workspace: {name: "asc"}},
         include: {workspace: {include: myWorkspaceInclude}},
@@ -97,7 +129,8 @@ export async function listMyWorkspaces({accountId, termId}) {
         getResponsibilityWorkspaceIds(accountId, {termId}),
     ]);
 
-    const managedSchoolIds = new Set(schoolManagerMemberships.map((membership) => membership.schoolId));
+    const managedSchoolIds = new Set((await authorizedSchoolMemberships(prisma, accountId, schoolManagerMemberships))
+        .filter(row => isSchoolManagementRole(row.role)).map(row => row.schoolId));
     const managedWorkspaces = managedSchoolIds.size ? await prisma.workspace.findMany({
         where: {
             isActive: true,
@@ -144,7 +177,7 @@ export async function listMyWorkspaces({accountId, termId}) {
     for (const item of managedResults) existingIds.add(item.workspace.id);
     const responsibilityIds = responsibilityAccess.readableIds.filter((id) => !existingIds.has(id));
     const responsibilityWorkspaces = responsibilityIds.length ? await prisma.workspace.findMany({
-        where: {id: {in: responsibilityIds}},
+        where: {...workspaceScope, id: {in: responsibilityIds}},
         include: myWorkspaceInclude,
         orderBy: {name: "asc"},
     }) : [];

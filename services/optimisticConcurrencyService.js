@@ -40,4 +40,8 @@ export async function updateVersionedRecord({client, model, id, expectedUpdatedA
     return client[model].findUnique({where: {id}});
 }
 
+export function assertRecordVersion(current, expected) {
+    if (expected && current.updatedAt.getTime() !== expected.getTime()) throw conflictError(current);
+}
+
 export {parseExpectedUpdatedAt};

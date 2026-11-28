@@ -37,6 +37,50 @@ export async function verifyScreenPairingDatabase(t, {fixture, request, prisma, 
     assert.equal(result.error.code,'MANAGEMENT_NOT_CONFIGURED');
     assert.equal((await prisma.classroomScreenBinding.findUnique({where:{id:f.binding.id}})).npepPairingEnabled,false);
   });
+  await t.test('Class password setup stays with the selected screen and class after a policy edit or term reassignment', async () => {
+    const f = await fixture();
+    const path = `/schools/${f.school.id}/class-management/${f.binding.id}`;
+    const settings = body => request(path, {auth:f.admin, headers:{'X-NPEP-Version':'0.16'}, body});
+    const snapshot = async () => {
+      const result = await settings();
+      assert.equal(result.status, 200, result.error?.code);
+      return result.data;
+    };
+    const edit = (s, secret) => req({expectedClassId:s.classId, expectedBindingRevision:s.bindingRevision,
+      expectedPairingRevision:s.pairingRevision, expectedRevision:s.revision, requireUnpaired:true, enabled:true, secret});
+    const initial = await snapshot();
+    const create = await settings(edit(initial, 'isolated-class-password'));
+    assert.equal(create.status, 200, create.error?.code);
+    const configured = await snapshot();
+    assert.deepEqual(create.data, configured);
+    const oldForm = edit(configured, null);
+    const closed = await request(`/schools/${f.school.id}/screen-bindings/${f.binding.id}/pairing-access`,
+      {auth:f.admin, body:req({enabled:false,expectedRevision:configured.pairingRevision})});
+    assert.equal(closed.status, 200, closed.error?.code);
+    const conflict = await settings(oldForm);
+    assert.equal(conflict.status, 409);
+    assert.equal(conflict.error.code, 'REVISION_CONFLICT');
+    assert.equal((await snapshot()).enabled, false);
+
+    const next = await prisma.workspace.create({data:{termId:f.term.id,name:'另一班',code:'TWO',type:'ADMIN_CLASS'}});
+    await prisma.classroomScreenBinding.update({where:{id:f.binding.id},data:{administrativeClassId:next.id}});
+    const moved = await snapshot();
+    assert.equal(moved.classId, next.id);
+    assert.ok(moved.bindingRevision > initial.bindingRevision);
+    // Both classes had revision zero when the original form was opened.
+    assert.equal(moved.revision, initial.revision);
+    const wrongClass = await settings(edit(initial, 'isolated-class-password'));
+    assert.equal(wrongClass.status, 409);
+    assert.equal(wrongClass.error.code, 'BINDING_CHANGED');
+    assert.deepEqual(await snapshot(), moved);
+    const existing = await activate(f);
+    const occupied = await settings(edit(moved, 'isolated-class-password'));
+    assert.equal(occupied.status, 409);
+    assert.equal(occupied.error.code, 'BINDING_OCCUPIED');
+    assert.deepEqual(await snapshot(), moved);
+    assert.equal((await request('/device/me',{auth:existing.auth})).data.deviceId, existing.deviceId);
+    assert.equal(await prisma.npepAudit.count({where:{objectId:f.binding.id,action:'CLASS_MANAGEMENT_UPDATED'}}),1);
+  });
   await t.test('Web pairing: disabled by default, isolated screen and school credentials, strict bodies', async () => {
     const f = await setup(false), other = await fixture();
     assert.equal((await f.screen()).data.enabled,false);

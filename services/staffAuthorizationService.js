@@ -1,7 +1,6 @@
 import {prisma} from "../utils/prisma.js";
-import {authorizationError} from "./academicAuthorizationService.js";
-
-const SCHOOL_MANAGEMENT_ROLES = new Set(["OWNER", "ADMIN"]);
+import {authorizationError, readAuthorizedSchoolMemberships} from "./academicAuthorizationService.js";
+import {isSchoolManagementRole} from "./schoolManagementAuthority.js";
 
 export async function getResponsibilityAccessForWorkspaces(accountId, workspaces, client = prisma) {
     const gradeIds = [...new Set(workspaces.map((item) => item.gradeId).filter(Boolean))];
@@ -77,10 +76,8 @@ export async function getResponsibilityWorkspaceIds(accountId, {
 }
 
 export async function assertCanManageTeachingWorkspaces(accountId, schoolId, workspaceIds, client = prisma) {
-    const schoolMembership = await client.schoolMember.findUnique({
-        where: {schoolId_accountId: {schoolId, accountId}},
-    });
-    if (SCHOOL_MANAGEMENT_ROLES.has(schoolMembership?.role)) return;
+    const [schoolMembership] = await readAuthorizedSchoolMemberships(accountId, schoolId, client);
+    if (isSchoolManagementRole(schoolMembership?.role)) return;
     const workspaces = await client.workspace.findMany({
         where: {id: {in: workspaceIds}, term: {schoolId}},
         include: {sourceClasses: {select: {administrativeClassId: true}}},

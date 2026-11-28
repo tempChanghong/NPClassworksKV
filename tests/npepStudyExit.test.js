@@ -7,6 +7,7 @@ import {createNpepStudyExitService} from '../services/npepStudyExitService.js';
 import express from 'express';
 import {once} from 'node:events';
 import {createNpepPhotoRouter} from '../routes/v2/npepPhotos.js';
+import {NpepError} from '../domain/npep/wire.js';
 function fixture(){
   const f=seatingFixture(),rows=new Map(),now=Date.now();f.config.effective.settings=defaultStudySettings();
   const body={requestId:randomUUID(),context:f.context,event:{eventId:randomUUID(),version:f.version,sessionId:randomUUID(),reason:'WrongPassword',
@@ -34,6 +35,27 @@ test('failure record retention uses trusted server receipt time while device clo
   const record=[...f.rows.values()][0];assert.equal(record.createdAt.getTime(),f.now);assert.equal(record.expiresAt.getTime()-f.now,30*86400000);
   f.config.effective.settings.noise.enabled=false;await assert.rejects(f.service.store(f.auth,{...f.body,event:{...f.body.event,eventId:randomUUID()}}),e=>e.code==='EXIT_NOT_ELIGIBLE');
 });
+test('a stored exit event can be confirmed after a policy edit, but a new old-policy event cannot be stored', async () => {
+  const f = fixture();
+  await f.service.store(f.auth, f.body);
+  const replay = () => f.service.store(f.auth, {...f.body, requestId: randomUUID()});
+  const newEvent = () => f.service.store(f.auth, {...f.body, event: {...f.body.event, eventId: randomUUID()}});
+  f.config.version = 'b'.repeat(64);
+  assert.equal((await replay()).state, 'Stored');
+  await assert.rejects(newEvent(), e => e.code === 'POLICY_CHANGED');
+  f.config.effective.settings.noise.enabled = false;
+  assert.equal((await replay()).eventId, f.body.event.eventId);
+  await assert.rejects(newEvent(), e => e.code === 'EXIT_NOT_ELIGIBLE');
+  await assert.rejects(f.service.store(f.auth, {...f.body, event: {...f.body.event, reason: 'Timeout'}}),
+    e => e.code === 'IDEMPOTENCY_CONFLICT');
+  f.config.scope.classId = 'another-class';
+  await assert.rejects(replay(), e => e.code === 'IDEMPOTENCY_CONFLICT');
+  f.config.scope.classId = 'one';
+  f.device.statusEpoch++;
+  await assert.rejects(replay(), e => e.code === 'SESSION_SUPERSEDED');
+  assert.equal(f.rows.size, 1);
+  assert.deepEqual(f.audits.map(a => a.action), ['STUDY_EXIT_VERIFICATION_FAILED']);
+});
 test('actual loopback exit event route is scoped, rejects secrets and protects administrator queries',async t=>{
   const f=fixture();f.base.preflightDevice=async auth=>assert.equal(auth.id,f.device.id);
   const app=express();app.use(createNpepPhotoRouter({base:f.base,study:f.study,rateLimits:false,
@@ -60,4 +82,23 @@ test('recovery incident uses a distinct audit action, remains private and does n
   assert.equal(f.rows.size,1);assert.ok(actions.includes('STUDY_PROCESS_RECOVERED'));assert.ok(!actions.includes('STUDY_EXIT_VERIFICATION_FAILED'));
   assert.equal((await f.service.list(f.claims,'school','term','one')).items[0].reason,'ProcessRecovery');
   f.setRole('TEACHER');await assert.rejects(f.service.list(f.claims,'school','term','one'),e=>e.code==='ADMIN_REQUIRED');
+});
+
+test('actual exit route preserves the server rate-limit advisory without invoking the write', async t => {
+  const f = fixture();
+  f.base.preflightDevice = async () => {};
+  f.base.rate = async () => { throw new NpepError(429, 'RATE_LIMITED', 17); };
+  const app = express();
+  app.use(createNpepPhotoRouter({base: f.base, study: f.study, options: {exitRepo: f.exitRepo}}));
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  await once(server, 'listening');
+  const res = await fetch('http://127.0.0.1:'+server.address().port+'/device/study-settings/photos/exit-events', {
+    method: 'POST', body: JSON.stringify(f.body), headers: {'X-NPEP-Version': '0.15', 'X-Request-Id': f.body.requestId,
+      Authorization: `Bearer npep1.${f.device.id}.${Buffer.alloc(32,1).toString('base64url')}`, 'Content-Type': 'application/json'}
+  });
+  assert.equal(res.status, 429);
+  assert.equal(res.headers.get('retry-after'), '17');
+  assert.equal((await res.json()).error.code, 'RATE_LIMITED');
+  assert.equal(f.rows.size, 0);
 });

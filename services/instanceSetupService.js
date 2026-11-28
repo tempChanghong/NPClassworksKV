@@ -1,5 +1,8 @@
 import bcrypt from "bcrypt";
 import {prisma} from "../utils/prisma.js";
+import {lockInitialSchoolCreation} from "./academicAuthorizationService.js";
+import {accountRequestClaims} from "../utils/accountRequestContext.js";
+import {assertManagementWriteSession, lockSchoolManagement} from "./schoolOwnerPolicy.js";
 import {generateTokenPair} from "../utils/jwt.js";
 import {
     localProviderId,
@@ -14,6 +17,8 @@ import {importLocalTeachers, publicLocalAccount} from "./localAccountService.js"
 import {importOrganization} from "./organizationAdminService.js";
 import {createClassroomScreenAccount} from "./classroomScreenService.js";
 import {importStaffConfiguration} from "./staffConfigurationImportService.js";
+import {assertDeployment, readDeployment} from "../domain/npep/deployment.js";
+import {NpepError} from "../domain/npep/wire.js";
 
 const SETUP_ID = "default";
 const SETUP_VERSION = 2;
@@ -110,7 +115,68 @@ async function loadSetupSnapshot(client = prisma) {
 }
 
 export async function getInstanceSetupStatus() {
-    const snapshot = await loadSetupSnapshot();
+    const [snapshot, [capabilities]] = await Promise.all([loadSetupSnapshot(),
+        prisma.$queryRaw`SELECT to_regclass('"TermDetailsReceipt"') IS NOT NULL AS "organizationRetirement",
+            (to_regclass('"InstanceSchoolTransfer"') IS NOT NULL AND
+                to_regclass('"SchoolManagementAuthority"') IS NOT NULL) AS "migrationExport",
+            (to_regclass('"TermPreparationReceipt"') IS NOT NULL AND
+                to_regclass('"TermDetailsReceipt"') IS NOT NULL AND
+                to_regclass('"TermActivationReceipt"') IS NOT NULL AND
+                to_regclass('"SchoolTermActivation"') IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('"TermScreenPlacement"')
+                        AND attname = 'activationRequestId' AND NOT attisdropped AND attnum > 0
+                )) AS "termManagement",
+            (to_regclass('"SchoolManagementAccountReceipt"') IS NOT NULL AND
+                to_regclass('"SchoolManagementAuthority"') IS NOT NULL) AS "managementAccounts",
+            (to_regclass('"GradeTeachingPlanReceipt"') IS NOT NULL AND to_regclass('"ClassSubjectRuleReceipt"') IS NOT NULL)
+                AS "desktopStructure",
+            (to_regclass('"SchoolTeacherAllocationReceipt"') IS NOT NULL AND to_regclass('"SchoolHomeworkSettingsReceipt"') IS NOT NULL AND
+                to_regclass('"SchoolStaffPolicyReceipt"') IS NOT NULL)
+                AS "desktopTeachers",
+            (to_regclass('"ClassroomScreenManagementReceipt"') IS NOT NULL AND
+                to_regclass('"SchoolHomeworkSettingsReceipt"') IS NOT NULL AND
+                to_regclass('"TermActivationReceipt"') IS NOT NULL AND
+                to_regclass('"SchoolTermActivation"') IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('"TermScreenPlacement"')
+                        AND attname = 'activationRequestId' AND NOT attisdropped AND attnum > 0
+                )) AS "desktopScreens",
+            (to_regclass('"NpepClassManagement"') IS NOT NULL AND to_regclass('"NpepManagementRequest"') IS NOT NULL AND
+                to_regclass('"NpepEquipmentPolicy"') IS NOT NULL AND to_regclass('"NpepEquipmentInventory"') IS NOT NULL AND
+                to_regclass('"NpepScreenPairingTicket"') IS NOT NULL AND to_regclass('"NpepDevice"') IS NOT NULL AND
+                to_regclass('"NpepDeployment"') IS NOT NULL AND to_regclass('"NpepFieldActionReceipt"') IS NOT NULL AND
+                EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('"ClassroomScreenBinding"')
+                    AND attname = 'npepPairingRevision' AND NOT attisdropped AND attnum > 0) AND
+                EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('"NpepPairing"')
+                    AND attname = 'approvalSource' AND NOT attisdropped AND attnum > 0)) AS "desktopDeviceConnections",
+            NOT EXISTS (
+                SELECT 1 FROM (VALUES
+                    ('"ClassroomScreenBinding"', ARRAY['runtimeStatus', 'npepPrepared', 'npepPairingEnabled', 'npepBindingRevision',
+                        'credentialVersion', 'webLoginCredentialVersion', 'heartbeatBindingRevision', 'heartbeatCredentialVersion']),
+                    ('"NpepDevice"', ARRAY['bindingRevision', 'credentialExpiresAt', 'lastSequence', 'lastSeenAt', 'lastReportedAt',
+                        'reportHistoryComplete', 'status', 'serverInstanceId', 'deploymentEpoch']),
+                    ('"NpepDeployment"', ARRAY['id', 'serverInstanceId', 'deploymentEpoch']),
+                    ('"School"', ARRAY['gradeLeaderMustBeHomeroom', 'gradeLeaderMustTeach', 'homeroomMustTeach']),
+                    ('"GradeLeadership"', ARRAY['gradeId', 'accountId', 'position']),
+                    ('"AdministrativeClassLeadership"', ARRAY['administrativeClassId', 'accountId', 'position']),
+                    ('"SchoolManagementAuthority"', ARRAY['schoolId', 'accountId', 'adminEpoch', 'ownerEpoch']),
+                    ('"TermActivationReceipt"', ARRAY['schoolId', 'termId', 'requestId', 'result']),
+                    ('"SchoolTermActivation"', ARRAY['schoolId', 'termId', 'requestId']),
+                    ('"TermScreenPlacement"', ARRAY['schoolId', 'bindingId', 'activationRequestId', 'targetClassId', 'targetClass', 'createdAt'])
+                ) AS required(relation, columns)
+                CROSS JOIN LATERAL unnest(required.columns) AS item(column_name)
+                WHERE NOT EXISTS (SELECT 1 FROM pg_attribute
+                    WHERE attrelid = to_regclass(required.relation) AND attname = item.column_name
+                        AND NOT attisdropped AND attnum > 0)
+            ) AS "desktopOverview"`]);
+    let desktopDeviceConnections = false;
+    if (capabilities.desktopDeviceConnections) {
+        try {
+            await assertDeployment(prisma, readDeployment());
+            desktopDeviceConnections = true;
+        } catch (error) {
+            if (!(error instanceof NpepError)) throw error;
+        }
+    }
     const checks = runtimeChecks();
     const steps = [
         {id: "runtime", title: "服务与密钥", complete: checks.every((item) => item.ok || item.severity !== "ERROR")},
@@ -127,6 +193,16 @@ export async function getInstanceSetupStatus() {
         state: snapshot.state,
         completedAt: snapshot.setup?.completedAt || null,
         legacyCompleted: snapshot.legacyCompleted,
+        supportsDesktopSetup: true,
+        supportsOrganizationRetirement: capabilities.organizationRetirement,
+        supportsSchoolMigrationExport: capabilities.migrationExport,
+        supportsDesktopTermManagement: capabilities.termManagement,
+        supportsDesktopManagementAccounts: capabilities.managementAccounts,
+        supportsDesktopStructure: capabilities.desktopStructure,
+        supportsDesktopTeacherAllocation: capabilities.desktopTeachers,
+        supportsDesktopScreenDutyHistory: capabilities.desktopScreens,
+        supportsDesktopDeviceConnections: desktopDeviceConnections,
+        supportsDesktopManagementOverview: capabilities.desktopOverview,
         canStart: !snapshot.completed && checks.filter((item) => item.severity === "ERROR").every((item) => item.ok),
         checks,
         counts: snapshot.counts,
@@ -141,7 +217,7 @@ async function requireSetupContext() {
     const membership = await prisma.schoolMember.findFirst({
         where: {role: "OWNER"},
         include: {
-            account: {select: {id: true, name: true}},
+            account: {select: {id: true, name: true, localUsername: true, provider: true}},
             school: {
                 include: {
                     subjects: {orderBy: [{sortOrder: "asc"}, {name: "asc"}]},
@@ -168,7 +244,9 @@ async function requireSetupContext() {
 
 export async function getInstanceSetupContext() {
     const {membership, school, term} = await requireSetupContext();
+    const [transfer] = await prisma.$queryRaw`SELECT "migrationId" FROM "InstanceSchoolTransfer" WHERE singleton`;
     return {
+        migrationId: transfer?.migrationId ?? null,
         owner: membership.account,
         school: {
             id: school.id,
@@ -357,6 +435,7 @@ export async function initializeInstanceCore(input) {
         value.teacherAuthMode === "SHARED_PASSWORD" ? bcrypt.hash(value.sharedPassword, 12) : null,
     ]);
     const result = await prisma.$transaction(async (tx) => {
+        await lockInitialSchoolCreation(tx);
         if (await tx.school.count()) throw setupError("实例已经存在学校", "SETUP_SCHOOL_EXISTS", 409);
         const account = existingBootstrapAccount || await tx.account.create({data: {
             provider: "school-local",
@@ -394,9 +473,10 @@ export async function initializeInstanceCore(input) {
         return {account, school, term};
     });
     const tokens = await generateTokenPair(result.account);
+    const {teacherSharedPasswordHash: _credential, ...school} = result.school;
     return {
         account: publicLocalAccount(result.account),
-        school: result.school,
+        school,
         term: result.term,
         access_token: tokens.accessToken,
         refresh_token: tokens.refreshToken,
@@ -408,6 +488,9 @@ export async function initializeInstanceCore(input) {
 export async function completeInstanceSetup() {
     const snapshot = await loadSetupSnapshot();
     if (snapshot.completed) return getInstanceSetupStatus();
+    const [transfer] = await prisma.$queryRaw`SELECT "migrationId" FROM "InstanceSchoolTransfer" WHERE singleton`;
+    if (transfer?.migrationId)
+        throw setupError("请刷新设置页面，并用迁入学校的所有者真实登录后完成初始化", "SETUP_OWNER_LOGIN_REQUIRED", 409);
     if (!snapshot.counts.owners || !snapshot.counts.activeTerms) {
         throw setupError("至少需要一位学校所有者和一个启用学期", "SETUP_CORE_INCOMPLETE", 409);
     }
@@ -418,4 +501,26 @@ export async function completeInstanceSetup() {
         create: {id: SETUP_ID, setupVersion: SETUP_VERSION, completedAt: new Date(), completedByAccountId: owner?.accountId || null},
     });
     return getInstanceSetupStatus();
+}
+
+export async function completeInstanceSetupWithOwnerLogin(accountId, schoolId) {
+    if (typeof schoolId !== "string" || !schoolId)
+        throw setupError("请核对已创建学校", "SETUP_INPUT_INVALID", 422);
+    return prisma.$transaction(async tx => {
+        await lockInitialSchoolCreation(tx);
+        const snapshot = await loadSetupSnapshot(tx);
+        if (!snapshot.setup || snapshot.counts.schools !== 1 || snapshot.counts.activeTerms !== 1)
+            throw setupError("请先完成学校及启用学期设置", "SETUP_CORE_INCOMPLETE", 409);
+        const member = await lockSchoolManagement(tx, accountId, schoolId);
+        if (member.role !== "OWNER") throw setupError("请使用该校所有者登录", "SETUP_OWNER_REQUIRED", 403);
+        await assertManagementWriteSession(tx, accountId);
+        const claims = accountRequestClaims(accountId);
+        const [proof] = await tx.$queryRaw`SELECT method,"verifiedAt" FROM "SchoolManagementLogin" WHERE
+            "sessionId"=${claims.sessionId} AND "accountId"=${accountId} AND
+            ("schoolId"=${schoolId} OR method='OAUTH') AND "verifiedAt">=${snapshot.setup.startedAt}`;
+        if (!proof) throw setupError("请在此实例重新登录该校所有者，完成真实登录验证", "SETUP_OWNER_LOGIN_REQUIRED", 409);
+        const setup = snapshot.setup.completedAt ? snapshot.setup : await tx.instanceSetup.update({where: {id: SETUP_ID},
+            data: {completedAt: new Date(), completedByAccountId: accountId}});
+        return {schoolId, state: "COMPLETED", completedAt: setup.completedAt, ownerVerifiedAt: proof.verifiedAt, method: proof.method};
+    });
 }

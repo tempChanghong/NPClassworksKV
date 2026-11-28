@@ -67,4 +67,40 @@ test('Web pairing upgrade from real legacy schema and synthetic existing rows', 
     assert.deepEqual(await prisma.npepDevice.findUnique({where:{id:f.deviceId}}),before);
     assert.equal((await request('/device/me',auth)).status,200);
   });
+  await t.test('Replacement migration fences legacy writes and preserves completed handovers through receipt retention', async () => {
+    const [{Client}, {cleanupNpep}] = await Promise.all([import('pg'), import('../services/npepMaintenanceService.js')]);
+    const db = new Client({connectionString: process.env.DATABASE_URL});
+    await db.connect();
+    try {
+      const bindingId = 'upgrade-replacement-screen';
+      const target = {screenBindingId: bindingId, expectedDeviceId: randomUUID()};
+      const successor = randomUUID();
+      const expired = days => new Date(Date.now() - days * 86400000);
+      async function row(source, state, age, snapshot, deviceId = null) {
+        return prisma.npepPairing.create({data: {
+          id: randomUUID(), schoolId: f.schoolId, screenBindingId: bindingId, ...identity,
+          installationId: randomUUID(), requestId: randomUUID(), createDigest: hash(randomUUID()),
+          userCode: randomBytes(4).toString('hex'), secretHash: hash(randomUUID()), deviceName: 'Upgrade test', appVersion: 'test',
+          approvalSource: source, state, approvalSnapshot: snapshot, expiresAt: expired(age), deviceId,
+        }});
+      }
+      const pending = await row('REPLACEMENT', 'PENDING', 0, target);
+      const invalid = {code: '23514', constraint: 'NpepPairing_replacement_target_check'};
+      await assert.rejects(db.query('UPDATE "NpepPairing" SET state=\'APPROVED\', "approvalSnapshot"=$2 WHERE id=$1',
+        [pending.id, {screenBindingId: bindingId}]), invalid);
+      await assert.rejects(db.query('UPDATE "NpepPairing" SET state=\'ACTIVATED\', "deviceId"=$2 WHERE id=$1',
+        [pending.id, successor]), invalid);
+      assert.equal((await prisma.npepPairing.findUniqueOrThrow({where: {id: pending.id}})).state, 'PENDING');
+      const completed = {...target, replacementDeviceId: successor};
+      const keep = await row('REPLACEMENT', 'ACTIVATED', 2, completed, successor);
+      const old = await row('REPLACEMENT', 'ACTIVATED', 91, completed, successor);
+      const ordinary = await row('ADMIN', 'ACTIVATED', 2, {}, successor);
+      await cleanupNpep(prisma);
+      const retained = await prisma.npepPairing.findMany({where: {id: {in: [keep.id, old.id, ordinary.id]}},
+        select: {id: true, secretHash: true}});
+      assert.deepEqual(retained, [{id: keep.id, secretHash: null}]);
+    } finally {
+      await db.end();
+    }
+  });
 });

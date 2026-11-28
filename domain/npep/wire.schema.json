@@ -316,6 +316,11 @@
     "approvePairing": {
       "type": "object",
       "properties": {
+        "expectedBindingRevision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
         "requestId": {
           "type": "string",
           "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
@@ -1629,6 +1634,16 @@
         "requestedCapabilities",
         "screenBindingId"
       ],
+      "additionalProperties": false
+    },
+    "reviewReplacement": {
+      "type": "object",
+      "properties": {
+        "requestId": {"$ref": "#/definitions/createPairing/properties/requestId"},
+        "expectedDeviceId": {"$ref": "#/definitions/createPairing/properties/requestId"},
+        "expectedBindingRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+      },
+      "required": ["requestId", "expectedDeviceId", "expectedBindingRevision"],
       "additionalProperties": false
     },
     "passwordClassPairing": {

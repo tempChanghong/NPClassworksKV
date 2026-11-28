@@ -1,17 +1,18 @@
 import {prisma} from "../utils/prisma.js";
-import {
-    normalizeAssignmentEmail,
-    validateWorkspaceAssignmentImport,
-} from "../domain/workspaceAssignmentImport.js";
+import {validateWorkspaceAssignmentImport} from "../domain/workspaceAssignmentImport.js";
 import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
 import {assertAccountSchoolScope} from "./schoolAccountPolicy.js";
+import {lockSchoolManagement} from "./schoolOwnerPolicy.js";
+import {lockTermActivation} from "./academicTermTransitionService.js";
+import {findWorkspaceEmailAccounts, lockWorkspaceEmails} from "./workspaceInvitationClaimService.js";
+export {claimWorkspaceInvitations} from "./workspaceInvitationClaimService.js";
 
-async function resolveManagedTerm({managerAccountId, schoolId, termId}) {
+async function resolveManagedTerm({managerAccountId, schoolId, termId}, client = prisma) {
     if (!schoolId) throw authorizationError("需要提供学校", "SCHOOL_REQUIRED", 400);
-    await assertSchoolManager(managerAccountId, schoolId);
+    await assertSchoolManager(managerAccountId, schoolId, client);
     const term = termId
-        ? await prisma.academicTerm.findFirst({where: {id: termId, schoolId}})
-        : await prisma.academicTerm.findFirst({
+        ? await client.academicTerm.findFirst({where: {id: termId, schoolId}})
+        : await client.academicTerm.findFirst({
             where: {schoolId, status: "ACTIVE"},
             orderBy: [{academicYear: "desc"}, {semester: "desc"}],
         });
@@ -19,22 +20,15 @@ async function resolveManagedTerm({managerAccountId, schoolId, termId}) {
     return term;
 }
 
-async function findAccountsByNormalizedEmail(emails) {
-    if (emails.length === 0) return new Map();
-    const accounts = await prisma.account.findMany({
-        where: {email: {in: emails, mode: "insensitive"}},
-        select: {id: true, email: true, name: true, avatarUrl: true, provider: true, providerId: true},
-    });
-    const result = new Map();
-    for (const account of accounts) {
-        const email = normalizeAssignmentEmail(account.email);
-        if (!result.has(email)) result.set(email, []);
-        result.get(email).push(account);
-    }
-    return result;
+export function importWorkspaceAssignments(args) {
+    if (args.dryRun || !args.schoolId) return runWorkspaceAssignmentImport(prisma, args);
+    return prisma.$transaction(async tx => {
+        await lockSchoolManagement(tx, args.managerAccountId, args.schoolId);
+        return runWorkspaceAssignmentImport(tx, args);
+    }, {timeout: 30000});
 }
 
-export async function importWorkspaceAssignments({
+async function runWorkspaceAssignmentImport(tx, {
     managerAccountId,
     schoolId,
     termId,
@@ -44,9 +38,11 @@ export async function importWorkspaceAssignments({
     const validation = validateWorkspaceAssignmentImport(document);
     if (!validation.valid) return {...validation, imported: false, dryRun};
 
-    const term = await resolveManagedTerm({managerAccountId, schoolId, termId});
+    const term = await resolveManagedTerm({managerAccountId, schoolId, termId}, tx);
+    if (term.status === "ARCHIVED") throw authorizationError(
+        "归档学期的批量访问请从 Console「批量更正」核对指定教师和班级后办理。", "ARCHIVED_TEACHER_ACCESS_REVIEW_REQUIRED", 428);
     const codes = [...new Set(validation.normalized.assignments.flatMap((item) => item.workspaceCodes))];
-    const workspaces = await prisma.workspace.findMany({
+    const workspaces = await tx.workspace.findMany({
         where: {termId: term.id, code: {in: codes}, isActive: true},
         select: {id: true, code: true, name: true, type: true},
     });
@@ -70,7 +66,8 @@ export async function importWorkspaceAssignments({
     }
 
     const emails = [...new Set(validation.normalized.assignments.map((item) => item.email))];
-    const accountsByEmail = await findAccountsByNormalizedEmail(emails);
+    if (!dryRun) await lockWorkspaceEmails(tx, emails);
+    const accountsByEmail = await findWorkspaceEmailAccounts(tx, emails);
     const ambiguousEmails = [...accountsByEmail]
         .filter(([, accounts]) => accounts.length > 1)
         .map(([email]) => email);
@@ -100,7 +97,10 @@ export async function importWorkspaceAssignments({
     };
     if (dryRun) return preview;
 
-    const counters = await prisma.$transaction(async (tx) => {
+    const counters = await applyWorkspaceAssignments();
+    return {...preview, imported: true, dryRun: false, result: counters};
+
+    async function applyWorkspaceAssignments() {
         for (const accounts of accountsByEmail.values()) {
             for (const account of accounts) await assertAccountSchoolScope(account, schoolId, tx);
         }
@@ -144,40 +144,7 @@ export async function importWorkspaceAssignments({
             }
         }
         return {memberships, invitations};
-    }, {timeout: 30000});
-
-    return {
-        ...preview,
-        imported: true,
-        dryRun: false,
-        result: counters,
-    };
-}
-
-export async function claimWorkspaceInvitations({accountId, email}) {
-    const normalizedEmail = normalizeAssignmentEmail(email);
-    if (!normalizedEmail) return {claimed: 0};
-    const invitations = await prisma.workspaceMemberInvite.findMany({
-        where: {normalizedEmail, claimedAt: null},
-    });
-    if (invitations.length === 0) return {claimed: 0};
-
-    await prisma.$transaction(async (tx) => {
-        for (const invitation of invitations) {
-            await tx.workspaceMember.upsert({
-                where: {
-                    workspaceId_accountId: {workspaceId: invitation.workspaceId, accountId},
-                },
-                update: {role: invitation.role},
-                create: {workspaceId: invitation.workspaceId, accountId, role: invitation.role},
-            });
-            await tx.workspaceMemberInvite.update({
-                where: {id: invitation.id},
-                data: {claimedAt: new Date(), claimedByAccountId: accountId},
-            });
-        }
-    });
-    return {claimed: invitations.length};
+    }
 }
 
 export async function listWorkspaceAssignments({managerAccountId, schoolId, termId}) {
@@ -201,14 +168,30 @@ export async function listWorkspaceAssignments({managerAccountId, schoolId, term
     return {term: {id: term.id, name: term.name, status: term.status}, workspaces};
 }
 
-export async function removeWorkspaceInvitation({managerAccountId, workspaceId, invitationId}) {
-    const invitation = await prisma.workspaceMemberInvite.findFirst({
-        where: {id: invitationId, workspaceId, claimedAt: null},
-        include: {workspace: {include: {term: {select: {schoolId: true}}}}},
+export function removeWorkspaceInvitation({managerAccountId, workspaceId, invitationId, archive = null, actorToken = null}) {
+    const missing = () => authorizationError("待认领教师分配不存在", "WORKSPACE_INVITATION_NOT_FOUND", 404);
+    return prisma.$transaction(async tx => {
+        if (archive) {
+            await lockTermActivation(tx, managerAccountId, archive.schoolId, actorToken);
+            const term = await tx.academicTerm.findFirst({where: {schoolId: archive.schoolId, id: archive.termId},
+                select: {status: true, updatedAt: true}});
+            if (term?.status !== "ARCHIVED" || term.updatedAt.toISOString() !== archive.termUpdatedAt)
+                throw authorizationError("归档学期状态或版本已变化，请重新核对。", "ARCHIVED_INVITATION_TERM_CHANGED", 409);
+            const invitation = await tx.workspaceMemberInvite.findFirst({where: {id: invitationId, workspaceId,
+                workspace: {termId: archive.termId, gradeId: archive.gradeId, isActive: true, type: {in: ["ADMIN_CLASS", "COURSE_GROUP"]}}},
+                select: {claimedAt: true, updatedAt: true, normalizedEmail: true, role: true}});
+            if (!invitation) throw missing();
+            if (invitation.claimedAt)
+                throw authorizationError("邀请已被认领，直接成员权限需要另行核对。", "ARCHIVED_INVITATION_CLAIMED", 409);
+            if (invitation.updatedAt.toISOString() !== archive.invitationUpdatedAt ||
+                invitation.normalizedEmail !== archive.normalizedEmail || invitation.role !== archive.role)
+                throw authorizationError("邀请已变化，请核对最新邮箱和角色。", "ARCHIVED_INVITATION_CHANGED", 409);
+        } else {
+            const workspace = await tx.workspace.findUnique({where: {id: workspaceId}, select: {term: {select: {schoolId: true}}}});
+            if (!workspace) throw missing();
+            await lockSchoolManagement(tx, managerAccountId, workspace.term.schoolId);
+        }
+        const removed = await tx.workspaceMemberInvite.deleteMany({where: {id: invitationId, workspaceId, claimedAt: null}});
+        if (removed.count !== 1) throw missing();
     });
-    if (!invitation) {
-        throw authorizationError("待认领教师分配不存在", "WORKSPACE_INVITATION_NOT_FOUND", 404);
-    }
-    await assertSchoolManager(managerAccountId, invitation.workspace.term.schoolId);
-    await prisma.workspaceMemberInvite.delete({where: {id: invitation.id}});
 }
