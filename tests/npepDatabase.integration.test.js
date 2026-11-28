@@ -647,7 +647,7 @@ test('N1 real HTTP/PostgreSQL pairing, lifecycle fencing and recovery gate', {sk
     // Include every foreign-key child when replacing the device table in this isolated restore.
     const backup = pgTool('pg_dump', ['-Fc', ...['NpepDevice','NpepDeployment','NpepNotificationSnapshot',
       'NpepNotificationExposure','NpepNotificationReceipt','NpepNoiseDevice','NpepNoiseScheduleDevice',
-      'NpepSeatingReceipt','NpepStudyDevice'].flatMap(table => ['-t', `public."${table}"`])]);
+      'NpepSeatingReceipt','NpepStudyDevice','NpepManagedUninstallGrant'].flatMap(table => ['-t', `public."${table}"`])]);
     assert.equal(backup.status, 0, 'isolated pg_dump must succeed');
     const closed = await closeBeforeRestore(gateFile);
     assert.equal((await request('/device/me', {auth: d.auth})).status, 503);
