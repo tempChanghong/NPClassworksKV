@@ -34,7 +34,7 @@ if (process.env.AXIOM_TOKEN && process.env.AXIOM_DATASET) {
         // Adding auto-instrumentations to automatically collect trace data
         instrumentations: [getNodeAutoInstrumentations({
             '@opentelemetry/instrumentation-http': {
-                ignoreIncomingRequestHook: request => /^\/api\/v2\/npep(?:\/|\?|$)/.test(request.url || ''),
+                ignoreIncomingRequestHook: request => /^\/api\/v2\/(?:npep|ops)(?:\/|\?|$)/i.test(request.url || ''),
             },
         })],
     });

@@ -36,4 +36,5 @@ EOF
 
 systemctl daemon-reload
 systemctl enable --now npclassworks-backup.timer
+bash "$DEPLOY_DIR/record-backup-status.sh" OBSERVED || echo "定时器已启用，无法记录首次观测时间，请检查 backup-status 目录和 flock" >&2
 systemctl list-timers npclassworks-backup.timer --no-pager

@@ -4,6 +4,7 @@ import {fail} from '../domain/npep/wire.js';
 
 export const studySettingsRepository = {
   catalog: noiseScheduleRepository.catalog,
+  legacyNoisePolicies: noiseScheduleRepository.policies,
   async settings(tx, schoolId, termId) {
     return tx.$queryRaw`SELECT "targetType", "targetId", revision, policy, "updatedAt" FROM "NpepStudySetting"
       WHERE "schoolId"=${schoolId} AND "termId"=${termId}`;
@@ -19,6 +20,7 @@ export const studySettingsRepository = {
       ON CONFLICT ("schoolId","termId","targetType","targetId") DO UPDATE SET revision=EXCLUDED.revision,policy=EXCLUDED.policy,"updatedBy"=EXCLUDED."updatedBy","updatedAt"=EXCLUDED."updatedAt"`;
     await tx.$executeRaw`INSERT INTO "NpepStudySettingRequest" ("schoolId","requestId","actorId",digest,result)
       VALUES (${schoolId},${body.requestId}::uuid,${actorId},${digest},${JSON.stringify(result)}::jsonb)`;
+    if (body.displayEdit) return;
     // Shortening affects existing photographs; extending a policy never extends old expiry.
     // Resolve every class, including inherited grades beyond the 50-row preview.
     await tx.$executeRaw`WITH effective AS (
@@ -46,15 +48,17 @@ export const studySettingsRepository = {
       term: {schoolId, status: 'ACTIVE'}}, include: {subjectRules: true}});
     if (classes.length !== ids.length) fail(409, 'STUDY_SOURCE_UNAVAILABLE');
     const walkingSubjects = [...new Set(classes.flatMap(c => c.subjectRules.filter(rule => rule.deliveryMode === 'COURSE_GROUP').map(rule => rule.subjectId)))];
+    const gradeIds = [...new Set(classes.map(c => c.gradeId))];
     const courses = walkingSubjects.length ? await tx.workspace.findMany({where: {termId, type: 'COURSE_GROUP', isActive: true,
-      gradeId: {in: [...new Set(classes.map(c => c.gradeId).filter(Boolean))]}, subjectId: {in: walkingSubjects},
+      OR: [{gradeId: {in: gradeIds.filter(Boolean)}}, ...(gradeIds.includes(null) ? [{gradeId: null}] : [])],
+      subjectId: {in: walkingSubjects}, subject: {schoolId},
       sourceClasses: {some: {administrativeClassId: {in: ids}}}},
       include: {sourceClasses: true, subject: {select: {name: true}}}, orderBy: {name: 'asc'}}) : [];
     const groups = new Map();
     for (const c of classes) {
       const sources = [c, ...courses.filter(course => isClassroomScreenWorkspaceAllowed({administrativeClass: c}, course))];
       for (const workspace of sources) {
-        const found = groups.get(workspace.id) || {id: workspace.id, name: workspace.name, type: workspace.type,
+        const found = groups.get(workspace.id) || {id: workspace.id, name: workspace.name, code: workspace.code, type: workspace.type,
           subjectName: workspace.subject?.name || null, sourceClassIds: []};
         found.sourceClassIds.push(c.id);
         groups.set(workspace.id, found);

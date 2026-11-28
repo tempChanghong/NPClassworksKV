@@ -17,4 +17,4 @@
 
 本地迁移：`node --env-file=deploy/.env.debug node_modules/prisma/build/index.js migrate deploy`。不要重新运行调试数据初始化来代替迁移。本次已应用到本机 `classworks_debug`，没有触碰生产环境。
 
-统一测试位于相邻 NPEduTools 仓库 `scripts/test-npep-noise.ps1 -Browser -Database`；原生 PostgreSQL 测试使用临时集群、模拟音频，结束清理。完整任务卡：`NPEduTools/docs/npep/N4.2-NOISE-TAKEOVER.md`。代码未推送或部署。
+统一测试位于相邻 NPEduTools 仓库 `scripts/test-npep-noise.ps1 -Browser -Database`；原生 PostgreSQL 测试使用临时集群、模拟音频，结束清理。完整任务卡：`NPEduTools/docs/archive/npep/N4.2-NOISE-TAKEOVER.md`。代码未推送或部署。

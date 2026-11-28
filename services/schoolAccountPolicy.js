@@ -6,6 +6,19 @@ export function isSchoolLocalAccount(account, school) {
         && typeof account.providerId === "string" && account.providerId.startsWith(`${school.code}:`);
 }
 
+export function schoolAccountDirectoryScope(schoolId, schoolCode) {
+    return {
+        OR: [
+            {provider: "school-local", providerId: {startsWith: `${schoolCode}:`}},
+            {schoolMemberships: {some: {schoolId}}},
+            {workspaceMemberships: {some: {workspace: {term: {schoolId}}}}},
+            {teachingAssignments: {some: {workspace: {term: {schoolId}}}}},
+            {administrativeClassLeaderships: {some: {administrativeClass: {term: {schoolId}}}}},
+            {gradeLeaderships: {some: {grade: {term: {schoolId}}}}},
+        ],
+    };
+}
+
 // Federated accounts can belong to multiple schools; local credentials cannot.
 export async function assertAccountSchoolScope(account, schoolId, client = prisma) {
     if (account.provider !== "school-local") return;

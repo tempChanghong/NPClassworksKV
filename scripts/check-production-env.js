@@ -14,7 +14,7 @@ if (!fs.existsSync(envPath)) {
 
 const parsed = dotenv.parse(fs.readFileSync(envPath));
 const domain = parsed.CLASSWORKS_DOMAIN || "cs.newfires.top";
-const frontendUrl = `https://${domain}`;
+const frontendUrl = parsed.FRONTEND_URL || `https://${domain}`;
 const backendUrl = parsed.VITE_DEFAULT_KV_SERVER || frontendUrl;
 const environment = {
     ...parsed,
@@ -62,4 +62,4 @@ if ((parsed.REFRESH_TOKEN_EXPIRES_IN || "180d") !== "180d") {
     console.warn(`提示：当前 REFRESH_TOKEN_EXPIRES_IN=${parsed.REFRESH_TOKEN_EXPIRES_IN}；NPClassworks 推荐教师会话使用 180d。`);
 }
 
-console.log(`生产环境检查通过：https://${domain}`);
+console.log(`生产环境检查通过：${frontendUrl}`);

@@ -27,9 +27,12 @@ test("managed roster preserves identities/history, rejects cross-school and seri
         const request = (url, options = {}) => fetch(origin + url, {headers, signal: AbortSignal.timeout(10000), ...options});
         assert.equal((await request(path, {headers: {}})).status, 401);
         const initial = await service.getManagedClassRoster(args);
-        assert.deepEqual((await (await request(path)).json()).data, initial);
+        const firstRead = await request(path);
+        assert.match(firstRead.headers.get("cache-control"), /no-store/);
+        assert.match(firstRead.headers.get("vary"), /Authorization/i);
+        assert.deepEqual((await firstRead.json()).data, initial);
         await assert.rejects(service.replaceClassRoster({...args, students: []}), {code: "CLASS_ROSTER_VERSION_REQUIRED"});
-        const savedResponse = await request(path, {method: "PUT", body: JSON.stringify({students: [{name: "张三", studentNumber: "01"}, {name: "李四", studentNumber: "02"}], expectedRevision: initial.revision})});
+        const savedResponse = await request(path, {method: "PUT", body: JSON.stringify({students: [{name: "张三", studentNumber: "01"}, {name: "李四", studentNumber: "02"}], expectedRevision: initial.revision, requireActiveTerm: true})});
         assert.equal(savedResponse.status, 200);
         const first = (await savedResponse.json()).data.students;
         const screenResponse = await request("/api/v2/classroom-screens/students", {headers: {"X-Classworks-Screen-Token": suffix}});
@@ -61,6 +64,11 @@ test("managed roster preserves identities/history, rejects cross-school and seri
         await assert.rejects(service.getManagedClassRoster({...args, schoolId: "another-school"}), {code: "SCHOOL_ADMIN_REQUIRED"});
         await assert.rejects(service.replaceClassRoster({...args, administrativeClassId: "another-class", students: [], expectedRevision: current.revision}), {code: "CLASS_ROSTER_CLASS_INVALID"});
         await assert.rejects(service.replaceClassRoster({...args, students: [{id: "foreign-student", name: "越界"}], expectedRevision: current.revision}), {code: "CLASS_ROSTER_STUDENT_INVALID"});
+        await prisma.academicTerm.update({where: {id: term.id}, data: {status: "ARCHIVED"}});
+        const afterSwitch = await request(path, {method: "PUT", body: JSON.stringify({students: [], expectedRevision: current.revision, requireActiveTerm: true})});
+        assert.equal(afterSwitch.status, 409);
+        assert.equal((await afterSwitch.json()).code, "CLASS_ROSTER_TERM_CHANGED");
+        assert.equal((await service.getManagedClassRoster(args)).revision, current.revision);
         await prisma.schoolMember.update({where: {schoolId_accountId: {schoolId: school.id, accountId: account.id}}, data: {role: "VIEWER"}});
         assert.equal((await request(path)).status, 403);
         await assert.rejects(service.replaceClassRoster({...args, students: [], expectedRevision: current.revision}), {code: "SCHOOL_ADMIN_REQUIRED"});

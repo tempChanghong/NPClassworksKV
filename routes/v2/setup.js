@@ -2,9 +2,11 @@ import {Router, raw} from "express";
 import {readFileSync} from "node:fs";
 import errors from "../../utils/errors.js";
 import {localAuthLimiter} from "../../middleware/rateLimiter.js";
+import {jwtAuth} from "../../middleware/jwt-auth.js";
 import {createSetupToken, setupKeyMatches, setupTokenAuth} from "../../utils/setupToken.js";
 import {
     completeInstanceSetup,
+    completeInstanceSetupWithOwnerLogin,
     createInstanceSetupScreen,
     getInstanceSetupContext,
     getInstanceSetupStatus,
@@ -15,6 +17,7 @@ import {
     verifyInstanceSetupLogin,
 } from "../../services/instanceSetupService.js";
 import {
+    getSchoolMigrationReceipt,
     importSchoolMigrationPackage,
     MAX_PACKAGE_BYTES,
     previewSchoolMigrationImport,
@@ -36,6 +39,14 @@ const migrationUpload = raw({
     limit: MAX_PACKAGE_BYTES,
 });
 
+function migrationPassphrase(req) {
+    const encoded = req.get("X-NPClassworks-Migration-Passphrase-B64");
+    if (encoded === undefined) return req.get("X-NPClassworks-Migration-Passphrase");
+    if (!/^[A-Za-z0-9_-]{1,1400}$/.test(encoded)) return "";
+    try { return new TextDecoder("utf-8", {fatal: true}).decode(Buffer.from(encoded, "base64url")); }
+    catch { return ""; }
+}
+
 function bulkImportTimeout(req, res, next) {
     req.setTimeout(BULK_IMPORT_TIMEOUT_MS);
     res.setTimeout(BULK_IMPORT_TIMEOUT_MS);
@@ -43,6 +54,7 @@ function bulkImportTimeout(req, res, next) {
 }
 
 router.get("/status", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "no-store");
     return res.json(errors.createSuccessResponse(await getInstanceSetupStatus()));
 }));
 
@@ -75,22 +87,40 @@ router.get("/staff-configuration/template", setupTokenAuth, (req, res) => {
 });
 
 router.post("/migration/preview", localAuthLimiter, setupTokenAuth, bulkImportTimeout, migrationUpload, errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
     const result = await previewSchoolMigrationImport({
         packageBuffer: req.body,
-        passphrase: req.get("X-NPClassworks-Migration-Passphrase"),
+        passphrase: migrationPassphrase(req),
+        setupNonce: res.locals.setupSession.nonce,
     });
     return res.json(errors.createSuccessResponse(result, "迁移包预检通过"));
 }));
 
 router.post("/migration/import", localAuthLimiter, setupTokenAuth, bulkImportTimeout, migrationUpload, errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
     const result = await importSchoolMigrationPackage({
         packageBuffer: req.body,
-        passphrase: req.get("X-NPClassworks-Migration-Passphrase"),
+        passphrase: migrationPassphrase(req),
+        setupNonce: res.locals.setupSession.nonce,
+        previewToken: req.get("X-NPClassworks-Migration-Preview"),
     });
     return res.status(201).json(errors.createSuccessResponse(result, "学校数据迁移完成"));
 }));
 
+router.get("/migration/receipts/:migrationId", setupTokenAuth, errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    return res.json(errors.createSuccessResponse(await getSchoolMigrationReceipt(req.params.migrationId)));
+}));
+
+router.post("/desktop-complete", setupTokenAuth, jwtAuth, errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    return res.json(errors.createSuccessResponse(await completeInstanceSetupWithOwnerLogin(
+        res.locals.account.id, req.body?.schoolId,
+    )));
+}));
+
 router.post("/organization/import", setupTokenAuth, errors.catchAsync(async (req, res) => {
+    res.locals.auditMetadata = {};
     const dryRun = req.query.dryRun === "true" || req.body?.dryRun === true;
     const result = await importInstanceSetupOrganization(req.body?.organization || req.body, dryRun);
     if (!result.valid) {

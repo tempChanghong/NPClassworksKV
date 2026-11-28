@@ -2,7 +2,7 @@
 
 日期：2026-09-25。状态：**设计草案，未接入运行路由、未生成迁移、未部署**。
 
-依据：`D:/CodeProjects/NPEduTools/docs/npep/NPEP-N3-RUNTIME-CONTROL-PLAN.md` v1.0；本轮读取 KV HEAD `ebcdc74c4cd862a3fbca39b23225fdfd88e89576` 的实际实现。前端现有三项未提交 N2 变更保持原样。当前没有运行 Windows 操作或访问生产设备。
+依据：`D:/CodeProjects/NPEduTools/docs/archive/npep/NPEP-N3-RUNTIME-CONTROL-PLAN.md` v1.0；本轮读取 KV HEAD `ebcdc74c4cd862a3fbca39b23225fdfd88e89576` 的实际实现。前端现有三项未提交 N2 变更保持原样。当前没有运行 Windows 操作或访问生产设备。
 
 ## 1. 审阅结论与冻结程度
 

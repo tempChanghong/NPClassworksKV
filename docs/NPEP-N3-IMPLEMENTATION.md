@@ -10,4 +10,4 @@
 
 本仓测试：`node --test tests/npepRuntime.test.js`；最新真实隔离 HTTP／PostgreSQL／.NET：`pnpm test:npep:native`。后者自动使用已安装的 PostgreSQL 工具创建临时集群，不调用 Docker，不访问 `classworks_debug`，并编译同级 NPEduTools 的验收程序。OS 动作由验收程序模拟；20 项实际数据库／HTTP 测试通过。首次运行需先还原三个仓库依赖。
 
-跨仓统一入口在 NPEduTools：`./scripts/test-npep-n3.ps1 -Database`。完整实现、测试证据和现场边界见同级仓库 `NPEduTools/docs/npep/NPEP-N3-WEB-DELIVERY-20260926.md`。部署需正常执行迁移，不得仅更新路由文件。
+跨仓统一入口在 NPEduTools：`./scripts/test-npep-n3.ps1 -Database`。完整实现、测试证据和现场边界见同级仓库 `NPEduTools/docs/archive/npep/NPEP-N3-WEB-DELIVERY-20260926.md`。部署需正常执行迁移，不得仅更新路由文件。

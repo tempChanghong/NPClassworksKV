@@ -13,12 +13,13 @@ function enabled() {
 const body = extra => ({requestId: randomUUID(), termId: 'term', targetType: 'GRADE', targetId: 'grade',
   expectedRevision: 0, policy: enabled(), ...extra});
 function fixture() {
-  const rows = [], requests = new Map(), audit = [];
+  const rows = [], legacyNoise = [], requests = new Map(), audit = [];
   const catalog = {termId:'term', terms:[{id:'term',name:'本学期'}], grades:[{id:'grade',name:'高二'}],
     classes:[{id:'one',name:'一班',gradeId:'grade',pairedDevices:1},{id:'two',name:'二班',gradeId:'grade',pairedDevices:0}]};
   const repo = {catalog: async (_tx, school, term) => {
     assert.equal(school, 'school'); assert.equal(term, 'term'); return structuredClone(catalog);
-  }, settings: async () => structuredClone(rows), request: async (_tx,_school,id) => requests.get(id),
+  }, settings: async () => structuredClone(rows), legacyNoisePolicies: async () => structuredClone(legacyNoise),
+  request: async (_tx,_school,id) => requests.get(id),
   homeworkSources: async (_tx,_school,_term,ids) => ids.flatMap(id => [{id,name:id,type:'ADMIN_CLASS',sourceClassIds:[id]},
     {id:'walk-'+id,name:'物理走班 '+id,type:'COURSE_GROUP',subjectName:'物理',sourceClassIds:[id]}]),
   save: async (_tx,_school,actorId,request,result,fingerprint) => {
@@ -28,12 +29,28 @@ function fixture() {
     requests.set(request.requestId,{actorId,digest:fingerprint,result:structuredClone(result)});
   }};
   const base = {withScheduleAdmin: async (claims, school, work) => { assert.equal(claims.accountId,'admin'); return work({npepAudit:{create:async row=>audit.push(row)}},{}); }};
-  return {service:createNpepStudySettingsService(base,repo),claims:{accountId:'admin'},rows,requests,audit,catalog};
+  return {service:createNpepStudySettingsService(base,repo),claims:{accountId:'admin'},rows,legacyNoise,requests,audit,catalog};
 }
 async function prepared(f, request) {
   const result = await f.service.preview(f.claims,'school',request);
   return {...request,expectedPreviewFingerprint:result.previewFingerprint};
 }
+
+test('a first class study publish detects a concurrent change to the legacy schedule it would replace', async () => {
+  const f = fixture();
+  const request = body({targetType: 'CLASS', targetId: 'one'});
+  const preview = await prepared(f, request);
+  const policy = {mode: 'Override', rules: [{days: [1], start: '19:00', end: '20:00'}]};
+  f.legacyNoise.push({targetType: 'CLASS', targetId: 'two', policy});
+  assert.equal((await prepared(f, request)).expectedPreviewFingerprint, preview.expectedPreviewFingerprint);
+  f.legacyNoise.push({targetType: 'GRADE', targetId: 'grade', policy});
+  await assert.rejects(f.service.save(f.claims, 'school', preview), {code: 'STUDY_PREVIEW_CHANGED'});
+  assert.equal(f.rows.length, 0);
+  assert.equal(f.audit.length, 0);
+  // The existing full editor may still deliberately migrate a reviewed legacy schedule.
+  await f.service.save(f.claims, 'school', await prepared(f, request));
+  assert.equal(f.audit.length, 1);
+});
 
 test('estimated thresholds have explicit acoustic units without changing legacy digital values', async () => {
   const p=enabled();p.settings.noise.redLineDbfs=-35;p.settings.noise.mediumLineDbfs=-45;
@@ -153,6 +170,24 @@ test('save/read is versioned, idempotent, audited, and rejects a changed preview
   const p=enabled(); p.settings.homework.sourceMode='SelectedClasses'; p.settings.homework.sourceClassIds=['foreign'];
   await assert.rejects(f.service.preview(f.claims,'school',body({expectedRevision:1,policy:p})),{code:'STUDY_SOURCE_UNAVAILABLE'});
   await assert.rejects(f.service.preview(f.claims,'school',body({targetId:'foreign'})),{code:'NOT_FOUND'});
+});
+
+test('inactive homework preserves an unchanged retired source but rejects enabling it or adding an unknown source', async () => {
+  const f = fixture(), policy = enabled();
+  Object.assign(policy.settings.homework, {enabled: false, sourceMode: 'SelectedClasses', sourceClassIds: ['retired']});
+  f.rows.push({targetType: 'CLASS', targetId: 'one', revision: 4, policy: structuredClone(policy)});
+  policy.settings.schedule.rules[0].start = '19:25';
+  const input = body({targetType: 'CLASS', targetId: 'one', expectedRevision: 4, policy});
+  await f.service.save(f.claims, 'school', await prepared(f, input));
+  assert.equal(f.rows[0].policy.settings.schedule.rules[0].start, '19:25');
+  assert.deepEqual(f.rows[0].policy.settings.homework.sourceClassIds, ['retired']);
+
+  const enabledAgain = structuredClone(policy);
+  enabledAgain.settings.homework.enabled = true;
+  await assert.rejects(f.service.preview(f.claims, 'school', {...input, expectedRevision: 5, policy: enabledAgain}), {code: 'STUDY_SOURCE_UNAVAILABLE'});
+  const unknown = structuredClone(policy);
+  unknown.settings.homework.sourceClassIds = ['new-foreign'];
+  await assert.rejects(f.service.preview(f.claims, 'school', {...input, expectedRevision: 5, policy: unknown}), {code: 'STUDY_SOURCE_UNAVAILABLE'});
 });
 
 test('source repository includes every related same-subject walk group, excludes unrelated groups and deduplicates shared sources', async () => {

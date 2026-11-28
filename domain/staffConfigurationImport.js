@@ -123,10 +123,10 @@ export function validateStaffConfigurationImport(input, teacherAuthMode) {
         }
 
         if (!teachingAssignments.length) {
-            warnings.push({path: `${path}.teachingAssignments`, code: "TEACHER_WITHOUT_ASSIGNMENT", message: `${name || username || `第${teacherIndex + 1}名教师`}没有任课关系`});
+            warnings.push({path: `${path}.teachingAssignments`, code: "TEACHER_WITHOUT_ASSIGNMENT", message: `文件中未列出${name || username || `第${teacherIndex + 1}名教师`}的任课`});
         }
         if (gradeLeaderships.length && !classLeaderships.length) {
-            warnings.push({path: `${path}.responsibilities`, code: "GRADE_LEADER_WITHOUT_HOMEROOM", message: `${name || username}是年级组长但没有班主任职责`});
+            warnings.push({path: `${path}.responsibilities`, code: "GRADE_LEADER_WITHOUT_HOMEROOM", message: `文件为${name || username}列出了年级岗位，未列出班级岗位`});
         }
         return {username, name, credential: {mode: credentialMode, pin}, teachingAssignments, responsibilities: {gradeLeaderships, classLeaderships}};
     });
@@ -134,9 +134,14 @@ export function validateStaffConfigurationImport(input, teacherAuthMode) {
     for (const username of duplicateKeys(teachers, (teacher) => teacher.username)) {
         errors.push({path: "teachers", code: "DUPLICATE_TEACHER", message: `教师短账号重复：${username}`});
     }
-    for (const pin of duplicateKeys(teachers.filter((teacher) => teacher.credential.mode === "FIXED_PIN"), (teacher) => teacher.credential.pin)) {
-        errors.push({path: "teachers", code: "DUPLICATE_FIXED_PIN", message: `固定 PIN 重复：${pin}`});
-    }
+    const fixedPins = new Map();
+    teachers.forEach((teacher, index) => {
+        if (teacher.credential.mode !== "FIXED_PIN" || !teacher.credential.pin) return;
+        const first = fixedPins.get(teacher.credential.pin);
+        if (first === undefined) fixedPins.set(teacher.credential.pin, index);
+        else errors.push({path: `teachers[${index}].credential`, code: "DUPLICATE_FIXED_PIN",
+            message: `第 ${first + 1} 行和第 ${index + 1} 行使用了相同的固定 PIN，请分别设置。`});
+    });
 
     const summary = {
         teachers: teachers.length,

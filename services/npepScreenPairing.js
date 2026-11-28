@@ -26,6 +26,31 @@ export function createScreenPairing({transaction, schoolLock, administrator, bin
   const createdPair = pair => ({pairingId: pair.id, userCode: pair.userCode, state: 'PENDING', expiresAt: pair.expiresAt.toISOString(), pollAfterSeconds: 5});
   return {
     ...createPairingBatch({transaction, schoolLock, administrator, audit}),
+    connectionCatalog: (claims, schoolId) => transaction(async (tx, config) => {
+      await schoolLock(tx, schoolId);
+      await administrator(tx, claims, schoolId);
+      const term = await tx.academicTerm.findFirst({where: {schoolId, status: 'ACTIVE'}, select: {id: true, name: true}});
+      if (!term) return {schoolId, term: null, grades: [], screens: []};
+      const [grades, screens, devices] = await Promise.all([
+        tx.grade.findMany({where: {termId: term.id}, orderBy: [{sortOrder: 'asc'}, {id: 'asc'}], select: {id: true, name: true}}),
+        tx.classroomScreenBinding.findMany({where: {schoolId, isActive: true,
+          administrativeClass: {termId: term.id, type: 'ADMIN_CLASS', isActive: true}},
+        select: {id: true, name: true, administrativeClassId: true, npepBindingRevision: true,
+          administrativeClass: {select: {name: true, code: true, gradeId: true}}}, orderBy: {id: 'asc'}}),
+        tx.npepDevice.findMany({where: {schoolId, ...config, state: 'ACTIVE', credentialExpiresAt: {gt: new Date()}},
+          select: {id: true, deviceName: true, screenBindingId: true, administrativeClassId: true, bindingRevision: true}}),
+      ]);
+      const byScreen = new Map(devices.map(device => [device.screenBindingId, device]));
+      return {schoolId, term, grades, screens: screens.map(screen => {
+        const device = byScreen.get(screen.id);
+        const current = device?.bindingRevision === screen.npepBindingRevision &&
+          device.administrativeClassId === screen.administrativeClassId;
+        return {id: screen.id, name: screen.name, classId: screen.administrativeClassId,
+          className: screen.administrativeClass.name, classCode: screen.administrativeClass.code,
+          gradeId: screen.administrativeClass.gradeId, bindingRevision: screen.npepBindingRevision,
+          device: current ? {id: device.id, name: device.deviceName} : null};
+      })};
+    }),
     pairingAccess: (claims, schoolId) => transaction(async tx => {
       await schoolLock(tx, schoolId); await administrator(tx, claims, schoolId);
       const items = await tx.classroomScreenBinding.findMany({where: {schoolId}, select: {id: true, npepPairingEnabled: true, npepPairingRevision: true}});

@@ -54,6 +54,12 @@ export async function verifyPairingBatchDatabase(t, {fixture, request, prisma, r
     const beforeSetting = await f.preview();
     await prisma.classroomScreenBinding.update({where:{id:b.id},data:{npepPairingEnabled:true,npepPairingRevision:{increment:1}}});
     assert.equal((await f.apply(beforeSetting)).status,409);
+    const beforeRotation = await f.preview();
+    const credential = await schoolManagementRepository.credential(prisma, f.school.id, f.workspace.id);
+    await schoolManagementRepository.saveCredential(prisma, f.school.id, f.workspace.id,
+      {...credential, revision: credential.revision + 1, verifier: managementVerifier('replacement-isolated-credential')});
+    assert.equal((await f.apply(beforeRotation)).error.code, 'PREAUTHORIZATION_CHANGED');
+    assert.equal((await prisma.classroomScreenBinding.findUnique({where:{id:f.binding.id}})).npepPairingEnabled, false);
     const fresh = await f.preview();
     const results = await Promise.all([f.apply(fresh),f.apply(fresh)]);
     assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);

@@ -135,7 +135,7 @@ export function verifyRefreshToken(token) {
 /**
  * 生成令牌对（访问令牌 + 刷新令牌）
  */
-export async function generateTokenPair(account) {
+export function prepareTokenPair(account) {
     const sessionId = crypto.randomUUID();
     const accessToken = generateAccessToken(account, sessionId);
     const refreshToken = generateRefreshToken(account, sessionId);
@@ -145,23 +145,20 @@ export async function generateTokenPair(account) {
     const expiresInMs = parseExpirationToMs(REFRESH_TOKEN_EXPIRES_IN);
     refreshTokenExpiry.setTime(refreshTokenExpiry.getTime() + expiresInMs);
 
-    // 每次登录创建独立会话，避免另一台一体机登录后覆盖当前设备。
-    await prisma.accountSession.create({
-        data: {
-            id: sessionId,
-            accountId: account.id,
-            refreshTokenHash: hashRefreshToken(refreshToken),
-            expiresAt: refreshTokenExpiry,
-        },
-    });
-
     return {
         accessToken,
         refreshToken,
         accessTokenExpiresIn: ACCESS_TOKEN_EXPIRES_IN,
         refreshTokenExpiresIn: REFRESH_TOKEN_EXPIRES_IN,
         sessionId,
+        session: {id: sessionId, accountId: account.id, refreshTokenHash: hashRefreshToken(refreshToken), expiresAt: refreshTokenExpiry},
     };
+}
+
+export async function generateTokenPair(account, client = prisma) {
+    const {session, ...pair} = prepareTokenPair(account);
+    await client.accountSession.create({data: session});
+    return pair;
 }
 
 /**
@@ -322,8 +319,8 @@ function parseExpirationToMs(expiresIn) {
 /**
  * 验证账户并检查令牌版本
  */
-export async function validateAccountToken(decoded) {
-    const account = await prisma.account.findUnique({
+export async function validateAccountToken(decoded, client = prisma) {
+    const account = await client.account.findUnique({
         where: {id: decoded.accountId},
     });
 
@@ -343,7 +340,7 @@ export async function validateAccountToken(decoded) {
         if (typeof decoded.sessionId !== 'string' || !decoded.sessionId.trim()) {
             throw new Error('Invalid account session');
         }
-        const session = await prisma.accountSession.findUnique({where: {id: decoded.sessionId}});
+        const session = await client.accountSession.findUnique({where: {id: decoded.sessionId}});
         if (!session || session.accountId !== account.id || session.revokedAt
             || !session.expiresAt || new Date(session.expiresAt).getTime() <= Date.now()
             || !Number.isFinite(new Date(session.expiresAt).getTime())) {

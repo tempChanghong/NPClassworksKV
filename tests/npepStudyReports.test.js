@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import {createNpepStudyReportsService} from '../services/npepStudyReportsService.js';
 function fixture() {
   const audit=[],calls=[];
-  const tx={workspace:{findUnique:async()=>({id:'class',termId:'term'})},academicTerm:{findUnique:async()=>({schoolId:'school'})},
+  const tx={workspace:{findUnique:async()=>({id:'class',termId:'term',type:'ADMIN_CLASS'})},academicTerm:{findUnique:async()=>({schoolId:'school'})},
     npepAudit:{create:async r=>audit.push(r)}};
   const fragments=[{sessionId:'one',study:{mode:'Exam',clockSource:'Windows',window:{start:'2026-10-12T19:00:00.000',end:'2026-10-12T21:30:00.000'}}},
     {sessionId:'two',study:{mode:'Exam',clockSource:'Windows',window:{start:'2026-10-12T19:00:00.000',end:'2026-10-12T21:30:00.000'}}}];
   const repo={groups:async(...args)=>{calls.push(args.slice(1));return [{key:'key',start:fragments[0].study.window.start,deviceId:'device',fragments}];},
-    evidence:async(_tx,school,term,c,ids)=>{assert.deepEqual([school,term,c],['school','term','class']);assert.deepEqual(ids,['one','two']);return {photos:[],events:[],truncated:false};}};
+    evidence:async(_tx,school,term,c,device,ids)=>{assert.deepEqual([school,term,c,device],['school','term','class','device']);assert.deepEqual(ids,['one','two']);return {photos:[],events:[],truncated:false};}};
   const base={withScheduleAdmin:async(_claims,school,work)=>{assert.equal(school,'school');return work(tx);}};
   return {service:createNpepStudyReportsService(base,repo),calls,tx,audit};
 }

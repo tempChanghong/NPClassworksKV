@@ -13,7 +13,7 @@ function fixture(){
 }
 const body=()=>({...config,requestId:randomUUID(),installationId:randomUUID(),screenBindingId:'screen',deviceName:'device',appVersion:'test',pairingSecret:'A'.repeat(43),requestedCapabilities:['device.status']});
 test('class application stays pending and carries only exact requested binding',async()=>{
-  const f=fixture();await f.service.createClassPairing(body(),false);assert.equal(f.pairs[0].state,'PENDING');assert.deepEqual(f.pairs[0].approvalSnapshot,{requestedBindingId:'screen'});assert.equal(f.pairs[0].approvalSource,'CLASS_APPLY');
+  const f=fixture();await f.service.createClassPairing(body(),false);assert.equal(f.pairs[0].state,'PENDING');assert.deepEqual(f.pairs[0].approvalSnapshot,{requestedBindingId: 'screen', requestedClassId: 'class', requestedBindingRevision: 1});assert.equal(f.pairs[0].approvalSource,'CLASS_APPLY');
 });
 test('password admission requires preauthorization and current password, with same-request replay',async()=>{
   const f=fixture(),request={...body(),secret:'school-password'};

@@ -36,6 +36,8 @@ try {
         "--test",
         "--test-concurrency=1",
         "tests/npepDatabase.integration.test.js",
+        "tests/npepClassroomActionPolicy.integration.test.js",
+        "tests/npepExamWorkbench.integration.test.js",
         ...(process.argv.includes('--npep') ? [] : ["tests/managementDatabase.integration.test.js",
         "tests/classRosterDatabase.integration.test.js",
         "tests/reviewBoundariesDatabase.integration.test.js",
@@ -45,14 +47,48 @@ try {
         "tests/scheduledNoticePublisherDatabase.integration.test.js",
         "tests/publicationActionDatabase.integration.test.js",
         "tests/publicationWeekDatabase.integration.test.js",
-        "tests/schoolMigrationDatabase.integration.test.js",
-        "tests/workspaceAssignmentDatabase.integration.test.js",
+        "tests/schoolManagementOverview.integration.test.js",
+        "tests/currentTeachingAssignments.integration.test.js",
+        "tests/currentCourseGroups.integration.test.js",
+        "tests/termPreparation.integration.test.js",
+        "tests/scopedTermClasses.integration.test.js",
+        "tests/termActivation.integration.test.js",
+        "tests/termScreenPlacement.integration.test.js",
+        "tests/gradeTeachingPlans.integration.test.js",
+        "tests/wholeClassRules.integration.test.js",
+        "tests/npepSchoolStudyManagement.test.js",
+        "tests/studyDisplayHomework.integration.test.js",
+        "tests/deviceFieldActions.integration.test.js",
+        "tests/schoolOrganizationImport.test.js",
+        "tests/schoolTeacherAllocation.test.js",
+        "tests/schoolStaffConfiguration.integration.test.js",
+        "tests/classroomScreenManagement.integration.test.js",
+        "tests/currentStaffResponsibilities.integration.test.js",
+        "tests/currentSubjectSetup.integration.test.js",
+        "tests/schoolSubjectCatalog.integration.test.js",
+        "tests/schoolHomeworkSettings.integration.test.js",
+        "tests/schoolTeacherAccounts.integration.test.js",
         "tests/publicationIdempotencyDatabase.integration.test.js",
         "tests/sessionRevocationDatabase.integration.test.js",
         "tests/accountSessionDatabase.integration.test.js",
         "tests/publicationRevisionCleanupDatabase.integration.test.js",
         "tests/backupRestoreDatabase.integration.test.js"]),
     ], testEnv);
+    if (!process.argv.includes('--npep')) {
+        // These scenarios start with an empty instance and exercise singleton setup or transfer state.
+        const suites = [
+            ['npclassworks_test_migration', 'tests/schoolMigrationDatabase.integration.test.js'],
+            ['npclassworks_test_workspace_setup', 'tests/workspaceAssignmentDatabase.integration.test.js'],
+        ];
+        for (const [name, suite] of suites) {
+            run('docker', [...composeArgs, 'exec', '-T', 'postgres', 'createdb', '-U', user, name]);
+            const url = new URL(testEnv.DATABASE_URL);
+            url.pathname = `/${name}`;
+            const isolatedEnv = {...testEnv, DATABASE_URL: url.href};
+            run(process.execPath, [prismaCli, 'migrate', 'deploy'], isolatedEnv);
+            run(process.execPath, ['--test', suite], isolatedEnv);
+        }
+    }
     console.log("真实 PostgreSQL 集成测试通过。");
 } finally {
     run("docker", [...composeArgs, "down", "--volumes", "--remove-orphans"], process.env, {allowFailure: true});

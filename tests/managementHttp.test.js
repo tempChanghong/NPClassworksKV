@@ -9,7 +9,7 @@ import screenRouter from "../routes/v2/classroom-screens.js";
 import meRouter from "../routes/v2/academic-me.js";
 import setupRouter from "../routes/v2/setup.js";
 
-let server, origin, members, school, writes, screenActive;
+let server, origin, members, school, writes, screenActive, verifiedOwners;
 const restore = [];
 function stub(object, method, implementation) {
     const original = object[method];
@@ -18,11 +18,16 @@ function stub(object, method, implementation) {
 }
 const accounts = new Map(["owner", "admin", "teacher", "outsider"].map((id) =>
     [id, {id, name: id, provider: "school-local", providerId: "TEST:" + id, localPasswordHash: "original-hash", tokenVersion: 1}]));
-const token = (id) => generateAccessToken(accounts.get(id));
+const token = (id) => generateAccessToken(accounts.get(id), `session:${id}`);
 const key = (schoolId, accountId) => schoolId + ":" + accountId;
 
 before(async () => {
     stub(prisma.account, "findUnique", async ({where}) => where.id ? accounts.get(where.id) || null : [...accounts.values()].find((a) => a.providerId === where.provider_providerId?.providerId) || null);
+    stub(prisma.accountSession, "findUnique", async ({where}) => {
+        const accountId = where.id.slice("session:".length);
+        return where.id === `session:${accountId}` && accounts.has(accountId)
+            ? {accountId, expiresAt: new Date(Date.now() + 60_000), revokedAt: null} : null;
+    });
     stub(prisma.schoolMember, "findUnique", async ({where}) => {
         const {schoolId, accountId} = where.schoolId_accountId;
         return members.get(key(schoolId, accountId)) || null;
@@ -30,6 +35,8 @@ before(async () => {
     stub(prisma.schoolMember, "findMany", async ({where, include}) =>
         [...members.values()].filter((m) => (!where.schoolId || m.schoolId === where.schoolId) && (!where.accountId || m.accountId === where.accountId))
             .map((m) => include?.school ? {...m, school: {...school, terms: []}} : m));
+    stub(prisma.schoolMember, "findFirst", async ({where}) => [...members.values()].find(
+        m => m.accountId === where.accountId && where.role.in.includes(m.role)) || null);
     stub(prisma.schoolMember, "count", async ({where}) =>
         [...members.values()].filter((m) => m.schoolId === where.schoolId && m.role === where.role).length);
     stub(prisma.schoolMember, "upsert", async ({where, update, create}) => {
@@ -45,7 +52,16 @@ before(async () => {
     stub(prisma.school, "update", async ({data}) => { writes++; Object.assign(school, data); return school; });
     stub(prisma.auditLog, "create", async () => ({}));
     stub(prisma, "$transaction", async (fn) => fn(prisma));
-    stub(prisma, "$queryRaw", async () => [{id: "school-a"}]);
+    stub(prisma, "$queryRaw", async (sql, schoolId) => {
+        const query = sql.join("?");
+        if (query.includes('FROM "SchoolMember" m JOIN "Account"')) {
+            return [...members.values()].filter(m => m.schoolId === schoolId && m.role === "OWNER")
+                .map(m => ({accountId: m.accountId, role: m.role, hasCredentials: true,
+                    localDisabled: false, verifiedAt: verifiedOwners.has(m.accountId) ? new Date() : null}));
+        }
+        return [];
+    });
+    stub(prisma, "$executeRaw", async () => 1);
     stub(prisma.classroomScreenBinding, "findUnique", async ({where}) => where.tokenHash === createHash("sha256").update("screen-token").digest("hex") ? {
         id: "screen-a", administrativeClassId: "class-a", schoolId: "school-a", isActive: screenActive, lastUsedAt: new Date(),
         administrativeClass: {id: "class-a", isActive: true, termId: "term", gradeId: "grade", subjectRules: [], term: {status: "ACTIVE"}},
@@ -66,10 +82,10 @@ before(async () => {
 });
 after(async () => { if (server) await new Promise((done) => server.close(done)); restore.reverse().forEach((fn) => fn()); });
 beforeEach(() => {
-    writes = 0; screenActive = true;
+    writes = 0; screenActive = true; verifiedOwners = new Set(["owner"]);
     members = new Map([["owner", "OWNER"], ["admin", "ADMIN"], ["teacher", "VIEWER"]].map(([accountId, role]) =>
         [key("school-a", accountId), {schoolId: "school-a", accountId, role}]));
-    school = {id: "school-a", name: "测试学校", code: "TEST", teacherAuthMode: "LOCAL_PIN", teacherSharedPasswordHash: "private-hash"};
+    school = {id: "school-a", name: "测试学校", code: "TEST", teacherAuthMode: "LOCAL_PIN", teacherSharedPasswordHash: "private-hash", updatedAt: new Date()};
 });
 async function request(path, {actor, headers = {}, method = "GET", body} = {}) {
     return fetch(origin + path, {method, headers: {...(actor ? {Authorization: "Bearer " + token(actor)} : {}),
@@ -104,7 +120,9 @@ test("school ADMIN and OWNER can read management profile without receiving passw
         assert.equal(data.hasSharedTeacherPassword, true);
         assert.equal(data.teacherSharedPasswordHash, undefined);
     }
-    assert.equal((await request(profile, {actor: "admin", method: "PATCH", body: {name: "authorized"}})).status, 200);
+    const expectedUpdatedAt = school.updatedAt.toISOString();
+    assert.equal((await request(profile, {actor: "admin", method: "PATCH",
+        body: {name: "authorized", expectedUpdatedAt}})).status, 200);
     assert.equal(school.name, "authorized");
 });
 test("ADMIN cannot grant OWNER, demote OWNER or delete OWNER", async () => {
@@ -123,6 +141,10 @@ test("last OWNER cannot demote or delete themselves; adding a successor enables 
     assert.equal((await request(path + "/owner", {actor: "owner", method: "DELETE"})).status, 409);
     assert.equal(writes, 0);
     assert.equal((await request(path, {actor: "owner", method: "PUT", body: {accountId: "admin", role: "OWNER"}})).status, 200);
+    const stillBlocked = await request(path, {actor: "owner", method: "PUT", body: {accountId: "owner", role: "ADMIN"}});
+    assert.equal(stillBlocked.status, 409);
+    assert.equal((await stillBlocked.json()).code, "OWNER_SUCCESSOR_NOT_READY");
+    verifiedOwners.add("admin");
     assert.equal((await request(path, {actor: "owner", method: "PUT", body: {accountId: "owner", role: "ADMIN"}})).status, 200);
 });
 test("account credentials cannot substitute for a screen binding", async () => {
@@ -171,4 +193,20 @@ test("VIEWER school context never returns shared password hashes", async () => {
     assert.equal(data.length, 1);
     assert.equal(data[0].school.id, "school-a");
     assert.equal(Object.hasOwn(data[0].school, "teacherSharedPasswordHash"), false);
+});
+
+test("school status requires a current school administrator for every refresh", async () => {
+    const path = "/api/v2/me/server-status";
+    const anonymous = await request(path);
+    assert.equal(anonymous.status, 401);
+    assert.match(anonymous.headers.get("cache-control"), /no-store/);
+    for (const role of ["VIEWER", "MANAGER"]) {
+        members.get(key("school-a", "teacher")).role = role;
+        const denied = await request(path, {actor: "teacher"});
+        assert.equal(denied.status, 403);
+        assert.equal((await denied.json()).code, "SCHOOL_ADMIN_REQUIRED");
+    }
+    members.delete(key("school-a", "admin"));
+    assert.equal((await request(path, {actor: "admin"})).status, 403);
+    assert.equal(writes, 0);
 });

@@ -32,12 +32,14 @@ services:
       NODE_ENV: production
       NPEP_ENABLED: ${NPEP_ENABLED:-false}
       NPEP_DEPLOYMENT_FILE: /var/lib/npclassworks-npep/deployment.json
+      NPEP_UPDATE_CATALOG_FILE: ${NPEP_UPDATE_CATALOG_FILE:-}
+      KV_BACKUP_STATUS_DIR: /var/lib/npclassworks-backup-status
       PORT: 3000
       TRUST_PROXY: 1
       DATABASE_URL: postgresql://${POSTGRES_USER:-classworks}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-classworks}
-      BASE_URL: ${VITE_DEFAULT_KV_SERVER:-https://${CLASSWORKS_DOMAIN:-cs.newfires.top}}
-      FRONTEND_URL: https://${CLASSWORKS_DOMAIN:-cs.newfires.top}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://${CLASSWORKS_DOMAIN:-cs.newfires.top}}
+      BASE_URL: ${VITE_DEFAULT_KV_SERVER:-${FRONTEND_URL:-https://${CLASSWORKS_DOMAIN:-cs.newfires.top}}}
+      FRONTEND_URL: ${FRONTEND_URL:-https://${CLASSWORKS_DOMAIN:-cs.newfires.top}}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-${FRONTEND_URL:-https://${CLASSWORKS_DOMAIN:-cs.newfires.top}}}
       JWT_ALG: ${JWT_ALG:-HS256}
       JWT_SECRET: ${JWT_SECRET:?请设置 JWT_SECRET}
       REFRESH_TOKEN_SECRET: ${REFRESH_TOKEN_SECRET:?请设置 REFRESH_TOKEN_SECRET}
@@ -60,6 +62,7 @@ services:
       AXIOM_DATASET: ${AXIOM_DATASET:-}
     volumes:
       - npep-config:/var/lib/npclassworks-npep
+      - ./deploy/backup-status:/var/lib/npclassworks-backup-status:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -70,7 +73,11 @@ services:
       context: ../NPClassworks
       dockerfile: Dockerfile
       args:
-        VITE_DEFAULT_KV_SERVER: ${VITE_DEFAULT_KV_SERVER:-https://api.newfires.top}
+        VITE_DEFAULT_KV_SERVER: ${VITE_DEFAULT_KV_SERVER:-}
+        VITE_ADMIN_AUDIT_NAVIGATION_PILOT: ${VITE_ADMIN_AUDIT_NAVIGATION_PILOT:-false}
+        VITE_ADMIN_LEGACY_MANAGEMENT_ENABLED: ${VITE_ADMIN_LEGACY_MANAGEMENT_ENABLED:-false}
+        VITE_ADMIN_MANAGEMENT_HANDOFF_PILOT: ${VITE_ADMIN_MANAGEMENT_HANDOFF_PILOT:-false}
+        VITE_ADMIN_RETIRED_SECTIONS: ${VITE_ADMIN_RETIRED_SECTIONS:-}
         VITE_ENABLE_ANALYTICS: "false"
     restart: unless-stopped
     ports:

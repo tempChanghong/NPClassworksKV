@@ -14,7 +14,12 @@ export function createNpepExamPlanService(service,repo=examPlanRepository) {
     const receipt=await tx.npepSessionReceipt.findUnique({where:{sessionId:c.sessionId}});
     if(!receipt||receipt.deviceId!==d.id||receipt.runId!==c.runId||receipt.statusEpoch!==c.statusEpoch||d.sessionId!==c.sessionId||d.statusEpoch!==c.statusEpoch) fail(409,'SESSION_SUPERSEDED');
   }
-  const online=(p,d)=>!!p && p.context.sessionId===d.sessionId && p.context.statusEpoch===d.statusEpoch && Date.now()-Date.parse(p.receivedAt)<45000;
+  function online(p,d) {
+    if (!p || p.context.sessionId!==d.sessionId || p.context.statusEpoch!==d.statusEpoch) return false;
+    const age=Date.now()-Date.parse(p.receivedAt);
+    return age>=0 && age<45000;
+  }
+  const owned=(actor,c)=>actor?.accountId===c.accountId && actor.sessionId===c.sessionId;
   async function get(tx,d,id) {
     const op=await repo.get(tx,id);
     if(!op||op.view.context.identity.deviceId!==d.id) fail(404,'NOT_FOUND');
@@ -64,6 +69,23 @@ export function createNpepExamPlanService(service,repo=examPlanRepository) {
       const p=await repo.status(tx,id), list=await clean(tx,d);
       // Only the latest summary is needed for confirmation. Bound the whole response to 64 KiB.
       return {context:p?.context??null,status:p?.status??null,receivedAt:p?.receivedAt??null,online:online(p,d),items:list.map((o,i)=>({...planView(o.view),summary:i===0?o.view.summary:null}))};
+    }),
+    receipt:(c,s,id,requestId)=>admin(c,s,id,async(tx,d)=>{
+      await clean(tx,d);
+      const op=await repo.byRequest(tx,id,requestId);
+      if (!owned(op?.claims,c)) fail(404,'NOT_FOUND');
+      requireSame(op.view.context.identity,identityOf(d),'AUTH_INVALID');
+      return planView(op.view);
+    }),
+    detail:(c,s,id,operationId)=>admin(c,s,id,async(tx,d)=>{
+      await clean(tx,d);
+      return planView((await get(tx,d,operationId)).view);
+    }),
+    startReceipt:(c,s,id,operationId,requestId)=>admin(c,s,id,async(tx,d)=>{
+      await clean(tx,d);
+      const op=await get(tx,d,operationId), request=op.startRequest;
+      if (!owned(request?.claims,c) || request.body.requestId!==requestId) fail(404,'NOT_FOUND');
+      return planView(op.view);
     }),
     create:(c,s,id,b)=>admin(c,s,id,async(tx,d)=>{
       const existing=await repo.byRequest(tx,id,b.requestId);

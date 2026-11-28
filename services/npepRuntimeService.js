@@ -48,6 +48,9 @@ export function createNpepRuntimeService(service, repo = runtimeRepository) {
   }
   const admin = (claims, school, id, work) => service.withRuntimeAdmin(claims, school, id, work);
   const dev = (auth, work, initiator) => service.withRuntimeDevice(auth, work, initiator);
+  const requestFor = (op, requestId) => op?.view.requestId === requestId
+    ? {createDigest: op.createDigest, ...op.claims}
+    : op?.coalescedRequests?.find(request => request.requestId === requestId);
   return {
     policy: (auth, body) => dev(auth, async (tx, device) => {
       await context(tx, device, body.context);
@@ -90,9 +93,7 @@ export function createNpepRuntimeService(service, repo = runtimeRepository) {
       if (body.scope !== 'EXAM_MODE' || !['EXAM', 'DAILY'].includes(body.target)) fail(400, 'UNSUPPORTED_SCOPE');
       const previous = await repo.byRequest(tx, id, body.requestId);
       if (previous) {
-        const request = previous.view.requestId === body.requestId
-          ? {createDigest: previous.createDigest, ...previous.claims}
-          : previous.coalescedRequests.find(r => r.requestId === body.requestId);
+        const request = requestFor(previous, body.requestId);
         requireSame([request.createDigest, request.accountId, request.sessionId], [digest(body), claims.accountId, claims.sessionId], 'IDEMPOTENCY_CONFLICT');
         return {created: false, data: operationView(previous)};
       }
@@ -128,6 +129,13 @@ export function createNpepRuntimeService(service, repo = runtimeRepository) {
     list: (claims, school, id) => admin(claims, school, id, async (tx, device) => {
       await pending(tx, device);
       return {items: (await repo.list(tx, id)).map(op => operationView(op)), nextCursor: null};
+    }),
+    receipt: (claims, school, id, requestId) => admin(claims, school, id, async (tx, device) => {
+      await pending(tx, device);
+      const op = await repo.byRequest(tx, id, requestId), request = requestFor(op, requestId);
+      if (!request || request.accountId !== claims.accountId || request.sessionId !== claims.sessionId) fail(404, 'NOT_FOUND');
+      requireSame(op.view.identity, identityOf(device), 'AUTH_INVALID');
+      return operationView(op);
     }),
     cancel: (claims, school, id, operationId) => admin(claims, school, id, async (tx, device) => {
       await pending(tx, device);

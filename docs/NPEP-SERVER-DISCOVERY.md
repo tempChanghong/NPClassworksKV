@@ -6,7 +6,7 @@
 
 审查基线：NPClassworks `472cefeacfafe8598901fa8e1ef10759164f18d0`；NPClassworksKV `151f70358b01f046c136ae961f64b060bd29bf82`。本地执行能力、UAC 和 ClassIsland 提供方的实际接口由 NPEduTools 任务核实；本文不推定它们支持无人值守切换或真实展示回调。
 
-已与 [NPEduTools 基础草案](../../NPEduTools/docs/NPEP-FOUNDATION-PLAN.md) 对齐：该端观察基线为 `ca75bc3`。实施前两端重新核对远端与发布修订；本报告的字段名、路由和状态枚举仍是提案，须汇总成一份共同契约，不分别实现。`commandId` / `operationId`、`bindingRevision` / `bindingEpoch` 等命名差异在契约冻结时统一。
+已与 [NPEduTools 基础草案](https://github.com/tempChanghong/NPEduTools/blob/main/docs/archive/research/NPEP-FOUNDATION-PLAN.md) 对齐：该端观察基线为 `ca75bc3`。实施前两端重新核对远端与发布修订；本报告的字段名、路由和状态枚举仍是提案，须汇总成一份共同契约，不分别实现。`commandId` / `operationId`、`bindingRevision` / `bindingEpoch` 等命名差异在契约冻结时统一。
 
 ## 1. 建议先达成的共识
 

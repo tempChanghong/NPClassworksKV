@@ -5,6 +5,7 @@ import {resolveStudyPolicy, validateStudyPolicy, studyWindowsForDate, STUDY_LIMI
 import {studySettingsRepository} from './npepStudySettingsRepository.js';
 import {validateStudyDevice} from '../domain/npep/studyDevice.js';
 import {readStudyHomework, homeworkChunk, studyHomeworkDate} from './npepStudyHomework.js';
+import {fieldActionRepository} from './npepFieldActionRepository.js';
 
 export const studyDeviceRepository = {
   settings: studySettingsRepository.settings,
@@ -46,7 +47,9 @@ export function createNpepStudyDeviceService(base, repo = studyDeviceRepository)
     const identity = identityOf(device);
     const revisions = {grade: grade?.revision ?? 0, classroom: local?.revision ?? 0};
     const result = {identity, scope, revisions, effective,
-      version: digest({identity, scope, revisions, effective, presentationRevision: 2}),
+      // Administrative revisions fence edits, not execution. An unchanged effective
+      // policy (including an overridden grade edit) must keep its device version.
+      version: digest({identity, scope, effective, presentationRevision: 2}),
       executionState: 'NOT_VERIFIED', limits: STUDY_LIMITS,
       presentationTiming: {prepareSeconds: 120, preparationUntilStart: false, startNoticeSeconds: 5, endNoticeSeconds: 5,
         displayLeadSeconds: STUDY_LIMITS.displayLeadSeconds, preparationNoticeSeconds: 10, seatingDismissAfterStartSeconds: 120}};
@@ -79,9 +82,13 @@ export function createNpepStudyDeviceService(base, repo = studyDeviceRepository)
   }
   async function currentContext(tx, device, context) {
     requireSame(context.identity, identityOf(device), 'AUTH_INVALID');
+    if (!await currentSession(tx, device, context)) fail(409, 'SESSION_SUPERSEDED');
+  }
+  async function currentSession(tx, device, context) {
+    if (!context || device.sessionId !== context.sessionId || device.statusEpoch !== context.statusEpoch ||
+        digest(context.identity) !== digest(identityOf(device))) return false;
     const session = await tx.npepSessionReceipt.findUnique({where: {sessionId: context.sessionId}});
-    if (!session || session.deviceId !== device.id || session.runId !== context.runId || session.statusEpoch !== context.statusEpoch
-      || session.expiresAt <= new Date() || device.sessionId !== context.sessionId || device.statusEpoch !== context.statusEpoch) fail(409, 'SESSION_SUPERSEDED');
+    return !!session && session.deviceId === device.id && session.runId === context.runId && session.statusEpoch === context.statusEpoch && session.expiresAt > new Date();
   }
   const recent = stamp => Number.isFinite(Date.parse(stamp)) && Date.now() - Date.parse(stamp) >= 0 && Date.now() - Date.parse(stamp) < 15000;
   const remainingMs = record => Math.max(0, Date.parse(record.expiresAt) - Date.now());
@@ -89,16 +96,112 @@ export function createNpepStudyDeviceService(base, repo = studyDeviceRepository)
     return receipt && recent(receipt.receivedAt) && digest(receipt.context) === digest(context)
       && receipt.status.version === current.version && receipt.status.policyState === 'APPLIED';
   }
+  const modeOf = value => value?.mode ?? 'Daily';
+  const executionMatches = (record, status) => modeOf(record.command) === modeOf(status) && digest(record.command.window) === digest(status?.window ?? null);
+  function currentCommand(record, current, context, mode) {
+    return digest(record.context) === digest(context) && record.command.version === current.version && modeOf(record.command) === mode &&
+      (!record.policyRevisions || digest(record.policyRevisions) === digest(current.revisions));
+  }
+  function endedCommand(record, current, context, mode) {
+    return Date.parse(record.expiresAt) <= Date.now() || !currentCommand(record, current, context, mode);
+  }
   function cleanCommands(receipt, current, context) {
     receipt.commands ??= [];
-    for (const record of receipt.commands) if (!record.receipt && (Date.parse(record.expiresAt) <= Date.now()
-      || digest(record.context) !== digest(context) || record.command.version !== current.version))
-      record.receipt = {commandId: record.command.commandId, outcome: 'UNKNOWN'};
+    for (const record of receipt.commands) {
+      const mode = modeOf(receipt.status);
+      if (!record.receipt && endedCommand(record, current, context, mode))
+        record.receipt = {commandId: record.command.commandId, outcome: 'UNKNOWN'};
+      if (record.receipt?.outcome === 'ACCEPTED' && !currentCommand(record, current, context, mode)) record.captureClosed = true;
+    }
     receipt.commands = receipt.commands.slice(-32);
   }
   function supportsResume(receipt, current) {
     return !!receipt?.resume && recent(receipt.resume.receivedAt) && receipt.resume.version === current.version
       && digest(receipt.resume.context) === digest(receipt.context);
+  }
+  function resumeExecution(current, receipt) {
+    const execution = receipt?.execution, status = execution?.status;
+    const remaining = status?.window && status.schoolNow ? Date.parse(`${status.window.end}Z`) - Date.parse(`${status.schoolNow}Z`) -
+      (Date.now() - Date.parse(execution.receivedAt)) : 0;
+    let reason = 'READY';
+    if (!current.effective.settings?.noise.enabled) reason = 'MONITORING_DISABLED';
+    else if (!receipt || !recent(receipt.receivedAt)) reason = 'OBSERVATION_STALE';
+    else if (!applied(receipt, current, receipt.context)) reason = 'POLICY_NOT_APPLIED';
+    else if (!supportsResume(receipt, current)) reason = 'STUDY_RESUME_UNAVAILABLE';
+    else if (!execution || !recent(execution.receivedAt) || execution.version !== current.version ||
+      digest(execution.context) !== digest(receipt.context) || modeOf(status) !== modeOf(receipt.status)) reason = 'EXECUTION_STALE';
+    else if (status.owner === 'Manual') reason = 'MANUAL_OCCUPIED';
+    else if (!status.clockReady) reason = 'CLOCK_UNAVAILABLE';
+    else if (remaining <= 0 || !captureWindowMatches(current, status, true)) reason = 'WINDOW_NOT_ACTIVE';
+    else if (status.owner !== 'None' || !['Idle', 'Stopped', 'Faulted'].includes(status.state) ||
+      !['WINDOW_SKIPPED', 'WINDOW_FAILED'].includes(status.reason)) reason = 'WINDOW_NOT_STOPPED';
+    return {reason, remaining, execution, status};
+  }
+  async function resumeView(tx, device, current, receipt) {
+    const {reason, execution, status} = resumeExecution(current, receipt);
+    let state = await currentSession(tx, device, receipt?.context) ? reason : 'OBSERVATION_STALE';
+    const last = receipt?.commands?.at(-1);
+    if (state === 'READY' && receipt.commands?.some(record => !record.receipt && !endedCommand(record, current, receipt.context, modeOf(receipt.status))))
+      state = 'COMMAND_PENDING';
+    const sampling = await freshSampling(tx, device, current, receipt);
+    return {reason: state, executionReason: status?.reason ?? null, window: status?.window ?? null, version: current.version,
+      mode: status ? modeOf(status) : null, observedAt: execution?.receivedAt ?? null, currentSamplingAt: sampling?.receivedAt ?? null,
+      reviewToken: state === 'READY' ? digest({context: receipt.context, version: current.version, revisions: current.revisions,
+        scope: current.scope, window: status.window, mode: modeOf(status), reason: status.reason, previous: last?.command.commandId ?? null}) : null};
+  }
+  async function acceptResume(tx, device, claims, target, current, receipt, requestId, inputDigest) {
+    const {remaining, status} = resumeExecution(current, receipt);
+    const acceptedAt = new Date().toISOString();
+    const expiresAt = new Date(Date.parse(acceptedAt) + Math.min(30000, remaining)).toISOString();
+    const command = {commandId: randomUUID(), version: current.version, window: status.window,
+      ...(modeOf(status) === 'Exam' ? {mode: 'Exam'} : {})};
+    const record = {requestId, actorId: claims.accountId, digest: inputDigest, context: receipt.context, expiresAt, command,
+      policyRevisions: current.revisions, receipt: null, durable: true};
+    const saved = {requestId, target, action: 'RESUME', acceptedAt, expiresAt, commandId: command.commandId, command,
+      context: receipt.context, outcome: 'QUEUED', deviceProcessedAt: null};
+    cleanCommands(receipt, current, receipt.context);
+    receipt.commands.push(record);
+    receipt.commands = receipt.commands.slice(-32);
+    await repo.saveReceipt(tx, device.id, receipt);
+    await fieldActionRepository.insert(tx, claims.accountId, inputDigest, saved);
+    return saved;
+  }
+
+  function outcomeOf(saved, current, receipt) {
+    if (saved.outcome !== 'QUEUED') return saved.outcome;
+    const record = receipt?.commands?.find(row => row.command.commandId === saved.commandId);
+    return !current || !record || record.receipt || endedCommand(record, current, receipt.context, modeOf(receipt.status)) ? 'UNKNOWN' : 'QUEUED';
+  }
+
+  function legacyResumeView(saved, actorId, inputDigest, current, receipt) {
+    const outcome = outcomeOf(saved, current, receipt);
+    return {requestId: saved.requestId, actorId, digest: inputDigest, expiresAt: saved.expiresAt, context: saved.context, command: saved.command,
+      receipt: outcome === 'QUEUED' ? null : {commandId: saved.commandId, outcome}, remainingMs: remainingMs(saved)};
+  }
+
+  async function freshSampling(tx, device, current, receipt) {
+    const execution = receipt?.execution, status = execution?.status;
+    if (execution && recent(execution.receivedAt) && execution.version === current.version &&
+      applied(receipt, current, execution.context) && modeOf(status) === modeOf(receipt.status) && await currentSession(tx, device, execution.context) &&
+      status.owner === 'Schedule' && status.state === 'Active' && status.reason === 'WINDOW_ACTIVE' && status.signalFresh &&
+      captureWindowMatches(current, status, true)) return execution;
+    return null;
+  }
+
+  async function attributeSample(tx, device, current, receipt) {
+    const latest = receipt.commands?.at(-1), execution = receipt.execution, status = execution.status;
+    if (!latest?.durable || latest.captureClosed || latest.receipt?.outcome !== 'ACCEPTED') return;
+    if (!currentCommand(latest, current, execution.context, modeOf(status)) || !executionMatches(latest, status) ||
+        status.owner !== 'Schedule' || !['Starting', 'Active'].includes(status.state) || !status.sessionId ||
+        latest.captureSessionId && latest.captureSessionId !== status.sessionId) {
+      latest.captureClosed = true;
+      return;
+    }
+    latest.captureSessionId = status.sessionId;
+    if (!latest.sampleAt && status.state === 'Active' && status.reason === 'WINDOW_ACTIVE' && status.signalFresh && captureWindowMatches(current, status, true)) {
+      latest.sampleAt = execution.receivedAt;
+      await fieldActionRepository.firstSample(tx, device.id, latest.command.commandId, latest.sampleAt, status.sessionId);
+    }
   }
   function presentationView(receipt, current, fresh) {
     const p = receipt?.presentation, age = p ? Date.now() - Date.parse(p.receivedAt) : Infinity;
@@ -117,6 +220,28 @@ export function createNpepStudyDeviceService(base, repo = studyDeviceRepository)
       presentationFresh, presentationVerified: presentationFresh && s.state === 'Visible'};
   }
   return {
+    async fieldState(tx, device) {
+      const current = await configuration(tx, device);
+      const receipt = await repo.receipt(tx, device.id);
+      return {current, receipt, resume: await resumeView(tx, device, current, receipt)};
+    },
+    async fieldResume(tx, device, claims, target, state, requestId, inputDigest) {
+      const saved = await acceptResume(tx, device, claims, target, state.current, state.receipt, requestId, inputDigest);
+      return {outcome: saved.outcome, acceptedAt: saved.acceptedAt, commandId: saved.commandId, expiresAt: saved.expiresAt,
+        deviceProcessedAt: null, sampleAt: null, sampleFresh: false};
+    },
+    async fieldResult(tx, saved, device) {
+      const state = device ? await this.fieldState(tx, device) : null;
+      const {current, receipt} = state ?? {};
+      const sameSession = device && await currentSession(tx, device, saved.context);
+      const latest = receipt?.commands?.at(-1);
+      const sampling = current ? await freshSampling(tx, device, current, receipt) : null;
+      const sampleFresh = !!saved.sampleAt && !!sampling && latest?.command.commandId === saved.commandId && !latest.captureClosed &&
+        latest.captureSessionId === sampling.status.sessionId && currentCommand(latest, current, sampling.context, modeOf(sampling.status));
+      return {outcome: outcomeOf(saved, sameSession ? current : null, receipt), acceptedAt: saved.acceptedAt, commandId: saved.commandId,
+        expiresAt: saved.expiresAt, deviceProcessedAt: saved.deviceProcessedAt, sampleAt: saved.sampleAt ?? null,
+        sampleSessionId: saved.sampleSessionId ?? null, sampleFresh};
+    },
     presentation: (auth, body, startedAt = performance.now()) => base.withRuntimeDevice(auth, async (tx, device) => {
       await currentContext(tx, device, body.context);
       const current = await configuration(tx, device);
@@ -174,6 +299,7 @@ export function createNpepStudyDeviceService(base, repo = studyDeviceRepository)
         return {confirmed: false, version: current.version}; // Replay never renews observed freshness.
       }
       const state = {...old, execution: (old?.status?.mode ?? "Daily") === (body.status.mode ?? "Daily") ? old?.execution ?? null : null, context: body.context, sequence: body.sequence, digest: digest(body), status: body.status, receivedAt: new Date().toISOString()};
+      if (state.commands) cleanCommands(state, current, body.context);
       await repo.saveReceipt(tx, device.id, state);
       return {confirmed: true, version: current.version};
     }),
@@ -197,37 +323,39 @@ export function createNpepStudyDeviceService(base, repo = studyDeviceRepository)
       }
       receipt.execution = {context: body.context, sequence: body.sequence, digest: digest(body), version: body.version,
         status: body.status, receivedAt: new Date().toISOString()};
+      if (receipt.commands) await attributeSample(tx, device, current, receipt);
       await repo.saveReceipt(tx, device.id, receipt);
       return {confirmed: true, version: current.version, leaseSeconds: 86400, ...(body.status.mode === 'Exam' ? {mode: 'Exam'} : {})};
     }),
     resume: (claims, schoolId, id, body) => base.withRuntimeAdmin(claims, schoolId, id, async (tx, device) => {
       const current = await configuration(tx, device), receipt = await repo.receipt(tx, device.id);
+      const inputDigest = digest(body);
+      const saved = await fieldActionRepository.read(tx, schoolId, claims.accountId, body.requestId);
+      if (saved) {
+        if (saved.data.target.deviceId !== id || saved.digest !== inputDigest) fail(409, 'IDEMPOTENCY_CONFLICT');
+        return legacyResumeView(saved.data, claims.accountId, inputDigest, current, receipt);
+      }
       if (!receipt) fail(409, 'STUDY_NOT_APPLIED');
       await currentContext(tx, device, receipt.context);
       cleanCommands(receipt, current, receipt.context);
       const old = receipt.commands.find(record => record.requestId === body.requestId);
       if (old) {
-        requireSame(old.digest, digest(body), 'IDEMPOTENCY_CONFLICT');
+        if (old.actorId !== claims.accountId) fail(409, 'IDEMPOTENCY_CONFLICT');
+        requireSame(old.digest, inputDigest, 'IDEMPOTENCY_CONFLICT');
         requireSame(old.context, receipt.context, 'SESSION_SUPERSEDED');
         return {...old, remainingMs: remainingMs(old)};
       }
       requireSame(body.version, current.version, 'POLICY_CHANGED');
-      if (!applied(receipt, current, receipt.context) || !supportsResume(receipt, current)) fail(409, 'STUDY_RESUME_UNAVAILABLE');
-      const execution = receipt.execution;
-      if (!execution || !recent(execution.receivedAt) || execution.version !== current.version
-        || digest(execution.context) !== digest(receipt.context)) fail(409, 'STATE_CHANGED');
-      const status = execution.status;
-      if (status.owner !== 'None' || !['Idle', 'Stopped', 'Faulted'].includes(status.state)
-        || !['WINDOW_SKIPPED', 'WINDOW_FAILED'].includes(status.reason) || !status.clockReady
-        || !captureWindowMatches(current, status, true)) fail(409, 'STATE_CHANGED');
+      const {reason, status} = resumeExecution(current, receipt);
+      if (reason !== 'READY') fail(409, ['OBSERVATION_STALE', 'POLICY_NOT_APPLIED', 'STUDY_RESUME_UNAVAILABLE'].includes(reason)
+        ? 'STUDY_RESUME_UNAVAILABLE' : 'STATE_CHANGED');
       requireSame(body.window, status.window, 'STATE_CHANGED');
       if (receipt.commands.some(record => !record.receipt)) fail(409, 'COMMAND_PENDING');
-      const record = {requestId: body.requestId, actorId: claims.accountId, digest: digest(body), context: receipt.context,
-        expiresAt: new Date(Date.now() + 30000).toISOString(),
-        command: {commandId: randomUUID(), version: body.version, window: body.window, ...(status.mode === "Exam" ? {mode: "Exam"} : {})}, receipt: null};
-      receipt.commands.push(record); receipt.commands = receipt.commands.slice(-32);
-      await repo.saveReceipt(tx, device.id, receipt);
-      return {...record, remainingMs: remainingMs(record)}; // Request acceptance is not device application or capture.
+      const target = {schoolId, deviceId: id, termId: current.scope.termId, classId: current.scope.classId,
+        bindingId: device.screenBindingId, bindingRevision: device.bindingRevision, deviceName: device.deviceName, state: device.state,
+        lastSeenAt: (device.lastReportedAt ?? device.lastSeenAt)?.toISOString() ?? null};
+      const accepted = await acceptResume(tx, device, claims, target, current, receipt, body.requestId, inputDigest);
+      return legacyResumeView(accepted, claims.accountId, inputDigest, current, receipt);
     }),
     resumeExchange: (auth, body) => base.withRuntimeDevice(auth, async (tx, device) => {
       await currentContext(tx, device, body.context);
@@ -243,13 +371,22 @@ export function createNpepStudyDeviceService(base, repo = studyDeviceRepository)
       cleanCommands(receipt, current, body.context);
       const record = receipt.commands.find(record => record.command.commandId === body.receipt?.commandId
         && digest(record.context) === digest(body.context));
-      if (record) {
-        if (record.receipt && record.receipt.outcome !== 'UNKNOWN') requireSame(record.receipt, body.receipt, 'IDEMPOTENCY_CONFLICT');
-        record.receipt = body.receipt;
+      if (record && record.receipt?.outcome !== 'UNKNOWN') {
+        if (record.receipt) requireSame(record.receipt, body.receipt, 'IDEMPOTENCY_CONFLICT');
+        else if (!record.durable || record.deliveredAt) {
+          record.receipt = body.receipt;
+          if (record.durable) await fieldActionRepository.processed(tx, device.id, record.command.commandId, body.receipt.outcome, new Date().toISOString());
+        }
       }
       receipt.resume = {context: body.context, sequence: body.sequence, digest: digest(body), version: body.version, receivedAt: new Date().toISOString()};
+      const pending = receipt.commands.find(record => !record.receipt);
+      const ready = resumeExecution(current, receipt);
+      const deliver = pending && ready.reason === 'READY' && executionMatches(pending, ready.status);
+      if (deliver && !pending.deliveredAt) {
+        pending.deliveredAt = new Date().toISOString();
+      }
       await repo.saveReceipt(tx, device.id, receipt);
-      return {confirmed: true, version: current.version, command: receipt.commands.find(record => !record.receipt)?.command ?? null};
+      return {confirmed: true, version: current.version, command: deliver ? pending.command : null};
     }),
     management: (claims, schoolId, id) => base.withRuntimeAdmin(claims, schoolId, id, async (tx, device) => {
       const current = await configuration(tx, device), receipt = await repo.receipt(tx, device.id);
@@ -275,8 +412,7 @@ export function createNpepStudyDeviceService(base, repo = studyDeviceRepository)
         resumeSupported: fresh && receipt.status.version === current.version && supportsResume(receipt, current),
         resumeAgeMs: receipt?.resume && recent(receipt.resume.receivedAt) ? Date.now() - Date.parse(receipt.resume.receivedAt) : null,
         resumeCommands: receipt?.commands?.slice(-5).map(record => {
-          const invalid = Date.parse(record.expiresAt) <= Date.now() || record.command.version !== current.version
-            || digest(record.context) !== digest(receipt.context);
+          const invalid = endedCommand(record, current, receipt.context, modeOf(receipt.status));
           return {requestId: record.requestId, command: record.command, expiresAt: record.expiresAt, remainingMs: remainingMs(record),
             receipt: record.receipt ?? (invalid ? {commandId: record.command.commandId, outcome: 'UNKNOWN'} : null)};
         }) ?? []};

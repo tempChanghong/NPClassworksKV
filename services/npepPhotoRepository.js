@@ -18,9 +18,10 @@ export const photoRepository = {
       ${JSON.stringify(row.metadata)}::jsonb,${row.digest},${row.storedHash},${row.width},${row.height},${row.byteCount},${row.capturedAt},${row.expiresAt},'Uploading')`;
   },
   async state(tx, id, state) { await tx.$executeRaw`UPDATE "NpepStudyPhoto" SET state=${state} WHERE "eventId"=${id}::uuid`; },
-  async list(tx, school, term, classroom, before) {
+  async list(tx, school, term, classroom, before, date = null) {
     return tx.$queryRaw`SELECT * FROM "NpepStudyPhoto" WHERE "schoolId"=${school} AND "termId"=${term} AND "classId"=${classroom}
       AND state='Stored' AND "expiresAt">clock_timestamp() AND ("capturedAt","eventId")<(${before.at},${before.id}::uuid)
+      AND (${date}::text IS NULL OR left(metadata->>'schoolNow',10)=${date})
       ORDER BY "capturedAt" DESC,"eventId" DESC LIMIT 31`;
   },
 };

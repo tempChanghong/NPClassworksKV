@@ -28,7 +28,9 @@ export async function cleanupNpep(client = prisma) {
     await tx.$executeRaw`DELETE FROM "NpepScreenPairingTicket" WHERE id IN
       (SELECT id FROM "NpepScreenPairingTicket" WHERE "expiresAt"<clock_timestamp()-interval '24 hours' ORDER BY "expiresAt" LIMIT 5000)`;
     await tx.$executeRaw`DELETE FROM "NpepPairing" WHERE id IN
-      (SELECT id FROM "NpepPairing" WHERE "expiresAt"<clock_timestamp()-interval '24 hours' ORDER BY "expiresAt" LIMIT 5000)`;
+      (SELECT id FROM "NpepPairing" WHERE "expiresAt"<clock_timestamp()-interval '24 hours'
+       AND ("approvalSource"<>'REPLACEMENT' OR "state"<>'ACTIVATED' OR "expiresAt"<clock_timestamp()-interval '90 days')
+       ORDER BY "expiresAt" LIMIT 5000)`;
     await tx.$executeRaw`DELETE FROM "NpepSessionReceipt" WHERE "sessionId" IN
       (SELECT "sessionId" FROM "NpepSessionReceipt" WHERE "expiresAt"<=clock_timestamp() ORDER BY "expiresAt" LIMIT 5000)`;
     await tx.$executeRaw`DELETE FROM "NpepDevice" WHERE id IN

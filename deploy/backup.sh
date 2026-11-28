@@ -18,6 +18,25 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+temporary=""
+finish_backup() {
+  local code=$? result=FAILED
+  if [[ -n "$temporary" ]]; then rm -f -- "$temporary" || log "临时备份文件清理失败"; fi
+  if [[ "$label" == scheduled ]]; then
+    if (( code == 0 )); then result=SUCCEEDED; fi
+    bash "$DEPLOY_DIR/record-backup-status.sh" "$result" || log "无法写入自动备份结果，请检查 backup-status 目录和 flock"
+  fi
+  exit "$code"
+}
+trap finish_backup EXIT
+if [[ "$label" == scheduled ]]; then
+  trap 'exit 143' TERM
+  trap 'exit 130' INT
+  if [[ ! -f "$DEPLOY_DIR/backup-status/scheduled.state" ]]; then
+    bash "$DEPLOY_DIR/record-backup-status.sh" OBSERVED || log "无法记录自动备份的首次观测时间"
+  fi
+fi
+
 require_command docker
 require_command sha256sum
 require_command mktemp
@@ -35,7 +54,6 @@ base="npclassworks_${POSTGRES_DB}_${timestamp}_${safe_label}"
 # Keep the readable timestamp/label; never truncate another writer's partial dump.
 temporary="$(mktemp --suffix=.partial "$BACKUP_DIR/${base}_XXXXXXXXXX")"
 target="${temporary%.partial}.dump"
-trap 'rm -f "$temporary"' EXIT
 [[ ! -e "$target" && ! -e "$target.sha256" && ! -e "$target.meta" ]] || die "备份目标已存在，拒绝覆盖"
 compose ps --status running --services | grep -qx postgres || die "PostgreSQL 容器尚未运行"
 log "正在备份 PostgreSQL 数据库 $POSTGRES_DB"

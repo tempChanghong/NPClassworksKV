@@ -150,5 +150,6 @@ data/
 deploy/.env.production
 deploy/.env.debug
 deploy/backups/
+deploy/backup-status/
 deploy/runtime/
 .artifacts/

@@ -5,8 +5,9 @@ import {studyDeviceRepository} from './npepStudyDeviceService.js';
 import {photoRepository} from './npepPhotoRepository.js';
 import {sanitizePhoto, NpepPhotoStore} from './npepPhotoStore.js';
 import {PHOTO_LIMITS, validatePhotoMetadata, validatePhotoLeaseRequest, jpegDimensions, photoHash} from '../domain/npep/studyPhotos.js';
+import {validStudyDate} from '../domain/npep/studySettings.js';
 const fresh = (stamp, now) => Number.isFinite(Date.parse(stamp)) && now - Date.parse(stamp) >= 0 && now - Date.parse(stamp) < 15000;
-const view = r => ({eventId: r.eventId, classId: r.classId, capturedAt: new Date(r.capturedAt).toISOString(),
+const view = r => ({eventId: r.eventId, classId: r.classId, deviceId: r.deviceId, capturedAt: new Date(r.capturedAt).toISOString(),
   expiresAt: new Date(r.expiresAt).toISOString(), reason: r.metadata.reason, sessionKind:r.metadata.sessionKind || 'Schedule', unit: r.metadata.unit,
   level: r.metadata.level, high: r.metadata.high, width: r.width, height: r.height, byteCount: r.byteCount});
 const configuredQuota = () => {
@@ -127,29 +128,32 @@ export function createNpepPhotoService(base, study, {repo = photoRepository, sto
           return {eventId: meta.eventId, state: 'Stored', storedHash};
       });
     },
-    list: (claims, school, term, classroom, cursor = null) => base.withScheduleAdmin(claims, school, async tx => {
-      if (!OPAQUE_ID.test(term || '') || !OPAQUE_ID.test(classroom || '')) fail(400, 'INVALID_REQUEST');
+    list: (claims, school, term, classroom, cursor = null, date = null) => base.withScheduleAdmin(claims, school, async tx => {
+      if (typeof term !== 'string' || typeof classroom !== 'string' || !OPAQUE_ID.test(term) || !OPAQUE_ID.test(classroom) ||
+          date !== null && !validStudyDate(date)) fail(400, 'INVALID_REQUEST');
       const c = await tx.workspace.findUnique({where: {id: classroom}}), t = await tx.academicTerm.findUnique({where: {id: term}});
       if (c?.termId !== term || t?.schoolId !== school) fail(404, 'NOT_FOUND');
       let before = {at: new Date('9999-01-01T00:00:00.000Z'), id: 'ffffffff-ffff-ffff-ffff-ffffffffffff'};
       if (cursor) { if (typeof cursor !== 'string' || cursor.length > 256 || !/^[A-Za-z0-9_-]+$/.test(cursor)) fail(400, 'INVALID_REQUEST');
         try { before = JSON.parse(Buffer.from(cursor, 'base64url').toString()); } catch { fail(400, 'INVALID_REQUEST'); }
         if (!UUID.test(before?.id || '') || !Number.isFinite(Date.parse(before?.at))) fail(400, 'INVALID_REQUEST'); before.at = new Date(before.at); }
-      const rows = await repo.list(tx, school, term, classroom, before), next = rows.length > 30 ? rows[29] : null;
+      const rows = await repo.list(tx, school, term, classroom, before, date), next = rows.length > 30 ? rows[29] : null;
       await audit(tx, school, claims.accountId, 'STUDY_PHOTO_LIST', classroom);
       return {items: rows.slice(0, 30).map(view), cursor: next ? Buffer.from(JSON.stringify({at: new Date(next.capturedAt).toISOString(), id: next.eventId})).toString('base64url') : null};
     }),
-    image: (claims, school, id, download = false) => base.withScheduleAdmin(claims, school, async tx => {
+    image: (claims, school, id, download = false, scope = null) => base.withScheduleAdmin(claims, school, async tx => {
       if (!UUID.test(id || '')) fail(400, 'INVALID_REQUEST');
       const row = await repo.event(tx, id);
-      if (row?.schoolId !== school || row.state !== 'Stored' || new Date(row.expiresAt).getTime() <= clock()) fail(404, 'NOT_FOUND');
+      if (row?.schoolId !== school || scope && (row.termId !== scope.termId || row.classId !== scope.classId) ||
+          row.state !== 'Stored' || new Date(row.expiresAt).getTime() <= clock()) fail(404, 'NOT_FOUND');
       await audit(tx, school, claims.accountId, download ? 'STUDY_PHOTO_DOWNLOAD' : 'STUDY_PHOTO_VIEW', id);
       return store.read(id, row.storedHash);
     }),
-    async remove(claims, school, id) {
+    async remove(claims, school, id, scope = null) {
       await base.withScheduleAdmin(claims, school, async tx => {
         if (!UUID.test(id || '')) fail(400, 'INVALID_REQUEST');
-        const row = await repo.event(tx, id); if (row?.schoolId !== school) fail(404, 'NOT_FOUND');
+        const row = await repo.event(tx, id);
+        if (row?.schoolId !== school || scope && (row.termId !== scope.termId || row.classId !== scope.classId)) fail(404, 'NOT_FOUND');
         await repo.state(tx, id, 'DeletePending'); await audit(tx, school, claims.accountId, 'STUDY_PHOTO_DELETE', id);
       });
       await store.remove(id);

@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import bcrypt from "bcrypt";
 import {randomUUID} from "node:crypto";
 import test from "node:test";
+import {withAccountRequest} from "../utils/accountRequestContext.js";
+import {generateTokenPair, verifyAccessToken} from "../utils/tokenManager.js";
 
 const shouldRun = process.env.RUN_DATABASE_TESTS === "true";
 
 async function clearV2Data(prisma) {
+    await prisma.$executeRaw`UPDATE "InstanceSchoolTransfer" SET "migrationId"=NULL,"packageDigest"=NULL,result=NULL WHERE singleton`;
     await prisma.notificationScreenDelivery.deleteMany();
     await prisma.classroomScreenCommand.deleteMany();
     await prisma.publicationRevision.deleteMany();
@@ -107,20 +110,23 @@ test("an encrypted school package restores a school into an empty instance", {sk
             data: {schoolId: school.id, actorAccountId: account.id, actorType: "ACCOUNT", action: "TEST_SOURCE", summary: "来源审计"},
         });
 
-        const exported = await migrationService.createSchoolMigrationPackage({
+        const login = await generateTokenPair(account);
+        const exported = await withAccountRequest(verifyAccessToken(login.accessToken), () => migrationService.createSchoolMigrationPackage({
             managerAccountId: account.id,
             schoolId: school.id,
             currentPin: pin,
             passphrase,
-        });
+        }));
         assert.match(exported.filename, /\.npcw-transfer$/);
 
         await clearV2Data(prisma);
-        const preview = await migrationService.previewSchoolMigrationImport({packageBuffer: exported.buffer, passphrase});
+        const setupNonce = randomUUID();
+        const preview = await migrationService.previewSchoolMigrationImport({packageBuffer: exported.buffer, passphrase, setupNonce});
         assert.equal(preview.valid, true);
         assert.equal(preview.counts.publications, 1);
 
-        const imported = await migrationService.importSchoolMigrationPackage({packageBuffer: exported.buffer, passphrase});
+        const imported = await migrationService.importSchoolMigrationPackage({packageBuffer: exported.buffer, passphrase, setupNonce,
+            previewToken: preview.previewToken});
         assert.equal(imported.school.id, school.id);
         assert.equal(imported.screensRequireRebind, 1);
 

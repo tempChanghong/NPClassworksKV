@@ -1,4 +1,5 @@
 import {lockSchoolManagement, assertOwnerTargetChange} from "./schoolOwnerPolicy.js";
+import {captureManagementGrantSnapshot, isSchoolManagementRole, recordManagementLogin, setManagementAuthority} from "./schoolManagementAuthority.js";
 import bcrypt from "bcrypt";
 import crypto from "node:crypto";
 import {prisma} from "../utils/prisma.js";
@@ -11,7 +12,7 @@ import {
     validateLocalUsername,
     validateTeacherPin,
 } from "../domain/localAccount.js";
-import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
+import {assertSchoolManager, authorizationError, lockInitialSchoolCreation} from "./academicAuthorizationService.js";
 
 const LOCAL_PROVIDER = "school-local";
 const BCRYPT_ROUNDS = Math.min(14, Math.max(10, Number(process.env.LOCAL_AUTH_BCRYPT_ROUNDS) || 10));
@@ -62,15 +63,19 @@ export async function bootstrapLocalAdministrator({setupKey, schoolCode, usernam
         throw authorizationError("管理员 PIN 需为4至8位数字", "INVALID_TEACHER_PIN", 400);
     }
 
-    const account = await prisma.account.create({
-        data: {
+    const hash = await bcrypt.hash(pin, BCRYPT_ROUNDS);
+    const account = await prisma.$transaction(async tx => {
+        await lockInitialSchoolCreation(tx);
+        if (await tx.school.count() > 0 || await tx.account.count({where: {provider: LOCAL_PROVIDER}}) > 0)
+            throw authorizationError("实例已经创建过首位管理员", "INSTANCE_ALREADY_BOOTSTRAPPED", 409);
+        return tx.account.create({data: {
             provider: LOCAL_PROVIDER,
             providerId: localProviderId(normalizedSchoolCode, normalizedUsername),
             name: displayName,
             localUsername: normalizedUsername,
-            localPasswordHash: await bcrypt.hash(pin, BCRYPT_ROUNDS),
+            localPasswordHash: hash,
             providerData: {schoolCode: normalizedSchoolCode, bootstrapAdministrator: true},
-        },
+        }});
     });
     const tokens = await generateTokenPair(account);
     return {account: publicLocalAccount(account), ...tokens};
@@ -88,7 +93,8 @@ export async function loginLocalAccount({schoolCode, username, password}) {
     const membership = account && school
         ? await prisma.schoolMember.findUnique({where: {schoolId_accountId: {schoolId: school.id, accountId: account.id}}})
         : null;
-    const isManager = membership && new Set(["OWNER", "ADMIN"]).has(membership.role);
+    const isManager = isSchoolManagementRole(membership?.role);
+    const grants = account && school ? await captureManagementGrantSnapshot(prisma, account.id, school.id) : {};
 
     let hash = account?.localPasswordHash || DUMMY_HASH;
     if (school && !isManager) {
@@ -108,23 +114,38 @@ export async function loginLocalAccount({schoolCode, username, password}) {
 
     // A PIN reset may commit while bcrypt runs. Never issue tokens using a
     // newer credential version than the one this request actually verified.
-    let updated;
     try {
-        updated = await prisma.account.update({
-            where: {id: account.id, tokenVersion: account.tokenVersion,
-                localPasswordHash: account.localPasswordHash, localDisabled: false},
-            data: {localLoginFailures: 0, localLockedUntil: null, lastLoginAt: new Date()},
+        return await prisma.$transaction(async tx => {
+            if (school) {
+                await tx.$queryRaw`SELECT id FROM "School" WHERE id=${school.id} FOR UPDATE`;
+                const [currentSchool, currentMember, currentGrants] = await Promise.all([
+                    tx.school.findUnique({where: {id: school.id}}),
+                    tx.schoolMember.findUnique({where: {schoolId_accountId: {schoolId: school.id, accountId: account.id}}}),
+                    captureManagementGrantSnapshot(tx, account.id, school.id),
+                ]);
+                if (!currentSchool || currentSchool.teacherAuthMode !== school.teacherAuthMode ||
+                    currentSchool.teacherSharedPasswordHash !== school.teacherSharedPasswordHash ||
+                    currentMember?.role !== membership?.role || JSON.stringify(currentGrants) !== JSON.stringify(grants)) throw loginError();
+            }
+            const updated = await tx.account.update({
+                where: {id: account.id, tokenVersion: account.tokenVersion,
+                    localPasswordHash: account.localPasswordHash, localDisabled: false},
+                data: {localLoginFailures: 0, localLockedUntil: null, lastLoginAt: new Date()},
+            });
+            const tokens = await generateTokenPair(updated, tx);
+            if (school && (isManager || school.teacherAuthMode === "LOCAL_PIN")) {
+                await recordManagementLogin(tx, updated, tokens.sessionId, {schoolId: school.id, method: "LOCAL_PIN", grants});
+            }
+            return {account: publicLocalAccount(updated), ...tokens};
         });
     } catch (error) {
         if (error.code === "P2025") throw loginError();
         throw error;
     }
-    const tokens = await generateTokenPair(updated);
-    return {account: publicLocalAccount(updated), ...tokens};
 }
 
 // Called inside the credential-write transaction; cover modern and legacy sessions.
-async function revokeReplacedCredentialSessions(tx, accountId) {
+export async function revokeReplacedCredentialSessions(tx, accountId) {
     await tx.account.update({where: {id: accountId}, data: {
         tokenVersion: {increment: 1}, refreshToken: null, refreshTokenExpiry: null,
     }});
@@ -142,6 +163,9 @@ export async function importLocalTeachers({managerAccountId, schoolId, termId, d
         ? await prisma.academicTerm.findFirst({where: {id: termId, schoolId}})
         : await prisma.academicTerm.findFirst({where: {schoolId, status: "ACTIVE"}});
     if (!term) throw authorizationError("未找到需要分配教师的学期", "TERM_NOT_FOUND", 404);
+    const archived = () => authorizationError("归档学期的批量访问请从 Console「批量更正」核对指定教师和班级后办理。",
+        "ARCHIVED_TEACHER_ACCESS_REVIEW_REQUIRED", 428);
+    if (term.status === "ARCHIVED") throw archived();
 
     const codes = [...new Set(validation.normalized.assignments.flatMap((item) => item.workspaceCodes))];
     const workspaces = await prisma.workspace.findMany({
@@ -175,6 +199,10 @@ export async function importLocalTeachers({managerAccountId, schoolId, termId, d
 
     const result = await prisma.$transaction(async (tx) => {
         const manager = await lockSchoolManagement(tx, managerAccountId, schoolId);
+        const observedTerm = await tx.academicTerm.findFirst({where: {id: term.id, schoolId}, select: {status: true}});
+        if (observedTerm?.status === "ARCHIVED") throw archived();
+        if (observedTerm?.status !== term.status)
+            throw authorizationError("目标学期状态已变化，请重新预览。", "TERM_CHANGED", 409);
         let createdAccounts = 0;
         let memberships = 0;
         for (const assignment of validation.normalized.assignments) {
@@ -222,7 +250,7 @@ export async function importLocalTeachers({managerAccountId, schoolId, termId, d
     return {...preview, imported: true, dryRun: false, result};
 }
 
-function validateAccountName(name) {
+export function validateAccountName(name) {
     const displayName = typeof name === "string" ? name.trim() : "";
     if (!displayName || displayName.length > 64) {
         throw authorizationError("姓名需为1至64个字符", "INVALID_ACCOUNT_NAME", 400);
@@ -230,12 +258,15 @@ function validateAccountName(name) {
     return displayName;
 }
 
-async function loadManagedLocalAccount({managerAccountId, schoolId, accountId}) {
-    const managerMembership = await assertSchoolManager(managerAccountId, schoolId);
+export function hashLocalPin(pin) {
+    return bcrypt.hash(pin, BCRYPT_ROUNDS);
+}
+
+async function loadManagedLocalAccount({manager, schoolId, accountId}, client) {
     const [school, account, targetMembership] = await Promise.all([
-        prisma.school.findUnique({where: {id: schoolId}}),
-        prisma.account.findUnique({where: {id: accountId}}),
-        prisma.schoolMember.findUnique({where: {schoolId_accountId: {schoolId, accountId}}}),
+        client.school.findUnique({where: {id: schoolId}}),
+        client.account.findUnique({where: {id: accountId}}),
+        client.schoolMember.findUnique({where: {schoolId_accountId: {schoolId, accountId}}}),
     ]);
     if (!school) throw authorizationError("学校不存在", "SCHOOL_NOT_FOUND", 404);
     if (
@@ -245,10 +276,8 @@ async function loadManagedLocalAccount({managerAccountId, schoolId, accountId}) 
     ) {
         throw authorizationError("本地账号不存在或不属于该学校", "LOCAL_ACCOUNT_NOT_FOUND", 404);
     }
-    if (targetMembership?.role === "OWNER" && managerMembership.role !== "OWNER") {
-        throw authorizationError("只有学校所有者可以管理 OWNER 账号", "SCHOOL_OWNER_REQUIRED", 403);
-    }
-    return {managerMembership, school, account, targetMembership};
+    await assertOwnerTargetChange(client, {manager, schoolId, accountId});
+    return {school, account, targetMembership};
 }
 
 export async function listSchoolLocalAccounts({managerAccountId, schoolId}) {
@@ -315,8 +344,8 @@ export async function createLocalAdministrator({managerAccountId, schoolId, user
     if (!new Set(["ADMIN", "OWNER"]).has(normalizedRole)) {
         throw authorizationError("本地管理员角色只能是 ADMIN 或 OWNER", "INVALID_SCHOOL_ROLE", 400);
     }
-    if (normalizedRole === "OWNER" && managerMembership.role !== "OWNER") {
-        throw authorizationError("只有学校所有者可以创建 OWNER", "SCHOOL_OWNER_REQUIRED", 403);
+    if (managerMembership.role !== "OWNER") {
+        throw authorizationError("只有学校所有者可以新建管理账号", "SCHOOL_OWNER_REQUIRED", 403);
     }
 
     const providerId = localProviderId(school.code, normalizedUsername);
@@ -324,18 +353,10 @@ export async function createLocalAdministrator({managerAccountId, schoolId, user
     return prisma.$transaction(async (tx) => {
         const manager = await lockSchoolManagement(tx, managerAccountId, schoolId);
         const existing = await tx.account.findUnique({where: {provider_providerId: {provider: LOCAL_PROVIDER, providerId}}});
-        await assertOwnerTargetChange(tx, {manager, schoolId, accountId: existing?.id, nextRole: normalizedRole});
-        const account = await tx.account.upsert({
-            where: {provider_providerId: {provider: LOCAL_PROVIDER, providerId}},
-            update: {
-                name: displayName,
-                localUsername: normalizedUsername,
-                localPasswordHash: passwordHash,
-                localDisabled: false,
-                localLoginFailures: 0,
-                localLockedUntil: null,
-            },
-            create: {
+        await assertOwnerTargetChange(tx, {manager, schoolId, nextRole: normalizedRole});
+        if (existing) throw authorizationError("此短账号已存在，请选择原账号另行授权", "LOCAL_USERNAME_EXISTS", 409, {accountId: existing.id});
+        const account = await tx.account.create({
+            data: {
                 provider: LOCAL_PROVIDER,
                 providerId,
                 name: displayName,
@@ -344,28 +365,13 @@ export async function createLocalAdministrator({managerAccountId, schoolId, user
                 providerData: {schoolCode: school.code},
             },
         });
-        if (existing) await revokeReplacedCredentialSessions(tx, account.id);
-        const membership = await tx.schoolMember.upsert({
-            where: {schoolId_accountId: {schoolId, accountId: account.id}},
-            update: {role: normalizedRole},
-            create: {schoolId, accountId: account.id, role: normalizedRole},
-        });
+        const membership = await tx.schoolMember.create({data: {schoolId, accountId: account.id, role: normalizedRole}});
+        await setManagementAuthority(tx, schoolId, account.id, null, normalizedRole);
         return {account: publicLocalAccount(account), role: membership.role};
     });
 }
 
 export async function updateManagedLocalAccount({managerAccountId, schoolId, accountId, name, pin, disabled}) {
-    const context = await loadManagedLocalAccount({managerAccountId, schoolId, accountId});
-    if (disabled === true && accountId === managerAccountId) {
-        throw authorizationError("不能停用当前登录的管理员账号", "CANNOT_DISABLE_SELF", 409);
-    }
-    if (disabled === true && context.targetMembership?.role === "OWNER") {
-        const ownerCount = await prisma.schoolMember.count({where: {schoolId, role: "OWNER"}});
-        if (ownerCount <= 1) {
-            throw authorizationError("不能停用学校最后一个 OWNER", "LAST_SCHOOL_OWNER", 409);
-        }
-    }
-
     const accountData = {
         ...(name !== undefined ? {name: validateAccountName(name)} : {}),
         ...(disabled !== undefined ? {localDisabled: disabled === true} : {}),
@@ -380,6 +386,12 @@ export async function updateManagedLocalAccount({managerAccountId, schoolId, acc
     }
     const shouldRevokeSessions = pin !== undefined || disabled === true;
     return prisma.$transaction(async (tx) => {
+        const manager = await lockSchoolManagement(tx, managerAccountId, schoolId);
+        await loadManagedLocalAccount({manager, schoolId, accountId}, tx);
+        if (accountId === managerAccountId && (disabled === true || pin !== undefined))
+            throw authorizationError("本人改 PIN 须验证原 PIN，当前账号也不能自行停用", "CANNOT_DISABLE_SELF", 409);
+        if (disabled === true || pin !== undefined)
+            await assertOwnerTargetChange(tx, {manager, schoolId, accountId, unavailable: true});
         const account = await tx.account.update({
             where: {id: accountId},
             data: {
@@ -398,17 +410,13 @@ export async function updateManagedLocalAccount({managerAccountId, schoolId, acc
 }
 
 export async function deactivateLocalAccount({managerAccountId, schoolId, accountId}) {
-    const context = await loadManagedLocalAccount({managerAccountId, schoolId, accountId});
     if (accountId === managerAccountId) {
         throw authorizationError("不能注销当前登录的管理员账号", "CANNOT_DISABLE_SELF", 409);
     }
-    if (context.targetMembership?.role === "OWNER") {
-        const ownerCount = await prisma.schoolMember.count({where: {schoolId, role: "OWNER"}});
-        if (ownerCount <= 1) {
-            throw authorizationError("不能注销学校最后一个 OWNER", "LAST_SCHOOL_OWNER", 409);
-        }
-    }
     return prisma.$transaction(async (tx) => {
+        const manager = await lockSchoolManagement(tx, managerAccountId, schoolId);
+        await loadManagedLocalAccount({manager, schoolId, accountId}, tx);
+        await assertOwnerTargetChange(tx, {manager, schoolId, accountId, nextRole: null});
         const removedWorkspaces = await tx.workspaceMember.deleteMany({
             where: {accountId, workspace: {term: {schoolId}}},
         });
@@ -445,9 +453,9 @@ export async function changeOwnLocalPin({accountId, currentPin, newPin}) {
         throw loginError("当前 PIN 不正确", "CURRENT_PIN_INCORRECT");
     }
     const passwordHash = await bcrypt.hash(newPin, BCRYPT_ROUNDS);
-    await prisma.$transaction([
+    try { await prisma.$transaction([
         prisma.account.update({
-            where: {id: accountId},
+            where: {id: accountId, tokenVersion: account.tokenVersion, localPasswordHash: account.localPasswordHash, localDisabled: false},
             data: {
                 localPasswordHash: passwordHash,
                 localLoginFailures: 0,
@@ -459,7 +467,11 @@ export async function changeOwnLocalPin({accountId, currentPin, newPin}) {
             where: {accountId, revokedAt: null},
             data: {revokedAt: new Date()},
         }),
-    ]);
+    ]); }
+    catch (error) {
+        if (error.code === "P2025") throw authorizationError("PIN 或账号状态已变化，请重新登录核对", "LOCAL_PIN_CHANGED", 409);
+        throw error;
+    }
 }
 
 export async function recoverLocalOwner({setupKey, schoolCode, username, newPin}) {
@@ -470,40 +482,26 @@ export async function recoverLocalOwner({setupKey, schoolCode, username, newPin}
         throw authorizationError("新 PIN 需为4至8位数字", "INVALID_TEACHER_PIN", 400);
     }
     const normalizedSchoolCode = normalizeSchoolCode(schoolCode);
-    const account = await prisma.account.findUnique({
-        where: {
-            provider_providerId: {
-                provider: LOCAL_PROVIDER,
-                providerId: localProviderId(normalizedSchoolCode, username),
-            },
-        },
-    });
-    const school = await prisma.school.findUnique({where: {code: normalizedSchoolCode}});
-    const ownerMembership = account && school
-        ? await prisma.schoolMember.findUnique({
-            where: {schoolId_accountId: {schoolId: school.id, accountId: account.id}},
-        })
-        : null;
-    if (!account || ownerMembership?.role !== "OWNER") {
-        throw loginError("未找到对应的学校 OWNER", "LOCAL_OWNER_NOT_FOUND", 404);
-    }
     const passwordHash = await bcrypt.hash(newPin, BCRYPT_ROUNDS);
-    await prisma.$transaction([
-        prisma.account.update({
+    await prisma.$transaction(async tx => {
+        const [school] = await tx.$queryRaw`SELECT "id" FROM "School" WHERE "code" = ${normalizedSchoolCode} FOR UPDATE`;
+        const account = school && await tx.account.findUnique({
+            where: {provider_providerId: {provider: LOCAL_PROVIDER, providerId: localProviderId(normalizedSchoolCode, username)}},
+            select: {id: true, schoolMemberships: {where: {schoolId: school.id, role: "OWNER"}, select: {accountId: true}}},
+        });
+        if (!account?.schoolMemberships.length)
+            throw loginError("未找到对应的学校 OWNER", "LOCAL_OWNER_NOT_FOUND", 404);
+        await tx.account.update({
             where: {id: account.id},
             data: {
                 localPasswordHash: passwordHash,
                 localDisabled: false,
                 localLoginFailures: 0,
                 localLockedUntil: null,
-                tokenVersion: {increment: 1},
             },
-        }),
-        prisma.accountSession.updateMany({
-            where: {accountId: account.id, revokedAt: null},
-            data: {revokedAt: new Date()},
-        }),
-    ]);
+        });
+        await revokeReplacedCredentialSessions(tx, account.id);
+    });
 }
 
 export function publicLocalAccount(account) {
