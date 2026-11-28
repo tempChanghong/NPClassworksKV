@@ -16,6 +16,7 @@ function adminClass(id, name) {
 }
 
 test("Class 1 can explicitly keep minor subjects in the administrative class", () => {
+    assert.fail("CI_MAIN_GATE_EXPECTED_FAILURE");
     const result = buildAdministrativeClassCourseOptions({
         administrativeClass: adminClass("g2-c1", "高二1班"),
         subjectRules: [
