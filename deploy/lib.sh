@@ -82,11 +82,24 @@ wait_for_backend() {
   local attempts="${1:-30}"
   local count=1
   while (( count <= attempts )); do
-    if compose exec -T backend node -e "fetch('http://127.0.0.1:3000/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+    if compose exec -T backend node -e "fetch('http://127.0.0.1:3000/ready',{redirect:'error',signal:AbortSignal.timeout(3000)}).then(async r=>process.exit(r.ok&&(await r.json()).status==='success'?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
       return 0
     fi
     sleep 2
     ((count++))
   done
+  return 1
+}
+
+wait_for_frontend() {
+  local attempts="$1" expected_release="$2" count=1 output
+  while (( count <= attempts )); do
+    if output="$(compose exec -T backend node --input-type=module - "$expected_release" < "$DEPLOY_DIR/check-frontend.mjs" 2>&1)"; then
+      return 0
+    fi
+    sleep 2
+    ((count++))
+  done
+  log "前端发布探测失败：$output"
   return 1
 }
