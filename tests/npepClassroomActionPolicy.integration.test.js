@@ -197,12 +197,14 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
       const path = `/schools/${school.id}/${schoolPolicy}`;
       const change = (scopeKind, scopeId, operation, {actions = null, usbKey = null, keyId = null} = {}) =>
         ({termId: term.id, scopeKind, scopeId, operation, actions, usbKey, keyId});
+      const readScope = (kind, id) => request(`${path}/scope/${term.id}/${kind}/${id}`, owner.token, undefined, '0.16', 6);
+      const previewManaged = draft => request(path + '/preview', owner.token, {requestId: randomUUID(), change: draft}, '0.16', 6);
       const check = device => request('/device/managed-uninstall', device.bearer, undefined, '0.20');
       const issue = (device, installId, policyVersion) => request('/device/managed-uninstall/issue', device.bearer,
         {requestId: randomUUID(), installId, policyVersion}, '0.20');
       const redeem = (installId, token) => request('/device/managed-uninstall/redeem', '', {requestId: randomUUID(), installId, token}, '0.20');
       const publish = async draft => {
-        const shown = await request(path + '/preview', owner.token, {requestId: randomUUID(), change: draft}, '0.16', 6);
+        const shown = await previewManaged(draft);
         assert.equal(shown.status, 200, JSON.stringify(shown.error));
         assert.equal(shown.data.canApply, true);
         const saved = await request(path, owner.token, {requestId: randomUUID(), change: draft, expectedVersion: shown.data.version}, '0.16', 6);
@@ -216,24 +218,79 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
       const before = await check(front);
       assert.equal(before.status, 200, JSON.stringify(before.error));
       assert.equal(before.data.rule, null);
+      const initial = await readScope('GRADE', grade.id);
+      assert.equal(initial.status, 200, JSON.stringify(initial.error));
+      assert.equal(initial.data.rooms.length, 2);
+      const runtimeBefore = await getPolicy(front, 5);
+      for (const room of initial.data.rooms) {
+        assert.equal(room.before.source, 'LEGACY', 'Console schema 6 needs an explicit policy source');
+        assert.equal(room.before.actions, null);
+        assert.equal(room.before.usbCount, 0);
+        assert.equal(room.before.minimumReceiptSchema, 1);
+        assert.deepEqual(room.after, room.before);
+      }
       const install = randomUUID();
       assert.equal((await issue(front, install, before.data.version)).status, 409);
       await publish(change('GRADE', grade.id, 'REGISTER_USB', {usbKey: key('卸载验证用测试钥匙')}));
+      const uninstallOnly = {...change('CLASS', seven.id, 'SET_POLICY'), classActionOverrides: {
+        stopScheduledMonitoring: null, exitBackground: null, switchClassroomMode: null,
+        startManualStudy: null, startManualRecording: null, uninstallTools: {rule: choice('VERIFY', 'USB')}
+      }};
+      const classDeny = {...uninstallOnly, classActionOverrides: {...uninstallOnly.classActionOverrides, uninstallTools: {rule: choice('DENY')}}};
+      const denial = await previewManaged(classDeny);
+      assert.equal(denial.status, 200, JSON.stringify(denial.error));
+      const denied = denial.data.rooms[0].after;
+      assert.equal(denied.source, 'CLASS');
+      assert.deepEqual(denied.actions.uninstallTools, choice('DENY'));
+      assert.equal(denied.usbCount, 0);
+      assert.equal(denied.policyId, runtimeBefore.policyId);
+      const standalone = await previewManaged(uninstallOnly);
+      assert.equal(standalone.status, 200, JSON.stringify(standalone.error));
+      assert.equal(standalone.data.canApply, true);
+      const previewed = standalone.data.rooms[0].after;
+      assert.equal(previewed.source, 'CLASS');
+      assert.equal(previewed.actionOrigins.stopScheduledMonitoring, 'LEGACY');
+      assert.equal(previewed.actionOrigins.uninstallTools, 'CLASS');
+      assert.equal(previewed.actions.exitBackground, null);
+      assert.deepEqual(previewed.actions.uninstallTools, choice('VERIFY', 'USB'));
+      assert.equal(previewed.usbCount, 1);
+      assert.equal(previewed.minimumReceiptSchema, 1);
+      assert.equal(previewed.policyId, runtimeBefore.policyId);
+      await publish(uninstallOnly);
+      const classScope = await readScope('CLASS', seven.id);
+      assert.equal(classScope.status, 200, JSON.stringify(classScope.error));
+      assert.deepEqual(classScope.data.rooms[0].before, previewed);
+      const runtimeAfter = await getPolicy(front, 5);
+      assert.equal(runtimeAfter.source, 'LEGACY');
+      assert.equal(runtimeAfter.actions.exitBackground, null);
+      assert.equal('uninstallTools' in runtimeAfter.actions, false);
+      assert.deepEqual(runtimeAfter.usbKeys, []);
+      assert.equal(runtimeAfter.policyId, runtimeBefore.policyId);
+      await publish(change('CLASS', seven.id, 'SET_POLICY'));
       assert.equal((await publish(edit('VERIFY'))).changedClasses, 2);
+      const published = await readScope('GRADE', grade.id);
+      assert.equal(published.status, 200, JSON.stringify(published.error));
+      for (const room of published.data.rooms) {
+        assert.equal(room.before.source, 'GRADE');
+        assert.equal(room.before.actionOrigins.uninstallTools, 'GRADE');
+        assert.deepEqual(room.before.actions.uninstallTools, choice('VERIFY', 'USB'));
+        assert.equal(room.before.usbCount, 1);
+      }
       const latest = await check(front);
       assert.equal(latest.data.identity.bindingId, front.binding.id);
       assert.equal(latest.data.identity.installationId, front.row.installationId);
       assert.notEqual(latest.data.identity.installationId, rear.row.installationId);
       assert.equal(latest.data.rule.factor, 'USB');
       assert.equal(latest.data.usbKeys.length, 1);
-      const classDeny = {...change('CLASS', seven.id, 'SET_POLICY'), classActionOverrides: {
-        stopScheduledMonitoring: null, exitBackground: null, switchClassroomMode: null,
-        startManualStudy: null, startManualRecording: null, uninstallTools: {rule: choice('DENY')}
-      }};
       const neighborBefore = await check(neighbor);
       const issued = await issue(neighbor, install, neighborBefore.data.version);
       assert.equal(issued.status, 200, JSON.stringify(issued.error));
       await publish(classDeny);
+      const inherited = (await readScope('CLASS', seven.id)).data.rooms[0].before;
+      assert.equal(inherited.source, 'GRADE');
+      assert.equal(inherited.actionOrigins.uninstallTools, 'CLASS');
+      assert.deepEqual(inherited.actions.uninstallTools, choice('DENY'));
+      assert.equal(inherited.usbCount, 0);
       assert.equal((await check(rear)).data.rule.mode, 'DENY');
       assert.equal((await check(neighbor)).data.version, neighborBefore.data.version, 'another class is unrelated');
       assert.equal((await issue(front, install, latest.data.version)).status, 409);
