@@ -16,11 +16,12 @@ const request=(sequence=1,extra={})=>({requestId:randomUUID(),context,sequence,s
 function fixture() {
   let data={status:null,commands:[],sessions:[]};
   const d={id:identity.deviceId,...identity,sessionId:context.sessionId,statusEpoch:1};
-  const tx={npepSessionReceipt:{findUnique:async()=>({deviceId:d.id,runId:context.runId,statusEpoch:1})}};
+  const session={deviceId:d.id,runId:context.runId,statusEpoch:1,expiresAt:new Date(Date.now()+60000)};
+  const tx={npepSessionReceipt:{findUnique:async()=>session}};
   const base={withRuntimeDevice:async(_auth,work)=>work(tx,d),withNoiseScreen:async(_token,work)=>work(tx,d),withRuntimeAdmin:async(_a,_b,_c,work)=>work(tx,d)};
   let policy={version,source:'Grade',rules:[{days:[4],start:'19:00',end:'20:00'}]};
   const repo={read:async()=>structuredClone(data),save:async(_tx,_id,value)=>{data=structuredClone(value);},policy:async()=>structuredClone(policy)};
-  return {service:createNpepNoiseScheduleRuntime(base,repo),data:()=>data,setPolicy:p=>{policy=p;},d};
+  return {service:createNpepNoiseScheduleRuntime(base,repo),data:()=>data,setPolicy:p=>{policy=p;},d,session};
 }
 test('0.7 wire rejects missing capability, raw PCM, invalid dates and coercion',()=>{
   assert.equal(validateNoiseScheduleWire('exchangeRequest',request()),true);
@@ -61,6 +62,23 @@ test('future schedule observation never reports applied and cannot authorize res
   const view=await f.service.screen('screen'); assert.equal(view.online,false); assert.equal(view.applied,false);
   assert.equal((await f.service.management({},'school','device')).online,false);
   await assert.rejects(f.service.resume('screen',{requestId:randomUUID(),version,window}),{code:'DEVICE_OFFLINE'});
+});
+
+test('a fresh legacy observation cannot renew an expired device session or authorize another resume',async()=>{
+  const f=fixture();
+  await f.service.exchange({},request());
+  assert.equal((await f.service.screen('screen')).applied,true);
+  const original={requestId:randomUUID(),version,window};
+  const queued=await f.service.resume('screen',original);
+  f.session.expiresAt=new Date(0);
+  const before=f.data().receivedAt;
+  await assert.rejects(f.service.exchange({},request(2)),{code:'SESSION_SUPERSEDED'});
+  assert.equal(f.data().receivedAt,before);
+  const view=await f.service.screen('screen');
+  assert.equal(view.online,false); assert.equal(view.applied,false);
+  await assert.rejects(f.service.resume('screen',{requestId:randomUUID(),version,window}),{code:'DEVICE_OFFLINE'});
+  assert.equal((await f.service.resume('screen',original)).command.commandId,queued.command.commandId);
+  assert.equal(f.data().commands.length,1);
 });
 
 test('server clock rollback invalidates schedule freshness and prevents resume from an old observation',async t=>{

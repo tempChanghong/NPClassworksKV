@@ -48,8 +48,14 @@ export const noiseScheduleRuntimeRepository = {
 };
 
 export function createNpepNoiseScheduleRuntime(base,repo=noiseScheduleRuntimeRepository) {
-  const fresh=(a,d)=>!!a.status && a.context?.sessionId===d.sessionId && a.context?.statusEpoch===d.statusEpoch &&
-    digest(a.context.identity)===digest(identityOf(d)) && recentObservation(a.receivedAt);
+  async function currentSession(tx,d,context) {
+    if (!context || context.sessionId!==d.sessionId || context.statusEpoch!==d.statusEpoch ||
+        digest(context.identity)!==digest(identityOf(d))) return false;
+    const session=await tx.npepSessionReceipt.findUnique({where:{sessionId:context.sessionId}});
+    return !!session && session.deviceId===d.id && session.runId===context.runId &&
+      session.statusEpoch===context.statusEpoch && session.expiresAt>new Date();
+  }
+  const fresh=(tx,a,d)=>!!a.status && recentObservation(a.receivedAt) && currentSession(tx,d,a.context);
   function clean(a) {
     for (const c of a.commands) if (!c.receipt && Date.parse(c.expiresAt)<=Date.now()) c.receipt={commandId:c.command.commandId,outcome:'UNKNOWN'};
     a.commands=a.commands.slice(-32);
@@ -59,7 +65,7 @@ export function createNpepNoiseScheduleRuntime(base,repo=noiseScheduleRuntimeRep
     if (!d) return {supported:false,online:false,applied:false,policy:null,status:null,receivedAt:null,commands:[],sessions:[]};
     const a=await repo.read(tx,d.id), policy=await repo.policy(tx,d); clean(a);
     await repo.save(tx,d.id,a);
-    const online=fresh(a,d), applied=online&&a.status.version===policy.version;
+    const online=await fresh(tx,a,d), applied=online&&a.status.version===policy.version;
     return {supported:!!a.status,online,applied,policy,status:a.status,receivedAt:a.receivedAt??null,commands:a.commands.slice(-5),sessions:a.sessions};
   }
   return {
@@ -70,7 +76,7 @@ export function createNpepNoiseScheduleRuntime(base,repo=noiseScheduleRuntimeRep
       const a=await repo.read(tx,d.id); clean(a);
       const old=a.commands.find(c=>c.requestId===b.requestId);
       if (old) {requireSame(old.digest,digest(b),'IDEMPOTENCY_CONFLICT');return old;}
-      if (!fresh(a,d)) fail(409,'DEVICE_OFFLINE');
+      if (!await fresh(tx,a,d)) fail(409,'DEVICE_OFFLINE');
       const p=await repo.policy(tx,d);
       requireSame(b.version,p.version,'SCHEDULE_VERSION_CONFLICT');
       requireSame(b.version,a.status.version,'STATE_CHANGED'); requireSame(b.window,a.status.window,'STATE_CHANGED');
@@ -82,9 +88,7 @@ export function createNpepNoiseScheduleRuntime(base,repo=noiseScheduleRuntimeRep
     }),
     exchange:(auth,b)=>base.withRuntimeDevice(auth,async(tx,d)=>{
       requireSame(b.context.identity,identityOf(d),'AUTH_INVALID');
-      const session=await tx.npepSessionReceipt.findUnique({where:{sessionId:b.context.sessionId}});
-      if (!session || session.deviceId!==d.id || session.runId!==b.context.runId || session.statusEpoch!==b.context.statusEpoch ||
-          d.sessionId!==b.context.sessionId || d.statusEpoch!==b.context.statusEpoch) fail(409,'SESSION_SUPERSEDED');
+      if (!await currentSession(tx,d,b.context)) fail(409,'SESSION_SUPERSEDED');
       const a=await repo.read(tx,d.id); clean(a);
       if (a.context && digest(a.context)===digest(b.context) && b.sequence<=a.sequence) {
         if (b.sequence!==a.sequence || a.digest!==digest(b)) fail(409,'SEQUENCE_CONFLICT');

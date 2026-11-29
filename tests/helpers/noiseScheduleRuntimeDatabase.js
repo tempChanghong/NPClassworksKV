@@ -37,6 +37,28 @@ export async function verifyNoiseScheduleRuntimeDatabase(t,{fixture,request,pris
     assert.equal((await n7('/device/noise-schedule',{auth:d.auth,body:req({context,sequence:4,status:{...status,schoolNow:'2026-02-30T10:00:00.000'}})})).status,400);
     const other=await fixture(); assert.equal((await n7(management,{auth:other.admin})).status,403);
   });
+  await t.test('an expired 0.7 session cannot renew a lease, and the next session can reconnect',async()=>{
+    const f=await setup(),d=await activate(f),session=await open(d);
+    const context={identity:{...identity,deviceId:d.deviceId,bindingRevision:d.bindingRevision,credentialGeneration:1},
+      runId:session.body.runId,sessionId:session.sessionId,statusEpoch:session.statusEpoch,controlEpoch:randomUUID()};
+    const status={capability:'noise.schedule',version:null,source:'None',owner:'None',reason:'POLICY_EXPIRED',
+      schoolNow:null,clockReady:false,dateNeedsReview:false,window:null,next:null,sessionId:null,leaseRemainingSeconds:0,receipt:null};
+    const exchange=(c,sequence)=>n7('/device/noise-schedule',{auth:d.auth,body:req({context:c,sequence,status})});
+    const management=`/schools/${f.school.id}/devices/${d.deviceId}/noise-schedule`;
+    assert.equal((await exchange(context,1)).data.confirmed,true);
+    assert.equal((await n7(management,{auth:f.admin})).data.online,true);
+    await prisma.npepSessionReceipt.update({where:{sessionId:session.sessionId},data:{expiresAt:new Date(0)}});
+    const rejected=await exchange(context,2);
+    assert.equal(rejected.status,409);
+    assert.equal(rejected.error.code,'SESSION_SUPERSEDED');
+    assert.equal((await n7(management,{auth:f.admin})).data.online,false);
+
+    const next=await open(d,session.statusEpoch);
+    const reconnected={...context,runId:next.body.runId,sessionId:next.sessionId,statusEpoch:next.statusEpoch};
+    assert.equal((await exchange(reconnected,1)).data.confirmed,true);
+    assert.equal((await n7(management,{auth:f.admin})).data.online,true);
+    assert.equal((await exchange(context,3)).error.code,'SESSION_SUPERSEDED');
+  });
   await t.test('N4.3c actual .NET scheduler and 0.6/0.7 transport through disposable SQL', {skip:!process.env.NPEP_N3_ACCEPTANCE_DLL,timeout:120000},async()=>{
     const f=await setup(),screenToken=randomUUID(),screenPin='725316';
     await prisma.classroomScreenBinding.update({where:{id:f.binding.id},
