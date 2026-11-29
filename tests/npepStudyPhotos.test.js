@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import jpeg from 'jpeg-js';
 import express from 'express';
-import {once} from 'node:events';
+import {EventEmitter, once} from 'node:events';
 import {createNpepPhotoRouter} from '../routes/v2/npepPhotos.js';
 import {cleanupStudyPhotos} from '../services/npepPhotoMaintenance.js';
 import {fixture as seatingFixture} from './helpers/npepSeatingFixture.js';
@@ -124,6 +124,30 @@ test('bounded JPEG worker decodes real synthetic pixels, strips metadata and pri
   assert.deepEqual(await store.read(id,photoHash(image.bytes)),image.bytes);await store.remove(id);await store.remove(id);
   await assert.rejects(store.read(id,photoHash(image.bytes)));
   await assert.rejects(sanitizePhoto(Buffer.from('not an image')),e=>e.code==='INVALID_PHOTO');
+});
+test('a failed JPEG worker shutdown is observed and does not affect the next upload', async () => {
+  const {bytes} = fixture();
+  const image = await sanitizePhoto(bytes, input => {
+    const worker = new EventEmitter();
+    worker.terminate = async () => { throw new Error('worker shutdown failed'); };
+    queueMicrotask(() => worker.emit('message', {bytes: input, width: 2, height: 2}));
+    return worker;
+  });
+  assert.deepEqual(image.bytes, bytes);
+  assert.equal((await sanitizePhoto(bytes)).width, 2);
+});
+test('an incomplete JPEG worker reply fails just that upload and frees its worker slot', async () => {
+  const {bytes} = fixture();
+  const startWorker = () => {
+    const worker = new EventEmitter();
+    worker.terminate = async () => 0;
+    queueMicrotask(() => worker.emit('message', {}));
+    return worker;
+  };
+  for (let i = 0; i < 3; i++) {
+    await assert.rejects(sanitizePhoto(bytes, startWorker), e => e.photoEncoding && e.message === 'INVALID_PHOTO');
+  }
+  assert.equal((await sanitizePhoto(bytes)).width, 2);
 });
 test('new defaults are three seconds while explicitly saved five seconds is preserved', () => {
   const settings=defaultStudySettings();assert.equal(settings.noise.highContinuousSeconds,3);assert.equal(settings.photos.continuousSeconds,3);

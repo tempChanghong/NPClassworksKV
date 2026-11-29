@@ -6,24 +6,34 @@ import {fail, UUID} from '../domain/npep/wire.js';
 import {jpegDimensions, photoHash, PHOTO_LIMITS} from '../domain/npep/studyPhotos.js';
 let workers = 0;
 const comparisonPath = value => process.platform === 'win32' ? value.toLowerCase() : value;
-export async function sanitizePhoto(bytes) {
+const startPhotoWorker = bytes => new Worker(new URL('./npepPhotoImageWorker.js', import.meta.url), {workerData: bytes,
+  execArgv: [], resourceLimits: {maxOldGenerationSizeMb: 96, maxYoungGenerationSizeMb: 16}});
+export async function sanitizePhoto(bytes, startWorker = startPhotoWorker) {
   jpegDimensions(bytes);
   if (workers >= 2) fail(503, 'PHOTO_ENCODER_BUSY');
   workers++;
   try {
     return await new Promise((resolve, reject) => {
-      const worker = new Worker(new URL('./npepPhotoImageWorker.js', import.meta.url), {workerData: bytes,
-        execArgv: [], resourceLimits: {maxOldGenerationSizeMb: 96, maxYoungGenerationSizeMb: 16}});
+      const worker = startWorker(bytes);
       let done = false;
       const finish = (error, result) => {
         if (done) return;
-        done = true; clearTimeout(timer); void worker.terminate();
-        error ? reject(error) : resolve({...result, bytes: Buffer.from(result.bytes)});
+        done = true;
+        clearTimeout(timer);
+        // A worker cleanup failure must not become an unhandled rejection in the server.
+        void worker.terminate().catch(() => {});
+        if (error) reject(error);
+        else resolve(result);
       };
-      const timer = setTimeout(() => finish(Object.assign(new Error('PHOTO_ENCODING_TIMEOUT'), {photoEncoding: true})), 5000);
-      worker.once('message', r => finish(r.error ? Object.assign(new Error('INVALID_PHOTO'), {photoEncoding: true}) : null, r));
-      worker.once('error', () => finish(Object.assign(new Error('INVALID_PHOTO'), {photoEncoding: true})));
-      worker.once('exit', () => { if (!done) finish(Object.assign(new Error('INVALID_PHOTO'), {photoEncoding: true})); });
+      const encodingFailure = (code = 'INVALID_PHOTO') => Object.assign(new Error(code), {photoEncoding: true});
+      const timer = setTimeout(() => finish(encodingFailure('PHOTO_ENCODING_TIMEOUT')), 5000);
+      worker.once('message', result => {
+        if (done) return;
+        if (!(result?.bytes instanceof Uint8Array) || result.error) return finish(encodingFailure());
+        finish(null, {bytes: Buffer.from(result.bytes), width: result.width, height: result.height});
+      });
+      worker.once('error', () => finish(encodingFailure()));
+      worker.once('exit', () => finish(encodingFailure()));
     });
   } finally { workers--; }
 }
