@@ -65,7 +65,7 @@ export function createCredentialProgress(base, repo) {
     const now = new Date();
     const bindings = new Map((await tx.classroomScreenBinding.findMany({where: {schoolId, id: {in: bindingIds}},
       select: {id: true, npepBindingRevision: true, isActive: true, administrativeClassId: true,
-        administrativeClass: {select: {isActive: true, termId: true, term: {select: {status: true}}}}}}))
+        administrativeClass: {select: {isActive: true, termId: true, gradeId: true, term: {select: {status: true}}}}}}))
       .map(binding => [binding.id, binding]));
     const devices = new Map((await devicesAt(tx, config, schoolId, bindingIds, now)).map(device => [device.screenBindingId, device]));
     const deviceIds = original.flatMap(target => target.deviceId ? [target.deviceId] : []);
@@ -80,6 +80,7 @@ export function createCredentialProgress(base, repo) {
       const device = devices.get(target.bindingId);
       if (!sameDeployment || !binding?.isActive || !binding.administrativeClass?.isActive ||
           binding.administrativeClass.termId !== termId || binding.administrativeClass.term?.status !== 'ACTIVE' ||
+          scopeKind === 'GRADE' && binding.administrativeClass.gradeId !== scopeId ||
           binding.administrativeClassId !== target.classId || binding.npepBindingRevision !== target.bindingRevision ||
           target.deviceId && (device?.id !== target.deviceId || device.bindingRevision !== target.bindingRevision ||
             device.administrativeClassId !== target.classId)) return {...row, status: 'REBOUND'};
