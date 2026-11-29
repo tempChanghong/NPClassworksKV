@@ -25,4 +25,14 @@ services:
     working_dir: /app
     volumes:
       - ./scripts/npep-config.js:/app/scripts/npep-config.js:ro
-    command: ["node", "-e", "require('http').createServer((req,res)=>{res.writeHead(req.url==='/ready'?200:404);res.end()}).listen(3000,'0.0.0.0')"]
+    command:
+      - node
+      - -e
+      - |
+        require('node:http').createServer((req, res) => {
+          if (req.url !== '/ready') {
+            res.writeHead(404).end();
+            return;
+          }
+          res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({status: 'success'}));
+        }).listen(3000, '0.0.0.0');
