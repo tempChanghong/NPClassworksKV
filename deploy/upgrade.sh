@@ -87,9 +87,13 @@ git -C "$FRONTEND_ROOT" checkout --detach "$frontend_ref"
 [[ "$(current_ref "$FRONTEND_ROOT")" == "$frontend_ref" ]] || die "前端版本与部署计划不一致"
 log "构建并启动固定版本 backend=$backend_ref frontend=$frontend_ref"
 node "$REPO_ROOT/scripts/check-production-env.js" "$ENV_FILE"
+expected_frontend_release=""
+if grep -q '^ARG VITE_FRONTEND_RELEASE_COMMIT=' "$FRONTEND_ROOT/Dockerfile"; then
+  expected_frontend_release="$frontend_ref"
+fi
+export NPCLASSWORKS_WEB_RELEASE_COMMIT="$expected_frontend_release"
 compose build --pull backend frontend
-compose_application_up -d
-if ! wait_for_backend 45; then
+if ! compose_application_up -d || ! wait_for_backend 45 || ! wait_for_frontend 15 "$expected_frontend_release"; then
   # Recreating containers during rollback destroys their original logs.
   node "$DEPLOY_DIR/capture-failure.js" "$REPO_ROOT" "$ENV_FILE" "$COMPOSE_FILE" "$RUNTIME_DIR" || log "保存失败诊断失败；仍继续既定回退流程"
   if [[ "$rollback_on_failure" == true ]]; then
@@ -97,7 +101,7 @@ if ! wait_for_backend 45; then
     bash "$DEPLOY_DIR/rollback.sh" || die "自动回滚也失败，请立即人工检查容器与数据库状态"
     die "升级健康检查失败，已自动恢复上一组应用镜像；请查看容器日志后再重试"
   fi
-  die "升级后端未能就绪。可运行：bash deploy/rollback.sh"
+  die "升级后应用未能就绪。可运行：bash deploy/rollback.sh"
 fi
 
 # Publish only after health checks pass. Failed plans remain for diagnosis.
