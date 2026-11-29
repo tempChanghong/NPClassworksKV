@@ -436,6 +436,51 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
       await prisma.$executeRaw`DELETE FROM "NpepEquipmentInventory" WHERE "deviceId"=${front.row.id}::uuid`;
     });
 
+    for (const override of [false, true]) await t.test(`a timed website preview binds the entire grade draft (${override ? 'class overrides' : 'empty grade'})`, async () => {
+      const targetGrade = await prisma.grade.create({data: {termId: term.id,
+        name: override ? '全班独立规则年级' : '待编班', code: override ? 'OVERRIDE' : 'PENDING'}});
+      const scope = {termId: term.id, scopeKind: 'GRADE', scopeId: targetGrade.id};
+      const website = `/schools/${school.id}/website-policy`;
+      const timing = (path, body) => request(path, owner.token, body, '0.16', 1, 3);
+      if (override) {
+        const room = await prisma.workspace.create({data: {termId: term.id, gradeId: targetGrade.id, type: 'ADMIN_CLASS',
+          name: '独立规则班', code: 'OVERRIDE-01'}});
+        const classScope = {termId: term.id, scopeKind: 'CLASS', scopeId: room.id};
+        const classDraft = {rules: [{host: 'example.net', period: 'ALWAYS'}], unavailableBehavior: 'BLOCK'};
+        const classPreview = await timing(`${website}/preview`, {requestId: randomUUID(), scope: classScope, draft: classDraft});
+        assert.equal(classPreview.status, 200, JSON.stringify(classPreview.error));
+        const classSaved = await timing(website, {requestId: randomUUID(), scope: classScope, draft: classDraft,
+          expectedVersion: classPreview.data.version});
+        assert.equal(classSaved.status, 200, JSON.stringify(classSaved.error));
+      }
+      const draft = {rules: [{host: 'example.org', period: 'LESSON'}], unavailableBehavior: 'BLOCK'};
+      const preview = await timing(`${website}/preview`, {requestId: randomUUID(), scope, draft});
+      assert.equal(preview.status, 200, JSON.stringify(preview.error));
+      assert.equal(preview.data.canApply, true);
+      assert.deepEqual(preview.data.rows.map(row => row.after.source), override ? ['CLASS'] : []);
+
+      const apply = (draft, requestId = randomUUID()) => timing(website, {requestId, scope, draft, expectedVersion: preview.data.version});
+      for (const changed of [
+        {...draft, rules: [{host: 'example.org', period: 'BREAK'}]},
+        {...draft, unavailableBehavior: 'ALLOW'},
+      ]) {
+        const rejected = await apply(changed);
+        assert.equal(rejected.error?.code, 'WEBSITE_POLICY_STALE', 'the preview must identify more than its host list');
+        assert.equal(rejected.status, 409);
+      }
+
+      const requestId = randomUUID();
+      const equivalent = {...draft, rules: [{host: 'EXAMPLE.ORG', period: 'LESSON'}]};
+      const saved = await apply(equivalent, requestId);
+      assert.equal(saved.status, 200, JSON.stringify(saved.error));
+      assert.equal(saved.data.changedClasses, 0);
+      assert.deepEqual((await apply(equivalent, requestId)).data, saved.data);
+      assert.deepEqual((await timing(`${website}/receipts/${requestId}`)).data, saved.data);
+      const current = await timing(`${website}/scope/${term.id}/GRADE/${targetGrade.id}`);
+      assert.equal(current.status, 200, JSON.stringify(current.error));
+      assert.deepEqual(current.data.beforeDraft, draft);
+    });
+
     await t.test('OWNER and ADMIN only, original school and active term paths', async () => {
       assert.equal((await request(path, owner.token)).data.term.id, term.id);
       assert.equal((await request(path, admin.token)).status, 200);
