@@ -28,6 +28,6 @@ jobs:
     # Pin the reusable workflow definition; normal runs resolve the current source commits.
     uses: tempChanghong/NPEduTools/.github/workflows/npep-current.yml@365fd9abbcb9d6d2d0687a81e7ff78b6df9cd91a
     with:
-      desktop_sha: ${{ inputs.desktop_sha || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/merge-reviewed-20261129' && 'fb189885b26baed6a8a9b5931a9292628c4938cd') || (github.event_name == 'pull_request' && github.head_ref == 'integration/npep-main-20261129' && '365fd9abbcb9d6d2d0687a81e7ff78b6df9cd91a') || '' }}
+      desktop_sha: ${{ inputs.desktop_sha || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/merge-reviewed-20261129' && 'c2a48b7425a998d5e7d314f7b410f49c7649e090') || (github.event_name == 'pull_request' && github.head_ref == 'integration/npep-main-20261129' && '365fd9abbcb9d6d2d0687a81e7ff78b6df9cd91a') || '' }}
       web_sha: ${{ inputs.web_sha || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/merge-reviewed-20261129' && '7d4e59feb3037d945bc95546f4d54b8f2fe1dce7') || (github.event_name == 'pull_request' && github.head_ref == 'integration/npep-main-20261129' && 'e00e1008d83d30fddf47e7e1e94b5b2025982007') || '' }}
       backend_sha: ${{ inputs.backend_sha || '' }}
