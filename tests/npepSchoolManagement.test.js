@@ -6,12 +6,15 @@ import {createSchoolManagementService} from '../services/npepSchoolManagementSer
 
 function fixture() {
   const credentials=new Map(),requests=new Map(),equipment=new Map(),inventories=new Map(),audits=[];
-  const d={id:randomUUID(),schoolId:'school',administrativeClassId:'class',serverInstanceId:randomUUID(),deploymentEpoch:randomUUID(),bindingRevision:1,sessionId:randomUUID(),statusEpoch:1};
+  const d={id:randomUUID(),schoolId:'school',administrativeClassId:'class',screenBindingId:'screen',serverInstanceId:randomUUID(),deploymentEpoch:randomUUID(),bindingRevision:1,sessionId:randomUUID(),statusEpoch:1};
   const context={identity:{serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,deviceId:d.id,bindingRevision:1,credentialGeneration:1},sessionId:d.sessionId,runId:randomUUID(),statusEpoch:1};
-  const b={id:'screen',administrativeClassId:'class',npepBindingRevision:1,npepPairingRevision:0,npepPairingEnabled:false};
-  const tx={classroomScreenBinding:{update:async({data})=>{b.npepPairingEnabled=data.npepPairingEnabled;b.npepPairingRevision++;return b;}},npepScreenPairingTicket:{updateMany:async()=>{}},
+  const b={id:'screen',name:'前屏',administrativeClassId:'class',administrativeClass:{id:'class',name:'一班',termId:'term'},
+    npepBindingRevision:1,npepPairingRevision:0,npepPairingEnabled:false};
+  const tx={classroomScreenBinding:{findMany:async()=>[b],update:async({data})=>{b.npepPairingEnabled=data.npepPairingEnabled;b.npepPairingRevision++;return b;}},
+    npepDevice:{findMany:async()=>[d]},npepScreenPairingTicket:{updateMany:async()=>{}},
     npepAudit:{create:async x=>audits.push(x)},npepSessionReceipt:{findUnique:async()=>({deviceId:d.id,...context,expiresAt:new Date(Date.now()+60000)})}};
-  const base={withScheduleAdmin:async(_c,_s,fn)=>fn(tx),withRuntimeDevice:async(_a,fn)=>fn(tx,d),withRuntimeAdmin:async(_c,_s,_id,fn)=>fn(tx,d)};
+  const config={serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch};
+  const base={withScheduleAdmin:async(_c,_s,fn)=>fn(tx,config),withRuntimeDevice:async(_a,fn)=>fn(tx,d),withRuntimeAdmin:async(_c,_s,_id,fn)=>fn(tx,d)};
   const repo={binding:async()=>b,credential:async()=>credentials.get('class')??null,saveCredential:async(_t,_s,_c,x)=>credentials.set('class',x),
     request:async(_t,_s,id)=>requests.get(id),saveRequest:async(_t,_s,id,x)=>requests.set(id,x),equipment:async()=>equipment.get(d.id)??{revision:0,locked:false,microphoneId:null,cameraId:null},
     saveEquipment:async(_t,_d,x)=>equipment.set(d.id,x),inventory:async()=>inventories.get(d.id),saveInventory:async(_t,_d,x)=>inventories.set(d.id,x)};

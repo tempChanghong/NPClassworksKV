@@ -145,6 +145,46 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
     const gradeKey = key('老师值班 U 盘');
     const gradeRules = rules(choice('VERIFY', 'USB'), choice('VERIFY', 'ANY'));
 
+    await t.test('an old grade revocation stops counting a classroom that has since left that grade', async () => {
+      const isolatedSchool = await makeSchool('Grade transfer receipt fixture');
+      const actor = await session(isolatedSchool.id, 'OWNER');
+      const period = await prisma.academicTerm.create({data: {schoolId: isolatedSchool.id, name: 'Original term',
+        academicYear: 2099, semester: 1, status: 'ACTIVE'}});
+      const former = await prisma.grade.create({data: {termId: period.id, name: 'Original grade', code: 'ORIGINAL'}});
+      const next = await prisma.grade.create({data: {termId: period.id, name: 'New grade', code: 'NEW'}});
+      const classroom = await prisma.workspace.create({data: {termId: period.id, gradeId: former.id,
+        type: 'ADMIN_CLASS', name: 'Moving classroom', code: 'MOVE'}});
+      const screen = await device(classroom, 'Original screen', {school: isolatedSchool, owner: actor});
+      const root = '/schools/' + isolatedSchool.id;
+      const service = root + '/classroom-action-policy';
+      const originalKey = key('Original grade USB');
+      async function publish(operation, fields) {
+        const change = {termId: period.id, scopeKind: 'GRADE', scopeId: former.id, operation,
+          actions: null, usbKey: null, keyId: null, ...fields};
+        const preview = await request(service + '/preview', actor.token, {requestId: randomUUID(), change});
+        assert.equal(preview.status, 200);
+        const saved = await request(service, actor.token, {requestId: randomUUID(), change, expectedVersion: preview.data.version});
+        assert.equal(saved.status, 200, JSON.stringify(saved.error));
+        return saved.data;
+      }
+      await publish('REGISTER_USB', {usbKey: originalKey});
+      await publish('SET_POLICY', {actions: gradeRules});
+      const receipt = await publish('REVOKE_USB', {keyId: originalKey.keyId});
+      const effective = await getPolicy(screen);
+      assert.equal((await observe(screen, 1, {schemaVersion: 1, revision: effective.revision,
+        policyId: effective.policyId, error: null})).status, 200);
+      const url = root + '/classroom-credential-progress/' + receipt.requestId;
+      assert.equal((await request(url, actor.token)).data.screens[0].status, 'APPLIED');
+      await prisma.workspace.update({where: {id: classroom.id}, data: {gradeId: next.id}});
+      // Grade reassignment leaves the class ID, screen binding version and
+      // old device observation unchanged.
+      const old = await request(url, actor.token);
+      assert.equal(old.status, 200);
+      assert.equal(old.data.scopeId, former.id);
+      assert.equal(old.data.screens[0].status, 'REBOUND');
+      assert.equal(old.data.screens[0].observedAt, null);
+    });
+
     await t.test('managed uninstall uses the original binding and atomically redeems a fresh policy once', async () => {
       const school = await makeSchool('卸载专项学校');
       const owner = await session(school.id, 'OWNER');

@@ -108,10 +108,17 @@ export function createNpepStudyDeviceService(base, repo = studyDeviceRepository)
   function cleanCommands(receipt, current, context) {
     receipt.commands ??= [];
     for (const record of receipt.commands) {
-      const mode = modeOf(receipt.status);
-      if (!record.receipt && endedCommand(record, current, context, mode))
+      const matches = currentCommand(record, current, context, modeOf(receipt.status));
+      const expiresAt = Date.parse(record.expiresAt);
+      if (!record.receipt && (!matches || expiresAt <= Date.now())) {
         record.receipt = {commandId: record.command.commandId, outcome: 'UNKNOWN'};
-      if (record.receipt?.outcome === 'ACCEPTED' && !currentCommand(record, current, context, mode)) record.captureClosed = true;
+        // Only expiry of an already offered command can be reconciled later.
+        if (matches && record.durable && Date.parse(record.deliveredAt) < expiresAt) record.awaitingLateReceipt = true;
+      }
+      if (!matches) {
+        delete record.awaitingLateReceipt;
+        if (record.receipt?.outcome === 'ACCEPTED') record.captureClosed = true;
+      }
     }
     receipt.commands = receipt.commands.slice(-32);
   }
@@ -371,9 +378,14 @@ export function createNpepStudyDeviceService(base, repo = studyDeviceRepository)
       cleanCommands(receipt, current, body.context);
       const record = receipt.commands.find(record => record.command.commandId === body.receipt?.commandId
         && digest(record.context) === digest(body.context));
-      if (record && record.receipt?.outcome !== 'UNKNOWN') {
-        if (record.receipt) requireSame(record.receipt, body.receipt, 'IDEMPOTENCY_CONFLICT');
-        else if (!record.durable || record.deliveredAt) {
+      if (record) {
+        if (record.receipt && record.receipt.outcome !== 'UNKNOWN') {
+          requireSame(record.receipt, body.receipt, 'IDEMPOTENCY_CONFLICT');
+        } else if (record.awaitingLateReceipt || (!record.receipt && (!record.durable || record.deliveredAt))) {
+          if (record.awaitingLateReceipt) {
+            record.captureClosed = true;
+            delete record.awaitingLateReceipt;
+          }
           record.receipt = body.receipt;
           if (record.durable) await fieldActionRepository.processed(tx, device.id, record.command.commandId, body.receipt.outcome, new Date().toISOString());
         }

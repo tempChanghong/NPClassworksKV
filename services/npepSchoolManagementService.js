@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {createCredentialProgress, credentialProgressSnapshot, passwordProgressTargets, PASSWORD_ROTATION} from './npepCredentialProgress.js';
 import {prepareFirstClassroomScreen} from './npepFirstClassroomScreen.js';
 import {fail, digest, UUID} from '../domain/npep/wire.js';
 import {actionPolicyReceiptValid, websitePolicyReceiptValid, managementVerifier, managementRequestDigest, managementWriteValid, equipmentEndpointValid, equipmentWriteValid} from '../domain/npep/schoolManagement.js';
@@ -40,6 +41,7 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
     localMicrophoneOverride: row.localMicrophoneOverride ?? null} : null;
   async function audit(tx, schoolId, actorId, action, objectId) { await tx.npepAudit.create({data:{id:randomUUID(),schoolId,actorId,action,objectId}}); }
   return {
+    credentialProgress: createCredentialProgress(base, repo),
     prepareFirstScreen: (claims, schoolId, classId, body) => base.withScheduleAdmin(claims, schoolId,
       tx => prepareFirstClassroomScreen(tx, repo, claims.accountId, schoolId, classId, body)),
     read: (claims,schoolId,bindingId) => base.withScheduleAdmin(claims,schoolId,async tx => {
@@ -48,10 +50,11 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
     }),
     write: (claims,schoolId,bindingId,body) => {
       if(!managementWriteValid(body))fail(400,'INVALID_REQUEST');
-      return base.withScheduleAdmin(claims,schoolId,async tx => {
+      return base.withScheduleAdmin(claims,schoolId,async (tx,config) => {
         const b=await repo.binding(tx,schoolId,bindingId), hash=managementRequestDigest(body);
         const previous=await repo.request(tx,schoolId,body.requestId);
-        if(previous){if(previous.digest!==hash || previous.target!==bindingId)fail(409,'IDEMPOTENCY_CONFLICT');return previous.result;}
+        if(previous){if(previous.digest!==hash || previous.target!==bindingId ||
+          previous.actorId && previous.actorId!==claims.accountId)fail(409,'IDEMPOTENCY_CONFLICT');return previous.result;}
         if (body.expectedClassId !== undefined) {
           if (body.expectedClassId !== b.administrativeClassId || body.expectedBindingRevision !== b.npepBindingRevision)
             fail(409,'BINDING_CHANGED');
@@ -69,12 +72,17 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
         const updated = await tx.classroomScreenBinding.update({where:{id:b.id},data:{npepPairingEnabled:body.enabled,npepPairingRevision:{increment:1}}});
         await tx.npepScreenPairingTicket.updateMany({where:{screenBindingId:b.id,state:'READY'},data:{state:'CANCELLED'}});
         const result=admissionSettings(saved, updated);
-        await repo.saveRequest(tx,schoolId,body.requestId,{target:bindingId,digest:hash,result});
+        const rotation = body.secret === null ? {} : {kind: PASSWORD_ROTATION, actorId: claims.accountId,
+          progress: {termId: b.administrativeClass.termId, scopeKind: 'CLASS', scopeId: b.administrativeClassId,
+            revision: result.revision, scopeName: b.administrativeClass.name, ...credentialProgressSnapshot(config,
+              await passwordProgressTargets(tx, config, schoolId, b.administrativeClass))}};
+        await repo.saveRequest(tx,schoolId,body.requestId,{target:bindingId,digest:hash,result,...rotation});
         await audit(tx,schoolId,claims.accountId,'CLASS_MANAGEMENT_UPDATED',b.id);return result;
       });
     },
     devicePolicy: (auth, actionSchemaVersion = 1, websiteSchemaVersion = 0) => base.withRuntimeDevice(auth, async(tx,d) => ({
       identity:{serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,deviceId:d.id,bindingRevision:d.bindingRevision,credentialGeneration:1},
+      credentialReceiptSupported:true,
       credential:await repo.credential(tx,d.schoolId,d.administrativeClassId), equipment:publicPolicy(await repo.equipment(tx,d.id)),
       actionPolicy:await classroomPolicy?.devicePolicy(tx,d,actionSchemaVersion),
       ...(classroomPolicy ? {supportsManagedBackgroundReceipt: true} : {}),
@@ -127,7 +135,7 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
       });
     },
     observe: (auth,body) => base.withRuntimeDevice(auth,async(tx,d)=>{
-      const keys=['requestId','context','sequence','microphones','cameras','unlocked','appliedRevision','credentialRevision','selectedMicrophoneId','selectedCameraId','error','supportsLocalMicrophoneChange','localMicrophoneOverride','actionPolicyReceipt','websitePolicyReceipt'];
+      const keys=['requestId','context','sequence','microphones','cameras','unlocked','appliedRevision','credentialRevision','selectedMicrophoneId','selectedCameraId','error','supportsLocalMicrophoneChange','localMicrophoneOverride','actionPolicyReceipt','websitePolicyReceipt','credentialReceipt'];
       if(!body || Object.keys(body).some(k=>!keys.includes(k)) || !UUID.test(body.requestId ?? '') || !UUID.test(body.context?.sessionId ?? '') || !UUID.test(body.context?.runId ?? '') || !Number.isSafeInteger(body.context?.statusEpoch) || body.context.statusEpoch < 1 || Object.keys(body.context).some(k=>!['identity','sessionId','runId','statusEpoch'].includes(k)))fail(400,'INVALID_REQUEST');
       if(digest(body.context?.identity)!==digest({serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,deviceId:d.id,bindingRevision:d.bindingRevision,credentialGeneration:1}))fail(409,'SESSION_SUPERSEDED');
       const session=await tx.npepSessionReceipt.findUnique({where:{sessionId:body.context?.sessionId}});
@@ -139,6 +147,13 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
       if (Object.hasOwn(body,'supportsLocalMicrophoneChange') && typeof body.supportsLocalMicrophoneChange !== 'boolean') fail(400,'INVALID_REQUEST');
       if (Object.hasOwn(body,'localMicrophoneOverride') && (!equipmentEndpointValid(body.localMicrophoneOverride) ||
           (body.localMicrophoneOverride !== null && body.supportsLocalMicrophoneChange !== true))) fail(400,'INVALID_REQUEST');
+      if (Object.hasOwn(body,'credentialReceipt')) {
+        const proof = body.credentialReceipt;
+        if (!proof || Object.keys(proof).length !== 3 || !Number.isSafeInteger(proof.targetRevision) || proof.targetRevision < 0 ||
+            proof.appliedRevision !== body.credentialRevision ||
+            !(proof.error === null && proof.appliedRevision === proof.targetRevision ||
+              typeof proof.error === 'string' && /^[A-Z0-9_]{1,100}$/.test(proof.error))) fail(400,'INVALID_REQUEST');
+      }
       if (Object.hasOwn(body,'actionPolicyReceipt') && !actionPolicyReceiptValid(body.actionPolicyReceipt)) fail(400,'INVALID_REQUEST');
       if (Object.hasOwn(body,'websitePolicyReceipt') && !websitePolicyReceiptValid(body.websitePolicyReceipt)) fail(400,'INVALID_REQUEST');
       if(body.error!==null && (typeof body.error!=='string'||!/^[_A-Z0-9]{1,100}$/.test(body.error)))fail(400,'INVALID_REQUEST');

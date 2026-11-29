@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {digest, fail, OPAQUE_ID, UUID} from '../domain/npep/wire.js';
+import {credentialProgressSnapshot} from './npepCredentialProgress.js';
 import {schoolManagementRepository} from './npepSchoolManagementService.js';
 
 const HEX = /^[0-9a-f]{64}$/;
@@ -397,7 +398,7 @@ async function prepare(tx, config, schoolId, change, schemaVersion) {
   const version = digest({change, currentTermId: current?.id ?? null, history, historicalScopeState, scopeName: scope.scopeName, revision: state.revision, rooms: scope.rooms,
     screens: scope.screens.map(({classId, bindingId, bindingName, bindingRevision, deviceId, deviceName}) =>
       ({classId, bindingId, bindingName, bindingRevision, deviceId, deviceName}))});
-  return {after, result: {...scope, historicalTerm: history, historicalScopeState, version, issues, canApply}};
+  return {after, rooms: selection.rooms, result: {...scope, historicalTerm: history, historicalScopeState, version, issues, canApply}};
 }
 
 export function createClassroomActionPolicyService(base) {
@@ -465,13 +466,30 @@ export function createClassroomActionPolicyService(base) {
         if (previous.kind !== KIND || previous.actorId !== claims.accountId || previous.digest !== signature) fail(409, 'IDEMPOTENCY_CONFLICT');
         return previous.result;
       }
-      const {after, result} = await prepare(tx, config, schoolId, body.change, schemaVersion);
+      const {after, rooms, result} = await prepare(tx, config, schoolId, body.change, schemaVersion);
       if (result.version !== body.expectedVersion || !result.canApply) fail(409, 'ACTION_POLICY_STALE');
       await saveState(tx, schoolId, after);
       const {termId, scopeId, scopeKind, operation, usbKey, keyId} = body.change;
       const receipt = {requestId: body.requestId, schoolId, termId, scopeId, scopeKind, operation, revision: after.revision,
         keyId: usbKey?.keyId ?? keyId, changedClasses: result.rooms.filter(effectiveChanged).length};
-      await schoolManagementRepository.saveRequest(tx, schoolId, body.requestId, {kind: KIND, actorId: claims.accountId, digest: signature, result: receipt});
+      let progress;
+      if (operation === 'REVOKE_USB') {
+        const affected = new Map();
+        for (const room of rooms) {
+          // A disconnected screen may still use a prior rule that required this key.
+          const effective = resolvePolicy(after, room);
+          const policyIds = {};
+          for (let schema = minimumReceiptSchema(effective); schema <= 5; schema++)
+            policyIds[schema] = policyProjection(room, effective, schema).policyId;
+          affected.set(room.id, {className: room.name, policyIds});
+        }
+        const targets = result.screens.filter(screen => affected.has(screen.classId))
+          .map(({classId, bindingId, bindingName, bindingRevision, deviceId}) =>
+            ({classId, bindingId, bindingName, bindingRevision, deviceId, ...affected.get(classId)}));
+        progress = {...credentialProgressSnapshot(config, targets), scopeName: result.scopeName};
+      }
+      await schoolManagementRepository.saveRequest(tx, schoolId, body.requestId,
+        {kind: KIND, actorId: claims.accountId, digest: signature, result: receipt, progress});
       const action = {SET_POLICY: 'CLASSROOM_ACTION_POLICY_UPDATED', REGISTER_USB: 'CLASSROOM_USB_KEY_REGISTERED', REVOKE_USB: 'CLASSROOM_USB_KEY_REVOKED'}[operation];
       await tx.npepAudit.create({data: {id: randomUUID(), schoolId, actorId: claims.accountId, action, objectId: receipt.keyId ?? scopeId}});
       return receipt;

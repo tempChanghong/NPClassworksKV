@@ -242,6 +242,54 @@ test('device study configuration uses actual router/auth/repository without gran
     stored=structuredClone(baseline);const wrong=restore();wrong.window={...window,end:'2026-10-12T21:29:00.000'};
     assert.equal((await resume(wrong)).error.code,'STATE_CHANGED');
   });
+  await t.test('a late receipt for the delivered original resume updates history without taking credit for later samples',async()=>{
+    stored=structuredClone(baseline);
+    const body=restore(), accepted=await resume(body);
+    const command=accepted.data.command;
+    assert.deepEqual((await exchange({...probe(),sequence:2})).data.command,command);
+    const original=stored.commands[0], now=Date.now();
+    original.deliveredAt=new Date(now-2000).toISOString();
+    const expiresAt=original.expiresAt=new Date(now-1000).toISOString();
+    assert.equal((await exchange({...probe(),sequence:3})).data.command,null);
+    assert.equal((await resume(body)).data.receipt.outcome,'UNKNOWN');
+    const receipt={commandId:command.commandId,outcome:'ACCEPTED'};
+    const late={...probe(),sequence:4,receipt};
+    assert.equal((await exchange(late)).data.command,null);
+    assert.deepEqual((await resume(body)).data.receipt,receipt);
+    const processed=fieldReceipts.get(body.requestId).data;
+    assert.equal(processed.commandId,command.commandId);
+    assert.equal(processed.outcome,'ACCEPTED');
+    assert.equal(stored.commands[0].expiresAt,expiresAt);
+    assert.equal(stored.commands[0].captureClosed,true);
+    assert.equal((await exchange(late)).data.confirmed,false);
+    const conflict={...probe(),sequence:5,receipt:{...receipt,outcome:'REJECTED'}};
+    assert.equal((await exchange(conflict)).error.code,'IDEMPOTENCY_CONFLICT');
+    const frame=execBody();
+    frame.sequence=100;
+    frame.status={owner:'Schedule',state:'Active',sessionId:randomUUID(),reason:'WINDOW_ACTIVE',clockReady:true,
+      schoolNow:'2026-10-12T19:02:01.000',window,signalFresh:true};
+    assert.equal((await execute(frame)).data.confirmed,true);
+    assert.ok(!fieldReceipts.get(body.requestId).data.sampleAt);
+  });
+  await t.test('late resume receipts cannot confirm an undelivered command, replaced bindings, or replaced policy',async()=>{
+    for(const change of ['undelivered','binding','session','policy']){
+      stored=structuredClone(baseline);
+      const body=restore(), accepted=await resume(body);
+      if(change!=='undelivered') {
+        assert.deepEqual((await exchange({...probe(),sequence:2})).data.command,accepted.data.command);
+        stored.commands[0].deliveredAt=new Date(Date.now()-2000).toISOString();
+      }
+      const record=stored.commands[0];
+      record.expiresAt=new Date(Date.now()-1000).toISOString();
+      if(change==='binding') record.context.identity.bindingRevision++;
+      if(change==='session') record.context.runId=randomUUID();
+      if(change==='policy') record.command.version='b'.repeat(64);
+      const frame={...probe(),sequence:3,receipt:{commandId:accepted.data.command.commandId,outcome:'ACCEPTED'}};
+      assert.equal((await exchange(frame)).data.command,null);
+      assert.equal(stored.commands[0].receipt.outcome,'UNKNOWN',change);
+      assert.equal(fieldReceipts.get(body.requestId).data.outcome,'QUEUED');
+    }
+  });
   await t.test('policy/session changes and command expiry withdraw delivery without implicit recovery',async()=>{
     stored=structuredClone(baseline);const created=await resume(restore());assert.equal((await resume(restore())).error.code,'COMMAND_PENDING');
     stored.commands[0].expiresAt=new Date(0).toISOString();const req=probe();req.sequence=2;
