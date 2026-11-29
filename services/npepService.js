@@ -443,6 +443,16 @@ export function createNpepService(prisma, deploymentProvider) {
       deviceValid(current, config);
       return {disposition: duplicate ? 'DUPLICATE' : 'APPLIED', acceptedSequence: body.sequence, receivedAt: receivedAt.toISOString(), nextPollSeconds: 20};
     }),
+    readManagedBackgroundRelease: (auth, body) => transaction(async (tx, config) => {
+      const row = await tx.npepDevice.findUnique({where: {credentialId: auth.id}});
+      if (!hashMatches(auth.hash, row?.secretHash) || row.serverInstanceId !== config.serverInstanceId ||
+          row.deploymentEpoch !== config.deploymentEpoch || row.bindingRevision !== body.expectedBindingRevision)
+        fail(401, 'AUTH_INVALID');
+      if (row.state !== 'REVOKED' || !await tx.npepAudit.findFirst({where: {
+        action: 'DEVICE_REVOKED', objectId: row.id, schoolId: row.schoolId, actorId: {not: null}
+      }, select: {id: true}})) fail(409, 'MANAGED_BINDING_RELEASE_REQUIRED');
+      return {deviceId: row.id, state: 'REVOKED'};
+    }),
     revoke: (auth, claims, schoolId, id, body) => transaction(async (tx, config) => {
       let current;
       if (claims) {

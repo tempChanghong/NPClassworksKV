@@ -101,8 +101,89 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
       {requestId: randomUUID(), context: device.context, sequence, microphones: [], cameras: [], unlocked: false,
         appliedRevision: 0, credentialRevision: 0, selectedMicrophoneId: null, selectedCameraId: null, error: null,
         ...(actionPolicyReceipt === undefined ? {} : {actionPolicyReceipt})});
+    await t.test('managed background evidence remains specific to the current screen and session', async () => {
+      const school = await makeSchool('受管回执专项学校');
+      const owner = await session(school.id, 'OWNER');
+      const term = await prisma.academicTerm.create({data: {schoolId: school.id, name: '专项学期',
+        academicYear: 2099, semester: 1, status: 'ACTIVE'}});
+      const dedicatedRoom = await prisma.workspace.create({data: {termId: term.id, type: 'ADMIN_CLASS',
+        name: '受管回执专项班', code: '90'}});
+      const front = await device(dedicatedRoom, '专项前屏', {school, owner});
+      const rear = await device(dedicatedRoom, '专项后屏', {school, owner});
+      const scope = `/schools/${school.id}/${schoolPolicy}/scope/${term.id}/CLASS/${dedicatedRoom.id}`;
+      const current = await request('/device/school-management', front.bearer, undefined);
+      assert.equal(current.data.supportsManagedBackgroundReceipt, true);
+      const {schemaVersion, policyId, revision} = current.data.actionPolicy;
+      const receipt = {schemaVersion, policyId, revision, error: null};
+      const evidence = {startup: 'REGISTERED', exitMode: 'password', policyPending: false};
+      assert.equal((await observe(front, 1, {...receipt, managedBackground: {...evidence, exitMode: 'allow'}})).status, 400);
+      assert.equal((await observe(front, 1, {...receipt, managedBackground: evidence})).status, 200);
+      assert.equal((await observe(rear, 1, receipt)).status, 200);
+      const {data} = await request(scope, owner.token);
+      const currentFront = data.screens.find(row => row.bindingId === front.binding.id);
+      assert.equal(currentFront.observationCurrent, true);
+      assert.deepEqual(currentFront.observed.managedBackground, evidence);
+      assert.equal(data.screens.find(row => row.bindingId === rear.binding.id).observed.managedBackground, undefined);
+      const nextRun = randomUUID();
+      const reopened = await request('/device/sessions', front.bearer,
+        {requestId: randomUUID(), ...identity, runId: nextRun, expectedStatusEpoch: front.context.statusEpoch}, '0.1');
+      assert.equal(reopened.status, 201);
+      front.context = {...front.context, runId: nextRun, sessionId: reopened.data.sessionId, statusEpoch: reopened.data.statusEpoch};
+      const after = await request(scope, owner.token);
+      assert.equal(after.data.screens.find(row => row.bindingId === front.binding.id).observationCurrent, false);
+      const revoke = expectedBindingRevision => ({requestId: randomUUID(), expectedBindingRevision});
+      const release = (screen, revision = screen.row.bindingRevision) =>
+        request('/device/managed-background-release', screen.bearer, revoke(revision), '0.1');
+      assert.equal((await release(front)).status, 409);
+      assert.equal((await request('/device/revoke', rear.bearer, revoke(rear.row.bindingRevision), '0.1')).status, 200);
+      assert.equal((await release(rear)).status, 409);
+      assert.equal((await request('/schools/' + school.id + '/devices/' + front.row.id + '/revoke',
+        owner.token, revoke(front.row.bindingRevision), '0.1')).status, 200);
+      assert.equal((await release(front, front.row.bindingRevision + 1)).status, 401);
+      assert.deepEqual((await release(front)).data, {deviceId: front.row.id, state: 'REVOKED'});
+    });
     const gradeKey = key('老师值班 U 盘');
     const gradeRules = rules(choice('VERIFY', 'USB'), choice('VERIFY', 'ANY'));
+
+    await t.test('an old grade revocation stops counting a classroom that has since left that grade', async () => {
+      const isolatedSchool = await makeSchool('Grade transfer receipt fixture');
+      const actor = await session(isolatedSchool.id, 'OWNER');
+      const period = await prisma.academicTerm.create({data: {schoolId: isolatedSchool.id, name: 'Original term',
+        academicYear: 2099, semester: 1, status: 'ACTIVE'}});
+      const former = await prisma.grade.create({data: {termId: period.id, name: 'Original grade', code: 'ORIGINAL'}});
+      const next = await prisma.grade.create({data: {termId: period.id, name: 'New grade', code: 'NEW'}});
+      const classroom = await prisma.workspace.create({data: {termId: period.id, gradeId: former.id,
+        type: 'ADMIN_CLASS', name: 'Moving classroom', code: 'MOVE'}});
+      const screen = await device(classroom, 'Original screen', {school: isolatedSchool, owner: actor});
+      const root = '/schools/' + isolatedSchool.id;
+      const service = root + '/classroom-action-policy';
+      const originalKey = key('Original grade USB');
+      async function publish(operation, fields) {
+        const change = {termId: period.id, scopeKind: 'GRADE', scopeId: former.id, operation,
+          actions: null, usbKey: null, keyId: null, ...fields};
+        const preview = await request(service + '/preview', actor.token, {requestId: randomUUID(), change});
+        assert.equal(preview.status, 200);
+        const saved = await request(service, actor.token, {requestId: randomUUID(), change, expectedVersion: preview.data.version});
+        assert.equal(saved.status, 200, JSON.stringify(saved.error));
+        return saved.data;
+      }
+      await publish('REGISTER_USB', {usbKey: originalKey});
+      await publish('SET_POLICY', {actions: gradeRules});
+      const receipt = await publish('REVOKE_USB', {keyId: originalKey.keyId});
+      const effective = await getPolicy(screen);
+      assert.equal((await observe(screen, 1, {schemaVersion: 1, revision: effective.revision,
+        policyId: effective.policyId, error: null})).status, 200);
+      const url = root + '/classroom-credential-progress/' + receipt.requestId;
+      assert.equal((await request(url, actor.token)).data.screens[0].status, 'APPLIED');
+      await prisma.workspace.update({where: {id: classroom.id}, data: {gradeId: next.id}});
+      // Grade reassignment leaves the class ID, screen binding version and
+      // old device observation unchanged.
+      const old = await request(url, actor.token);
+      assert.equal(old.status, 200);
+      assert.equal(old.data.scopeId, former.id);
+      assert.equal(old.data.screens[0].status, 'REBOUND');
+      assert.equal(old.data.screens[0].observedAt, null);
+    });
 
     await t.test('managed uninstall uses the original binding and atomically redeems a fresh policy once', async () => {
       const school = await makeSchool('卸载专项学校');

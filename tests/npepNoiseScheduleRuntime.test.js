@@ -16,11 +16,12 @@ const request=(sequence=1,extra={})=>({requestId:randomUUID(),context,sequence,s
 function fixture() {
   let data={status:null,commands:[],sessions:[]};
   const d={id:identity.deviceId,...identity,sessionId:context.sessionId,statusEpoch:1};
-  const tx={npepSessionReceipt:{findUnique:async()=>({deviceId:d.id,runId:context.runId,statusEpoch:1})}};
+  const session={deviceId:d.id,runId:context.runId,statusEpoch:1,expiresAt:new Date(Date.now()+60000)};
+  const tx={npepSessionReceipt:{findUnique:async()=>session}};
   const base={withRuntimeDevice:async(_auth,work)=>work(tx,d),withNoiseScreen:async(_token,work)=>work(tx,d),withRuntimeAdmin:async(_a,_b,_c,work)=>work(tx,d)};
   let policy={version,source:'Grade',rules:[{days:[4],start:'19:00',end:'20:00'}]};
   const repo={read:async()=>structuredClone(data),save:async(_tx,_id,value)=>{data=structuredClone(value);},policy:async()=>structuredClone(policy)};
-  return {service:createNpepNoiseScheduleRuntime(base,repo),data:()=>data,setPolicy:p=>{policy=p;},d};
+  return {service:createNpepNoiseScheduleRuntime(base,repo),data:()=>data,setPolicy:p=>{policy=p;},d,session};
 }
 test('0.7 wire rejects missing capability, raw PCM, invalid dates and coercion',()=>{
   assert.equal(validateNoiseScheduleWire('exchangeRequest',request()),true);
@@ -46,6 +47,35 @@ test('resume uses exact current version/window, stable ID and durable receipt',a
   await f.service.exchange({},request(3,{status:{...status(),receipt:{commandId:c.command.commandId,outcome:'ACCEPTED'}}}));
   assert.equal((await f.service.screen('screen')).commands[0].receipt.outcome,'ACCEPTED');
 });
+test('0.7 never redelivers a resume from a replaced policy or window',async()=>{
+  for (const change of ['policy','window']) {
+    const f=fixture(); await f.service.exchange({},request());
+    const original={requestId:randomUUID(),version,window};
+    const issued=await f.service.resume('screen',original);
+    assert.deepEqual((await f.service.exchange({},request(2))).command,issued.command);
+    const nextVersion=change==='policy'?'b'.repeat(64):version;
+    const nextWindow=change==='window'?{...window,end:'2026-10-01T20:30:00.000'}:window;
+    if (change==='policy') f.setPolicy({version:nextVersion,source:'Grade',rules:[{days:[4],start:'19:00',end:'20:00'}]});
+    const nextStatus={...status(),version:nextVersion,window:nextWindow};
+    assert.equal((await f.service.exchange({},request(3,{status:nextStatus}))).command,null);
+    const old=await f.service.resume('screen',original);
+    assert.equal(old.command.commandId,issued.command.commandId);
+    assert.equal(old.receipt.outcome,'UNKNOWN');
+    const next=await f.service.resume('screen',{requestId:randomUUID(),version:nextVersion,window:nextWindow});
+    assert.notEqual(next.command.commandId,issued.command.commandId);
+    const oldReceipt={commandId:issued.command.commandId,outcome:'ACCEPTED'};
+    assert.deepEqual((await f.service.exchange({},request(4,{status:{...nextStatus,receipt:oldReceipt}}))).command,next.command);
+    assert.deepEqual((await f.service.resume('screen',original)).receipt,oldReceipt);
+  }
+});
+test('0.7 only sends a pending command while the observed window is ready to resume',async()=>{
+  const f=fixture(); await f.service.exchange({},request());
+  const queued=await f.service.resume('screen',{requestId:randomUUID(),version,window});
+  assert.equal((await f.service.exchange({},request(2,{status:{...status(),reason:'OUTSIDE_WINDOW',window:null}}))).command,null);
+  const ownerActive={...status(),reason:'WINDOW_ACTIVE',owner:'Schedule',sessionId:randomUUID()};
+  assert.equal((await f.service.exchange({},request(3,{status:ownerActive}))).command,null);
+  assert.deepEqual((await f.service.exchange({},request(4))).command,queued.command);
+});
 test('saved/applied/active separate; policy edits and old Host never report current applied',async()=>{
   const f=fixture(); assert.equal((await f.service.screen('screen')).supported,false);
   await f.service.exchange({},request(1,{status:{...status(),owner:'Schedule',sessionId:randomUUID()}}));
@@ -61,6 +91,23 @@ test('future schedule observation never reports applied and cannot authorize res
   const view=await f.service.screen('screen'); assert.equal(view.online,false); assert.equal(view.applied,false);
   assert.equal((await f.service.management({},'school','device')).online,false);
   await assert.rejects(f.service.resume('screen',{requestId:randomUUID(),version,window}),{code:'DEVICE_OFFLINE'});
+});
+
+test('a fresh legacy observation cannot renew an expired device session or authorize another resume',async()=>{
+  const f=fixture();
+  await f.service.exchange({},request());
+  assert.equal((await f.service.screen('screen')).applied,true);
+  const original={requestId:randomUUID(),version,window};
+  const queued=await f.service.resume('screen',original);
+  f.session.expiresAt=new Date(0);
+  const before=f.data().receivedAt;
+  await assert.rejects(f.service.exchange({},request(2)),{code:'SESSION_SUPERSEDED'});
+  assert.equal(f.data().receivedAt,before);
+  const view=await f.service.screen('screen');
+  assert.equal(view.online,false); assert.equal(view.applied,false);
+  await assert.rejects(f.service.resume('screen',{requestId:randomUUID(),version,window}),{code:'DEVICE_OFFLINE'});
+  assert.equal((await f.service.resume('screen',original)).command.commandId,queued.command.commandId);
+  assert.equal(f.data().commands.length,1);
 });
 
 test('server clock rollback invalidates schedule freshness and prevents resume from an old observation',async t=>{

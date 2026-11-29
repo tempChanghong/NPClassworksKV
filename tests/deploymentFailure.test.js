@@ -46,12 +46,13 @@ test('diagnostic command failure is recorded and credentials in URLs are redacte
 
 test('real readiness failure branch captures evidence before rollback even if capture fails', () => {
   const source = readFileSync(new URL('../deploy/upgrade.sh', import.meta.url), 'utf8');
-  const branch = source.slice(source.indexOf('if ! wait_for_backend 45;'), source.indexOf('# Publish only'));
+  const branch = source.slice(source.indexOf('if ! compose_application_up -d'), source.indexOf('# Publish only'));
   assert.ok(branch.includes('capture-failure.js'));
   const shell = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : 'bash';
   const result = spawnSync(shell, ['-s'], {encoding: 'utf8', input: `set -e
 DEPLOY_DIR=/fake REPO_ROOT=/fake ENV_FILE=/fake/env COMPOSE_FILE=/fake/compose RUNTIME_DIR=/fake/runtime
 rollback_on_failure=true
+compose_application_up() { :; }
 wait_for_backend() { return 1; }
 node() { echo capture-attempt; return 1; }
 bash() { echo rollback-attempt; }
@@ -60,4 +61,46 @@ die() { echo failure-reported; exit 1; }
 ${branch}`});
   assert.equal(result.status, 1, result.stderr);
   assert.deepEqual(result.stdout.trim().split(/\r?\n/), ['capture-attempt', 'rollback-attempt', 'failure-reported']);
+});
+
+test('an unhealthy frontend blocks publication even when the backend is ready', () => {
+  const source = readFileSync(new URL('../deploy/upgrade.sh', import.meta.url), 'utf8');
+  const branch = source.slice(source.indexOf('if ! compose_application_up -d'), source.indexOf('# Publish only'));
+  const shell = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : 'bash';
+  const result = spawnSync(shell, ['-s'], {encoding: 'utf8', input: `set -e
+DEPLOY_DIR=/fake REPO_ROOT=/fake ENV_FILE=/fake/env COMPOSE_FILE=/fake/compose RUNTIME_DIR=/fake/runtime
+rollback_on_failure=true
+expected_frontend_release=planned-ref
+compose_application_up() { :; }
+wait_for_backend() { echo backend-ready; }
+wait_for_frontend() { echo "frontend-check:$2"; return 1; }
+node() { echo capture-attempt; }
+bash() { echo rollback-attempt; }
+log() { :; }
+die() { echo failure-reported; exit 1; }
+${branch}
+echo published
+`});
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(result.stdout.trim().split(/\r?\n/), ['backend-ready', 'frontend-check:planned-ref', 'capture-attempt', 'rollback-attempt', 'failure-reported']);
+});
+
+test('a compose startup failure enters the same application rollback before publishing', () => {
+  const source = readFileSync(new URL('../deploy/upgrade.sh', import.meta.url), 'utf8');
+  const branch = source.slice(source.indexOf('if ! compose_application_up -d'), source.indexOf('# Publish only'));
+  const shell = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : 'bash';
+  const result = spawnSync(shell, ['-s'], {encoding: 'utf8', input: `set -e
+DEPLOY_DIR=/fake REPO_ROOT=/fake ENV_FILE=/fake/env COMPOSE_FILE=/fake/compose RUNTIME_DIR=/fake/runtime
+rollback_on_failure=true
+compose_application_up() { echo startup-failed; return 1; }
+wait_for_backend() { echo unexpected-backend-probe; }
+node() { echo capture-attempt; }
+bash() { echo rollback-attempt; }
+log() { :; }
+die() { echo failure-reported; exit 1; }
+${branch}
+echo published
+`});
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(result.stdout.trim().split(/\r?\n/), ['startup-failed', 'capture-attempt', 'rollback-attempt', 'failure-reported']);
 });

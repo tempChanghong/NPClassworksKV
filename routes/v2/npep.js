@@ -87,7 +87,7 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
       if (/^\/device\/study-settings\/presentation\/?$/i.test(req.path)) {
         req.npepVersion = '0.13'; req.studyPresentationStartedAt = performance.now();
       }
-      if (/^\/(?:admission\/catalog(?:\/lookup)?|device\/school-management(?:\/receipt)?|schools\/[^/]+\/(?:class-management\/[^/]+|devices\/[^/]+\/equipment|classes\/[^/]+\/first-screen))\/?$/i.test(req.path)) req.npepVersion = '0.16';
+      if (/^\/(?:admission\/catalog(?:\/lookup)?|device\/school-management(?:\/receipt)?|schools\/[^/]+\/(?:class-management\/[^/]+|classroom-credential-progress\/[^/]+|devices\/[^/]+\/equipment|classes\/[^/]+\/first-screen))\/?$/i.test(req.path)) req.npepVersion = '0.16';
       if (/^\/schools\/[^/]+\/(?:classroom-action-policy|website-policy)(?:\/(?:scope\/[^/]+\/[^/]+\/[^/]+|history-usb|preview|receipts\/[^/]+))?\/?$/i.test(req.path)) req.npepVersion = '0.16';
       if (/^\/(?:pairings\/replacement|schools\/[^/]+\/screen-bindings\/[^/]+\/replacements(?:\/[^/]+(?:\/(?:approve|reject))?)?)\/?$/i.test(req.path)) req.npepVersion = '0.16';
       if (/^\/(?:device\/software-update\/exchange|schools\/[^/]+\/devices\/[^/]+\/software-update)\/?$/i.test(req.path)) req.npepVersion = '0.18';
@@ -174,6 +174,8 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
       service.reviewReplacement(req.npepClaims, req.params.schoolId, req.params.bindingId, req.params.id, req.body, decision === 'approve')));
   }
   router.get('/schools/:schoolId/class-management/:bindingId',admin,noQuery,send(req=>schoolManagement.read(req.npepClaims,req.params.schoolId,req.params.bindingId)));
+  router.get('/schools/:schoolId/classroom-credential-progress/:requestId',admin,noQuery,send(req=>
+    schoolManagement.credentialProgress(req.npepClaims,req.params.schoolId,req.params.requestId)));
   const actionPolicyPath = '/schools/:schoolId/classroom-action-policy';
   const actionPolicySchema = req => {
     const schema = req.get('X-NPEP-Classroom-Action-Policy');
@@ -506,6 +508,12 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
     return service.status(auth, req.body);
   }));
   router.post('/device/revoke', body('revokeDevice'), send(req => service.revoke(deviceAuth(req), null, null, null, req.body)));
+  router.post('/device/managed-background-release', body('revokeDevice'), send(async req => {
+    const auth = deviceAuth(req);
+    // The original credential is checked by the release reader even after revocation.
+    await rate('managed-background-release', req.ip, 30, 60);
+    return service.readManagedBackgroundRelease(auth, req.body);
+  }));
   router.use((_req, _res, next) => next(new NpepError(404, 'NOT_FOUND')));
   router.use((error, req, res, _next) => {
     // Never serialize DB errors, Prisma arguments, request objects or auth headers.
