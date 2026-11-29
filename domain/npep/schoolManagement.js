@@ -42,7 +42,17 @@ export function equipmentWriteValid(body) {
 export const bindingIdValid = id => OPAQUE_ID.test(id ?? '');
 
 export function actionPolicyReceiptValid(row) {
-  if (!row || typeof row !== 'object' || Array.isArray(row) || Object.keys(row).length !== 4 || ![1, 2, 3, 4, 5].includes(row.schemaVersion)) return false;
+  if (!row || typeof row !== 'object' || Array.isArray(row) ||
+      !['schemaVersion', 'revision', 'policyId', 'error'].every(key => Object.hasOwn(row, key)) ||
+      Object.keys(row).some(key => !['schemaVersion', 'revision', 'policyId', 'error', 'managedBackground'].includes(key)) ||
+      ![1, 2, 3, 4, 5].includes(row.schemaVersion)) return false;
+  if (Object.hasOwn(row, 'managedBackground')) {
+    const managed = row.managedBackground;
+    if (!managed || typeof managed !== 'object' || Array.isArray(managed) || Object.keys(managed).length !== 3 ||
+        !['REGISTERED', 'UNAVAILABLE'].includes(managed.startup) ||
+        !['password', 'usb', 'either', 'both', 'deny'].includes(managed.exitMode) ||
+        typeof managed.policyPending !== 'boolean') return false;
+  }
   const applied = Number.isSafeInteger(row.revision) && row.revision >= 0 && typeof row.policyId === 'string' && /^[0-9a-f]{64}$/.test(row.policyId);
   return (applied || row.revision === null && row.policyId === null) &&
     (row.error === null || typeof row.error === 'string' && /^[A-Z0-9_]{1,100}$/.test(row.error));

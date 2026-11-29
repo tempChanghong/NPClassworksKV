@@ -976,6 +976,7 @@
                 "CREDENTIAL_ID_CONFLICT",
                 "BINDING_OCCUPIED",
                 "BINDING_CHANGED",
+                "MANAGED_BINDING_RELEASE_REQUIRED",
                 "REVISION_CONFLICT",
                 "SESSION_SUPERSEDED",
                 "SEQUENCE_CONFLICT",

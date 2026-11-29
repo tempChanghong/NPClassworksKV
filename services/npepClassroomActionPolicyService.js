@@ -440,7 +440,8 @@ export function createClassroomActionPolicyService(base) {
       const [storage] = await tx.$queryRaw`SELECT to_regclass('"NpepManagedUninstallGrant"') IS NOT NULL AS available`;
       return {schoolId, ...await termCatalog(tx, await activeTerm(tx, schoolId)),
         supportsClassroomModeSwitch: true, supportsClassroomActionInheritance: true, supportsManualStudyPolicy: true,
-        supportsManualRecordingPolicy: true, supportsManagedUninstallPolicy: storage?.available === true};
+        supportsManualRecordingPolicy: true, supportsManagedUninstallPolicy: storage?.available === true,
+        supportsManagedBackgroundPolicy: true};
     }),
     history: (claims, schoolId) => admin(claims, schoolId, async tx => ({schoolId,
       keys: await historicalKeys(tx, schoolId, await activeTerm(tx, schoolId), await readState(tx, schoolId))})),

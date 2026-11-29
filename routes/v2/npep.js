@@ -506,6 +506,12 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
     return service.status(auth, req.body);
   }));
   router.post('/device/revoke', body('revokeDevice'), send(req => service.revoke(deviceAuth(req), null, null, null, req.body)));
+  router.post('/device/managed-background-release', body('revokeDevice'), send(async req => {
+    const auth = deviceAuth(req);
+    // The original credential is checked by the release reader even after revocation.
+    await rate('managed-background-release', req.ip, 30, 60);
+    return service.readManagedBackgroundRelease(auth, req.body);
+  }));
   router.use((_req, _res, next) => next(new NpepError(404, 'NOT_FOUND')));
   router.use((error, req, res, _next) => {
     // Never serialize DB errors, Prisma arguments, request objects or auth headers.

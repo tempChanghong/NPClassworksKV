@@ -77,6 +77,7 @@ export function createSchoolManagementService(base, repo=schoolManagementReposit
       identity:{serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,deviceId:d.id,bindingRevision:d.bindingRevision,credentialGeneration:1},
       credential:await repo.credential(tx,d.schoolId,d.administrativeClassId), equipment:publicPolicy(await repo.equipment(tx,d.id)),
       actionPolicy:await classroomPolicy?.devicePolicy(tx,d,actionSchemaVersion),
+      ...(classroomPolicy ? {supportsManagedBackgroundReceipt: true} : {}),
       ...(websiteSchemaVersion ? {websitePolicy: await websitePolicy?.devicePolicy(tx, d, websiteSchemaVersion)} : {}),
     })),
     equipment: (claims,schoolId,deviceId) => base.withRuntimeAdmin(claims,schoolId,deviceId,async(tx,d)=>({

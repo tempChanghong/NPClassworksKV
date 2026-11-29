@@ -101,6 +101,47 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
       {requestId: randomUUID(), context: device.context, sequence, microphones: [], cameras: [], unlocked: false,
         appliedRevision: 0, credentialRevision: 0, selectedMicrophoneId: null, selectedCameraId: null, error: null,
         ...(actionPolicyReceipt === undefined ? {} : {actionPolicyReceipt})});
+    await t.test('managed background evidence remains specific to the current screen and session', async () => {
+      const school = await makeSchool('受管回执专项学校');
+      const owner = await session(school.id, 'OWNER');
+      const term = await prisma.academicTerm.create({data: {schoolId: school.id, name: '专项学期',
+        academicYear: 2099, semester: 1, status: 'ACTIVE'}});
+      const dedicatedRoom = await prisma.workspace.create({data: {termId: term.id, type: 'ADMIN_CLASS',
+        name: '受管回执专项班', code: '90'}});
+      const front = await device(dedicatedRoom, '专项前屏', {school, owner});
+      const rear = await device(dedicatedRoom, '专项后屏', {school, owner});
+      const scope = `/schools/${school.id}/${schoolPolicy}/scope/${term.id}/CLASS/${dedicatedRoom.id}`;
+      const current = await request('/device/school-management', front.bearer, undefined);
+      assert.equal(current.data.supportsManagedBackgroundReceipt, true);
+      const {schemaVersion, policyId, revision} = current.data.actionPolicy;
+      const receipt = {schemaVersion, policyId, revision, error: null};
+      const evidence = {startup: 'REGISTERED', exitMode: 'password', policyPending: false};
+      assert.equal((await observe(front, 1, {...receipt, managedBackground: {...evidence, exitMode: 'allow'}})).status, 400);
+      assert.equal((await observe(front, 1, {...receipt, managedBackground: evidence})).status, 200);
+      assert.equal((await observe(rear, 1, receipt)).status, 200);
+      const {data} = await request(scope, owner.token);
+      const currentFront = data.screens.find(row => row.bindingId === front.binding.id);
+      assert.equal(currentFront.observationCurrent, true);
+      assert.deepEqual(currentFront.observed.managedBackground, evidence);
+      assert.equal(data.screens.find(row => row.bindingId === rear.binding.id).observed.managedBackground, undefined);
+      const nextRun = randomUUID();
+      const reopened = await request('/device/sessions', front.bearer,
+        {requestId: randomUUID(), ...identity, runId: nextRun, expectedStatusEpoch: front.context.statusEpoch}, '0.1');
+      assert.equal(reopened.status, 201);
+      front.context = {...front.context, runId: nextRun, sessionId: reopened.data.sessionId, statusEpoch: reopened.data.statusEpoch};
+      const after = await request(scope, owner.token);
+      assert.equal(after.data.screens.find(row => row.bindingId === front.binding.id).observationCurrent, false);
+      const revoke = expectedBindingRevision => ({requestId: randomUUID(), expectedBindingRevision});
+      const release = (screen, revision = screen.row.bindingRevision) =>
+        request('/device/managed-background-release', screen.bearer, revoke(revision), '0.1');
+      assert.equal((await release(front)).status, 409);
+      assert.equal((await request('/device/revoke', rear.bearer, revoke(rear.row.bindingRevision), '0.1')).status, 200);
+      assert.equal((await release(rear)).status, 409);
+      assert.equal((await request('/schools/' + school.id + '/devices/' + front.row.id + '/revoke',
+        owner.token, revoke(front.row.bindingRevision), '0.1')).status, 200);
+      assert.equal((await release(front, front.row.bindingRevision + 1)).status, 401);
+      assert.deepEqual((await release(front)).data, {deviceId: front.row.id, state: 'REVOKED'});
+    });
     const gradeKey = key('老师值班 U 盘');
     const gradeRules = rules(choice('VERIFY', 'USB'), choice('VERIFY', 'ANY'));
 
