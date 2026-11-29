@@ -47,6 +47,35 @@ test('resume uses exact current version/window, stable ID and durable receipt',a
   await f.service.exchange({},request(3,{status:{...status(),receipt:{commandId:c.command.commandId,outcome:'ACCEPTED'}}}));
   assert.equal((await f.service.screen('screen')).commands[0].receipt.outcome,'ACCEPTED');
 });
+test('0.7 never redelivers a resume from a replaced policy or window',async()=>{
+  for (const change of ['policy','window']) {
+    const f=fixture(); await f.service.exchange({},request());
+    const original={requestId:randomUUID(),version,window};
+    const issued=await f.service.resume('screen',original);
+    assert.deepEqual((await f.service.exchange({},request(2))).command,issued.command);
+    const nextVersion=change==='policy'?'b'.repeat(64):version;
+    const nextWindow=change==='window'?{...window,end:'2026-10-01T20:30:00.000'}:window;
+    if (change==='policy') f.setPolicy({version:nextVersion,source:'Grade',rules:[{days:[4],start:'19:00',end:'20:00'}]});
+    const nextStatus={...status(),version:nextVersion,window:nextWindow};
+    assert.equal((await f.service.exchange({},request(3,{status:nextStatus}))).command,null);
+    const old=await f.service.resume('screen',original);
+    assert.equal(old.command.commandId,issued.command.commandId);
+    assert.equal(old.receipt.outcome,'UNKNOWN');
+    const next=await f.service.resume('screen',{requestId:randomUUID(),version:nextVersion,window:nextWindow});
+    assert.notEqual(next.command.commandId,issued.command.commandId);
+    const oldReceipt={commandId:issued.command.commandId,outcome:'ACCEPTED'};
+    assert.deepEqual((await f.service.exchange({},request(4,{status:{...nextStatus,receipt:oldReceipt}}))).command,next.command);
+    assert.deepEqual((await f.service.resume('screen',original)).receipt,oldReceipt);
+  }
+});
+test('0.7 only sends a pending command while the observed window is ready to resume',async()=>{
+  const f=fixture(); await f.service.exchange({},request());
+  const queued=await f.service.resume('screen',{requestId:randomUUID(),version,window});
+  assert.equal((await f.service.exchange({},request(2,{status:{...status(),reason:'OUTSIDE_WINDOW',window:null}}))).command,null);
+  const ownerActive={...status(),reason:'WINDOW_ACTIVE',owner:'Schedule',sessionId:randomUUID()};
+  assert.equal((await f.service.exchange({},request(3,{status:ownerActive}))).command,null);
+  assert.deepEqual((await f.service.exchange({},request(4))).command,queued.command);
+});
 test('saved/applied/active separate; policy edits and old Host never report current applied',async()=>{
   const f=fixture(); assert.equal((await f.service.screen('screen')).supported,false);
   await f.service.exchange({},request(1,{status:{...status(),owner:'Schedule',sessionId:randomUUID()}}));

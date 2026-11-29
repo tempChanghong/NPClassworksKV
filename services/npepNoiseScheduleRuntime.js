@@ -61,6 +61,16 @@ export function createNpepNoiseScheduleRuntime(base,repo=noiseScheduleRuntimeRep
     a.commands=a.commands.slice(-32);
     a.sessions=a.sessions.filter(s=>Date.now()-Date.parse(s.receivedAt)<30*86400000).slice(-200);
   }
+  const canResume = (status, command) => status.owner==='None' && status.version===command.version &&
+    digest(status.window)===digest(command.window) &&
+    ['WINDOW_SKIPPED','WINDOW_FAILED','SCHOOL_CLOCK_UNAVAILABLE'].includes(status.reason);
+  function retireChangedCommands(a, policy, context, status) {
+    for (const c of a.commands) {
+      if (!c.receipt && (digest(c.context)!==digest(context) || c.command.version!==policy.version ||
+        status.window && digest(c.command.window)!==digest(status.window)))
+        c.receipt={commandId:c.command.commandId,outcome:'UNKNOWN'};
+    }
+  }
   async function view(tx,d) {
     if (!d) return {supported:false,online:false,applied:false,policy:null,status:null,receivedAt:null,commands:[],sessions:[]};
     const a=await repo.read(tx,d.id), policy=await repo.policy(tx,d); clean(a);
@@ -79,11 +89,11 @@ export function createNpepNoiseScheduleRuntime(base,repo=noiseScheduleRuntimeRep
       if (!await fresh(tx,a,d)) fail(409,'DEVICE_OFFLINE');
       const p=await repo.policy(tx,d);
       requireSame(b.version,p.version,'SCHEDULE_VERSION_CONFLICT');
-      requireSame(b.version,a.status.version,'STATE_CHANGED'); requireSame(b.window,a.status.window,'STATE_CHANGED');
-      if (!['WINDOW_SKIPPED','WINDOW_FAILED','SCHOOL_CLOCK_UNAVAILABLE'].includes(a.status.reason)) fail(409,'STATE_CHANGED');
+      if (!canResume(a.status,b)) fail(409,'STATE_CHANGED');
+      retireChangedCommands(a,p,a.context,a.status);
       if (a.commands.some(c=>!c.receipt)) fail(409,'COMMAND_PENDING');
       const record={requestId:b.requestId,digest:digest(b),context:a.context,expiresAt:new Date(Date.now()+30000).toISOString(),
-        command:{commandId:randomUUID(),version:b.version,window:b.window},receipt:null};
+        command:{commandId:randomUUID(),version:b.version,window:b.window},deliveredAt:null,receipt:null};
       a.commands.push(record); await repo.save(tx,d.id,a); return record;
     }),
     exchange:(auth,b)=>base.withRuntimeDevice(auth,async(tx,d)=>{
@@ -94,21 +104,24 @@ export function createNpepNoiseScheduleRuntime(base,repo=noiseScheduleRuntimeRep
         if (b.sequence!==a.sequence || a.digest!==digest(b)) fail(409,'SEQUENCE_CONFLICT');
         return {...a.reply,confirmed:false,command:null}; // Replay is not a fresh lease confirmation.
       }
+      const policy=await repo.policy(tx,d);
+      retireChangedCommands(a,policy,b.context,b.status);
       for (const c of a.commands) {
-        if (!c.receipt && digest(c.context)!==digest(b.context)) c.receipt={commandId:c.command.commandId,outcome:'UNKNOWN'};
         if (b.status.receipt?.commandId===c.command.commandId && digest(c.context)===digest(b.context)) {
           if (c.receipt && c.receipt.outcome!=='UNKNOWN') requireSame(c.receipt,b.status.receipt,'IDEMPOTENCY_CONFLICT');
-          c.receipt=b.status.receipt;
+          // Older stored records have no delivery timestamp. Keep their existing receipt contract.
+          if (c.deliveredAt!==null) c.receipt=b.status.receipt;
         }
       }
       if (b.status.owner==='Schedule' && b.status.sessionId && b.status.window && !a.sessions.some(s=>s.sessionId===b.status.sessionId))
         a.sessions.push({sessionId:b.status.sessionId,window:b.status.window,version:b.status.version,receivedAt:new Date().toISOString()});
-      const policy=await repo.policy(tx,d);
       Object.assign(a,{context:b.context,sequence:b.sequence,digest:digest(b),status:b.status,receivedAt:new Date().toISOString()});
       if (b.status.reason === 'EXAM_PAUSED')
         await tx.npepNoiseDisplayReturn.deleteMany({where:{screenBindingId:d.screenBindingId}});
       clean(a);
-      a.reply={policy,leaseSeconds:86400,confirmed:true,command:a.commands.find(c=>!c.receipt)?.command??null};
+      const pending=a.commands.find(c=>!c.receipt && canResume(b.status,c.command));
+      if (pending && !pending.deliveredAt) pending.deliveredAt=new Date().toISOString();
+      a.reply={policy,leaseSeconds:86400,confirmed:true,command:pending?.command??null};
       await repo.save(tx,d.id,a); return a.reply;
     }),
   };
