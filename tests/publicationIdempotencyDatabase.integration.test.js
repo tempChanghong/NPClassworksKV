@@ -6,7 +6,7 @@ test("screen creation is idempotent across concurrent requests and later retries
     skip: process.env.RUN_DATABASE_TESTS !== "true",
 }, async () => {
     const {prisma} = await import("../utils/prisma.js");
-    const {createScreenPublication} = await import("../services/publicationService.js");
+    const {createScreenPublication, getScreenPublicationReceipt} = await import("../services/publicationService.js");
     const suffix = randomUUID();
     let school;
     let account;
@@ -25,7 +25,9 @@ test("screen creation is idempotent across concurrent requests and later retries
             schoolId: school.id, administrativeClassId: workspace.id,
             name: "测试大屏", tokenHash: suffix.replaceAll("-", "").padEnd(64, "0"), createdByAccountId: account.id,
         }});
-        const screenBinding = {...screen, administrativeClass: workspace};
+        const screenBinding = {...screen, administrativeClass: {...workspace, subjectRules: [
+            {subjectId: subject.id, deliveryMode: "ADMIN_CLASS"},
+        ]}};
         const input = {clientRequestId: randomUUID(), targetWorkspaceIds: [workspace.id],
             subjectId: subject.id, content: "数学作业", boardDate: "2099-01-01",
             publishAt: "2099-01-01T08:00:00.000Z", allowDuplicate: true};
@@ -34,6 +36,15 @@ test("screen creation is idempotent across concurrent requests and later retries
         assert.ok(results.every((item) => item.id === id));
         assert.equal(await prisma.publication.count({where: {creationScreenBindingId: screen.id}}), 1);
         assert.equal(await prisma.publicationRevision.count({where: {publicationId: id}}), 1);
+        const lookup = (binding = screenBinding, key = input.clientRequestId) =>
+            getScreenPublicationReceipt({screenBinding: binding, clientRequestId: key});
+        const receipt = await lookup();
+        assert.deepEqual(receipt, {clientRequestId: input.clientRequestId, publicationId: id, acceptedRevision: 1,
+            bindingId: screen.id, schoolId: school.id, termId: term.id, administrativeClassId: workspace.id,
+            boardDate: input.boardDate, subjectId: subject.id, targetWorkspaceId: workspace.id});
+        await assert.rejects(lookup(screenBinding, randomUUID()), {code: "SCREEN_PUBLICATION_RECEIPT_NOT_FOUND"});
+        await assert.rejects(lookup(screenBinding, "invalid id"), {code: "INVALID_PUBLICATION_REQUEST_ID"});
+        assert.equal(await prisma.publication.count({where: {creationScreenBindingId: screen.id}}), 1);
 
         // A later retry must succeed even without bypassing duplicate detection.
         assert.equal((await createScreenPublication({screenBinding, input: {...input, allowDuplicate: false}})).id, id);
@@ -46,11 +57,25 @@ test("screen creation is idempotent across concurrent requests and later retries
         assert.equal(replay.id, id);
         assert.equal(replay.content, "教师修订");
         assert.equal(replay.revision, 2);
+        assert.deepEqual(await lookup(), receipt);
 
         const secondScreen = await prisma.classroomScreenBinding.create({data: {
             schoolId: school.id, administrativeClassId: workspace.id, name: "另一大屏", tokenHash: "b".repeat(64), createdByAccountId: account.id,
         }});
-        const other = await createScreenPublication({screenBinding: {...secondScreen, administrativeClass: workspace}, input});
+        const secondBinding = {...secondScreen, administrativeClass: screenBinding.administrativeClass};
+        await assert.rejects(lookup(secondBinding), {code: "SCREEN_PUBLICATION_RECEIPT_NOT_FOUND"});
+        const other = await createScreenPublication({screenBinding: secondBinding, input});
+        assert.equal((await lookup(secondBinding)).publicationId, other.id);
+        assert.equal((await lookup()).publicationId, id);
+
+        const roomTwo = await prisma.workspace.create({data: {
+            termId: term.id, code: "C2", name: "换绑目标", type: "ADMIN_CLASS",
+            subjectRules: {create: {subjectId: subject.id, deliveryMode: "ADMIN_CLASS"}},
+        }, include: {subjectRules: true}});
+        const moved = await prisma.classroomScreenBinding.update({where: {id: screen.id},
+            data: {administrativeClassId: roomTwo.id}});
+        await assert.rejects(lookup({...moved, administrativeClass: roomTwo}), {code: "SCREEN_PUBLICATION_RECEIPT_NOT_FOUND"});
+        await prisma.classroomScreenBinding.update({where: {id: screen.id}, data: {administrativeClassId: workspace.id}});
         assert.notEqual(other.id, id);
 
         // A failed transaction does not reserve the key: explicit duplicate confirmation can retry it.

@@ -37,7 +37,7 @@ import {
     isPublicationWithinActionScope,
 } from "../domain/publicationActionCenter.js";
 import {findDuplicateAssignmentCandidates} from "../domain/publicationDuplicate.js";
-import {screenPublicationRequest} from "../domain/publicationRequest.js";
+import {requireScreenPublicationRequestId, screenPublicationRequest} from "../domain/publicationRequest.js";
 
 const publicationInclude = {
     author: {select: {id: true, name: true, email: true, avatarUrl: true}},
@@ -147,6 +147,7 @@ function revisionData({
     editorAccountId = null,
     screenBindingId = null,
     restoredFromRevision = null,
+    creationScreenScope = null,
     isCertified = false,
     certifiedByAccountId = null,
     certifiedAt = null,
@@ -154,7 +155,7 @@ function revisionData({
     return {
         publicationId,
         revision,
-        snapshot: toSnapshot(normalized),
+        snapshot: creationScreenScope ? {...toSnapshot(normalized), creationScreenScope} : toSnapshot(normalized),
         action,
         actorType,
         editorAccountId,
@@ -813,6 +814,47 @@ function currentPublicationInput(publication, targetWorkspaceIds) {
     };
 }
 
+function screenReceiptScope(binding) {
+    return {
+        schoolId: binding.schoolId,
+        administrativeClassId: binding.administrativeClassId,
+        termId: binding.administrativeClass.termId,
+    };
+}
+
+export async function getScreenPublicationReceipt({screenBinding, clientRequestId}) {
+    const requestId = requireScreenPublicationRequestId(clientRequestId);
+    const found = await prisma.publication.findFirst({
+        where: {creationScreenBindingId: screenBinding.id, creationRequestId: requestId},
+        select: {id: true, revisions: {
+            where: {action: "CREATED", screenBindingId: screenBinding.id},
+            orderBy: {revision: "asc"}, take: 1, select: {revision: true, snapshot: true},
+        }},
+    });
+    const original = found?.revisions[0];
+    const snapshot = original?.snapshot;
+    const scope = screenReceiptScope(screenBinding);
+    const storedScope = snapshot?.creationScreenScope;
+    const targetIds = snapshot?.targetWorkspaceIds;
+    if (snapshot?.type === PUBLICATION_TYPES.ASSIGNMENT && snapshot.subjectId && snapshot.boardDate
+        && storedScope?.schoolId === scope.schoolId && storedScope?.termId === scope.termId
+        && storedScope?.administrativeClassId === scope.administrativeClassId
+        && Array.isArray(targetIds) && targetIds.length === 1) {
+        const targets = await resolveClassroomScreenWorkspaces(screenBinding);
+        const eligible = targets.some(workspace => workspace.id === targetIds[0] && (
+            workspace.type === "COURSE_GROUP" ? workspace.subjectId === snapshot.subjectId
+                : workspace.subjectRules?.some(rule =>
+                    rule.subjectId === snapshot.subjectId && rule.deliveryMode === "ADMIN_CLASS")
+        ));
+        if (eligible) {
+            return {clientRequestId: requestId, publicationId: found.id, acceptedRevision: original.revision,
+                bindingId: screenBinding.id, ...scope, boardDate: snapshot.boardDate,
+                subjectId: snapshot.subjectId, targetWorkspaceId: targetIds[0]};
+        }
+    }
+    throw publicationError("未查到本大屏的原提交", "SCREEN_PUBLICATION_RECEIPT_NOT_FOUND", 404);
+}
+
 export async function createScreenPublication({screenBinding, input}) {
     const request = screenPublicationRequest(input);
     const targetIds = Array.isArray(input?.targetWorkspaceIds) ? input.targetWorkspaceIds : [];
@@ -872,6 +914,7 @@ export async function createScreenPublication({screenBinding, input}) {
                 action: "CREATED",
                 actorType: "CLASSROOM_SCREEN",
                 screenBindingId: screenBinding.id,
+                creationScreenScope: request ? screenReceiptScope(screenBinding) : null,
             }),
         });
         return {publication: await tx.publication.findUnique({where: {id: created.id}, include: publicationInclude}), replayed: false};
