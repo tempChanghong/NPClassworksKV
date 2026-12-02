@@ -176,7 +176,10 @@ async function snapshot(tx, config, schoolId, scope, state, replacement, include
   const rows = includeTiming ? richRows : richRows.map(row => ({...row, before: legacyEffective(row.before), after: legacyEffective(row.after)}));
   const screens = await screenEvidence(tx, config, schoolId, rooms.map(room => room.id),
     new Map(richRows.map(room => [room.id, room.before])), includeAutomation, includeTiming);
-  const version = digest({schoolId, scope, revision: state.revision, beforeHosts, afterHosts, rows,
+  // A grade can have no inheriting classes. Bind the timed drafts even when
+  // the effective rows do not show the proposed schedule.
+  const version = digest({schoolId, scope, revision: state.revision, beforeHosts, afterHosts,
+    ...(includeTiming ? {beforeDraft, afterDraft} : {}), rows,
     bindings: screens.map(({bindingId, bindingRevision, deviceId}) => ({bindingId, bindingRevision, deviceId}))});
   return {next, result: {schoolId, ...scope, scopeName: target.name, beforeHosts, afterHosts, rows, screens, canApply, version,
     ...(includeTiming ? {timingSupported: true, beforeDraft, afterDraft} : {})}};

@@ -4,23 +4,43 @@ import {validStudyDate} from '../domain/npep/studySettings.js';
 
 // Ownership is written on report acceptance; never infer an old class from today's binding.
 export const studyReportsRepository = {
-  async groups(tx, school, term, classroom, mode, date, before, selected = null, exact = null) {
-    return tx.$queryRaw`WITH reports AS (
-      SELECT "deviceId", r AS report,
-        "deviceId"::text||':'||(r->'study'->>'mode')||':'||
-        (r->'study'->'window'->>'start')||':'||(r->'study'->'window'->>'end') AS key,
-        r->'study'->'window'->>'start' AS start
-      FROM "NpepNoiseDevice", LATERAL jsonb_array_elements(COALESCE(data->'reports','[]'::jsonb)) r
+  async groups(tx, school, term, classroom, mode, date, before, selected = null, exact = null, maxFragments = 300) {
+    const device = exact?.deviceId ?? null;
+    const session = exact?.sessionId ?? null;
+    return tx.$queryRaw`WITH scoped AS (
+      SELECT "deviceId",data AS report FROM "NpepStudyReport"
+      WHERE "schoolId"=${school} AND "termId"=${term} AND "classId"=${classroom}
+        AND "receivedAt">transaction_timestamp()-interval '30 days'
+        AND (${device}::uuid IS NULL OR "deviceId"=${device}::uuid)
+        AND (${session}::text IS NULL OR "sessionId"::text=${session})
+      UNION ALL
+      SELECT n."deviceId",r AS report FROM "NpepNoiseDevice" n
+      CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(n.data->'reports')='array'
+        THEN n.data->'reports' ELSE '[]'::jsonb END) r
       WHERE r->'ownership'->>'schoolId'=${school} AND r->'ownership'->>'termId'=${term}
         AND r->'ownership'->>'classId'=${classroom}
-        AND (${exact?.deviceId ?? null}::uuid IS NULL OR "deviceId"=${exact?.deviceId ?? null}::uuid)
-        AND (${exact?.sessionId ?? null}::text IS NULL OR r->>'sessionId'=${exact?.sessionId ?? null})
-        AND (r->>'receivedAt')::timestamptz>clock_timestamp()-interval '30 days'
-        AND (${mode}::text IS NULL OR r->'study'->>'mode'=${mode})
-        AND (${date}::text IS NULL OR left(r->'study'->'window'->>'start',10)=${date})
-    ) SELECT key,start,"deviceId",jsonb_agg(report ORDER BY report->>'startedAt',report->>'sessionId') AS fragments
-      FROM reports WHERE (${selected}::text IS NULL OR key=${selected})
-        AND (start,key)<(${before.start},${before.key})
+        AND (${device}::uuid IS NULL OR n."deviceId"=${device}::uuid)
+        AND (${session}::text IS NULL OR r->>'sessionId'=${session})
+        AND npep_study_report_received_at(r->>'receivedAt') > transaction_timestamp()-interval '30 days'
+        AND NOT EXISTS (SELECT FROM "NpepStudyReport" archived
+          WHERE archived."deviceId"=n."deviceId" AND archived."sessionId"::text=r->>'sessionId')
+    ), reports AS (
+      SELECT "deviceId",report,
+        "deviceId"::text||':'||(report->'study'->>'mode')||':'||
+        (report->'study'->'window'->>'start')||':'||(report->'study'->'window'->>'end') AS key,
+        report->'study'->'window'->>'start' AS start
+      FROM scoped
+      WHERE (${mode}::text IS NULL OR report->'study'->>'mode'=${mode})
+        AND (${date}::text IS NULL OR left(report->'study'->'window'->>'start',10)=${date})
+    ), ranked AS (
+      SELECT *,row_number() OVER (session_group ORDER BY report->>'startedAt',report->>'sessionId') AS position,
+        count(*) OVER session_group AS total
+      FROM reports
+      WHERE (${selected}::text IS NULL OR key=${selected}) AND (start,key)<(${before.start},${before.key})
+      WINDOW session_group AS (PARTITION BY "deviceId",key)
+    ) SELECT key,start,"deviceId",max(total)::int AS "fragmentCount",
+        jsonb_agg(report ORDER BY position) AS fragments
+      FROM ranked WHERE position<=${maxFragments}
       GROUP BY key,start,"deviceId" ORDER BY start DESC,key DESC LIMIT 21`;
   },
   async evidence(tx, school, term, classroom, device, sessions) {
@@ -64,12 +84,16 @@ export function createNpepStudyReportsService(base, repo = studyReportsRepositor
     if (q.groupId !== undefined && (typeof selected!=='string' || selected.length>512)) fail(400,'INVALID_REQUEST');
     const detail = !!selected || q.sessionId !== undefined;
     const rows=await repo.groups(tx,school,q.termId,q.classId,q.mode??null,q.date??null,before,selected,
-      q.deviceId === undefined ? null : {deviceId:q.deviceId,sessionId:q.sessionId});
+      q.deviceId === undefined ? null : {deviceId:q.deviceId,sessionId:q.sessionId}, detail ? 300 : 1);
     const items=rows.slice(0,20).map(r=>({groupId:encode(r.key),deviceId:r.deviceId,mode:r.fragments[0].study.mode,
-      clockSource:r.fragments[0].study.clockSource,window:r.fragments[0].study.window,fragmentCount:r.fragments.length,
+      clockSource:r.fragments[0].study.clockSource,window:r.fragments[0].study.window,fragmentCount:detail?r.fragments.length:r.fragmentCount,
       ...(detail?{fragments:r.fragments}:{} )}));
     if (detail && !items.length) fail(404,'NOT_FOUND');
-    if (detail) Object.assign(items[0],await repo.evidence(tx,school,q.termId,q.classId,items[0].deviceId,items[0].fragments.map(r=>r.sessionId)));
+    if (detail) {
+      const item = items[0];
+      const evidence = await repo.evidence(tx,school,q.termId,q.classId,item.deviceId,item.fragments.map(r=>r.sessionId));
+      Object.assign(item,evidence,{truncated:evidence.truncated || rows[0].fragmentCount > item.fragments.length});
+    }
     await tx.npepAudit.create({data:{id:randomUUID(),schoolId:school,actorId:claims.accountId,
       action:detail?'STUDY_SESSION_VIEW':'STUDY_SESSION_LIST',objectId:q.classId}});
     return {items,cursor:rows.length>20?encode({start:rows[19].start,key:rows[19].key}):null,

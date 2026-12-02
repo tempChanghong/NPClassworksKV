@@ -5,6 +5,7 @@ import errors from "../../utils/errors.js";
 import {
     PUBLICATION_STATUSES,
     PUBLICATION_TYPES,
+    nativeNoticeDelivery,
 } from "../../domain/publication.js";
 import {
     clonePublication,
@@ -41,6 +42,11 @@ function parseExpectedRevision(req) {
 
 function setRevisionHeader(res, publication) {
     res.set("ETag", `"${publication.revision}"`);
+}
+
+function teacherPublication(publication) {
+    const delivery = nativeNoticeDelivery(publication);
+    return delivery ? {...publication, nativeNoticeDelivery: delivery} : publication;
 }
 
 // Students select their administrative class and course groups locally. This
@@ -94,7 +100,7 @@ router.get("/", errors.catchAsync(async (req, res, next) => {
         limit: req.query.limit,
         skip: req.query.skip,
     });
-    return res.json(errors.createSuccessResponse(result));
+    return res.json(errors.createSuccessResponse({...result, items: result.items.map(teacherPublication)}));
 }));
 
 router.get("/action-required", errors.catchAsync(async (req, res, next) => {
@@ -125,7 +131,7 @@ router.post("/", errors.catchAsync(async (req, res) => {
         input: req.body,
     });
     setRevisionHeader(res, publication);
-    return res.status(201).json(errors.createSuccessResponse(publication, "发布内容已创建"));
+    return res.status(201).json(errors.createSuccessResponse(teacherPublication(publication), "发布内容已创建"));
 }));
 
 router.get("/:id", errors.catchAsync(async (req, res) => {
@@ -134,7 +140,7 @@ router.get("/:id", errors.catchAsync(async (req, res) => {
         publicationId: req.params.id,
     });
     setRevisionHeader(res, publication);
-    return res.json(errors.createSuccessResponse(publication));
+    return res.json(errors.createSuccessResponse(teacherPublication(publication)));
 }));
 
 router.get("/:id/revisions", errors.catchAsync(async (req, res) => {
@@ -162,7 +168,7 @@ router.post("/:id/certify", errors.catchAsync(async (req, res) => {
         expectedRevision: parseExpectedRevision(req),
     });
     setRevisionHeader(res, publication);
-    return res.json(errors.createSuccessResponse(publication, "当前版本已由教师确认"));
+    return res.json(errors.createSuccessResponse(teacherPublication(publication), "当前版本已由教师确认"));
 }));
 
 router.post("/:id/restore", errors.catchAsync(async (req, res) => {
@@ -173,7 +179,7 @@ router.post("/:id/restore", errors.catchAsync(async (req, res) => {
         expectedRevision: parseExpectedRevision(req),
     });
     setRevisionHeader(res, publication);
-    return res.json(errors.createSuccessResponse(publication, "历史版本已恢复"));
+    return res.json(errors.createSuccessResponse(teacherPublication(publication), "历史版本已恢复"));
 }));
 
 router.patch("/:id", errors.catchAsync(async (req, res) => {
@@ -184,7 +190,7 @@ router.patch("/:id", errors.catchAsync(async (req, res) => {
         input: req.body,
     });
     setRevisionHeader(res, publication);
-    return res.json(errors.createSuccessResponse(publication, "发布内容已更新"));
+    return res.json(errors.createSuccessResponse(teacherPublication(publication), "发布内容已更新"));
 }));
 
 router.post("/:id/withdraw", errors.catchAsync(async (req, res) => {
@@ -204,7 +210,7 @@ router.post("/:id/clone", errors.catchAsync(async (req, res) => {
         input: req.body,
     });
     setRevisionHeader(res, publication);
-    return res.status(201).json(errors.createSuccessResponse(publication, "发布内容已复制为草稿"));
+    return res.status(201).json(errors.createSuccessResponse(teacherPublication(publication), "发布内容已复制为草稿"));
 }));
 
 export default router;

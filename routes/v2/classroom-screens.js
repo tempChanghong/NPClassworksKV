@@ -14,6 +14,7 @@ import {
     copyScreenBoardDate,
     createScreenPublication,
     getScreenPublication,
+    getScreenPublicationReceipt,
     listPublishedFeed,
     listScreenPublicationRevisions,
     restoreScreenPublicationRevision,
@@ -103,7 +104,7 @@ router.post("/unlock", screenLoginLimiter, errors.catchAsync(async (req, res) =>
 
 router.get("/session", errors.catchAsync(async (req, res) => {
     const result = await listClassroomScreenTargets(res.locals.classroomScreen);
-    return res.json(errors.createSuccessResponse(result));
+    return res.json(errors.createSuccessResponse({...result, publicationReceiptLookup: true, publicationTerminalRejection: true}));
 }));
 
 router.get("/feed", errors.catchAsync(async (req, res) => {
@@ -167,10 +168,20 @@ router.put("/attendance/:date", errors.catchAsync(async (req, res) => {
     return res.json(errors.createSuccessResponse(attendance, "今日考勤已保存"));
 }));
 
+router.get("/publication-requests/:requestId", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const receipt = await getScreenPublicationReceipt({
+        screenBinding: res.locals.classroomScreen,
+        clientRequestId: req.params.requestId,
+    });
+    return res.json(errors.createSuccessResponse(receipt));
+}));
+
 router.post("/publications", errors.catchAsync(async (req, res) => {
     const publication = await createScreenPublication({
         screenBinding: res.locals.classroomScreen,
         input: req.body,
+        terminalDuplicateRejection: req.get("X-Classworks-Publication-Terminality") === "1",
     });
     res.set("ETag", `"${publication.revision}"`);
     return res.status(201).json(errors.createSuccessResponse(publication, "作业已保存，等待教师确认"));

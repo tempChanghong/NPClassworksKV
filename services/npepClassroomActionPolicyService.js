@@ -114,7 +114,9 @@ function digestActions(source, actions, schemaVersion) {
 
 function policyProjection(room, resolved, schemaVersion) {
   const {actions, sources, usbKeys} = resolved;
-  const visibleSource = sources[Math.max(3, schemaVersion)];
+  // Schema 6 adds online uninstall for the Console. The runtime source still
+  // follows schema 5, and publicPolicy handles a standalone uninstall rule.
+  const visibleSource = sources[Math.min(5, Math.max(3, schemaVersion))];
   const visibleActions = actionsForSchema(schemaVersion);
   const keys = needsUsb(actions, visibleActions) ? usbKeys : [];
   const projected = digestActions(visibleSource, actions, schemaVersion);

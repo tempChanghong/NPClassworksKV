@@ -1,6 +1,6 @@
-import {open} from 'node:fs/promises';
+import {open, stat} from 'node:fs/promises';
 import {isAbsolute} from 'node:path';
-import {UUID} from './wire.js';
+import {OPAQUE_ID, UUID} from './wire.js';
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const exact = (value, keys) => object(value) && Object.keys(value).length === keys.length && keys.every(k => Object.hasOwn(value,k));
@@ -27,6 +27,11 @@ export function statusVersionMatches(label,runningVersion,{requireEvidence=false
 export function validAdminUpdate(body) {
   if (!object(body) || !uuid(body.requestId) || !uint(body.expectedRevision)) return false;
   const keys=['requestId','expectedRevision','action'];
+  if (Object.hasOwn(body,'bindingId') || Object.hasOwn(body,'bindingRevision')) {
+    if (typeof body.bindingId !== 'string' || !OPAQUE_ID.test(body.bindingId) ||
+        !uint(body.bindingRevision) || body.bindingRevision < 1) return false;
+    keys.push('bindingId','bindingRevision');
+  }
   switch (body.action) {
     case 'ENROLL':
     case 'CANCEL': return exact(body,keys);
@@ -34,6 +39,14 @@ export function validAdminUpdate(body) {
     case 'WITHDRAW_INVITATION': return exact(body,[...keys,'enrollmentId']) && uuid(body.enrollmentId);
     default: return false;
   }
+}
+
+export function readSoftwareUpdateReceiptQuery(query) {
+  if (!exact(query,['bindingId','bindingRevision','expectedRevision']) ||
+      typeof query.bindingId !== 'string' || !OPAQUE_ID.test(query.bindingId)) return null;
+  const readRevision = value => typeof value === 'string' && /^(?:0|[1-9][0-9]{0,15})$/.test(value) ? Number(value) : NaN;
+  const bindingRevision = readRevision(query.bindingRevision), expectedRevision = readRevision(query.expectedRevision);
+  return uint(bindingRevision) && bindingRevision > 0 && uint(expectedRevision) ? {bindingId:query.bindingId,bindingRevision,expectedRevision} : null;
 }
 
 export function validUpdateExchange(body) {
@@ -66,9 +79,20 @@ export async function readUpdateCatalog(path = process.env.NPEP_UPDATE_CATALOG_F
   try {
     if (!isAbsolute(path)) throw new Error();
     file=await open(path,'r');
-    const stat=await file.stat();
-    if (!stat.isFile() || stat.size > 256*1024) throw new Error();
-    const json=JSON.parse(await file.readFile('utf8'));
+    const before=await file.stat({bigint:true});
+    const limit=256*1024;
+    if (!before.isFile() || before.size>BigInt(limit)) throw new Error();
+    const buffer=Buffer.allocUnsafe(Number(before.size)+1);
+    let offset=0;
+    while (offset<buffer.length) {
+      const {bytesRead}=await file.read(buffer,offset,buffer.length-offset,offset);
+      if (!bytesRead) break;
+      offset+=bytesRead;
+    }
+    const current=await stat(path,{bigint:true});
+    if (BigInt(offset)!==before.size || current.dev!==before.dev || current.ino!==before.ino ||
+        current.mtimeNs!==before.mtimeNs || current.ctimeNs!==before.ctimeNs || current.size!==before.size) throw new Error();
+    const json=JSON.parse(buffer.toString('utf8',0,offset));
     if (!exact(json,['releases']) || !Array.isArray(json.releases) || json.releases.length>256 ||
         !json.releases.every(validRelease) || new Set(json.releases.map(row=>row.version)).size!==json.releases.length) throw new Error();
     return {status:'AVAILABLE',releases:json.releases.sort((a,b)=>compareVersion(b.version,a.version))};

@@ -30,15 +30,21 @@ import {authenticateClassroomScreen} from '../../services/classroomScreenService
 import {createNpepStudySettingsService} from '../../services/npepStudySettingsService.js';
 import {validateStudyWrite} from '../../domain/npep/studySettings.js';
 import {createNpepStudyDeviceService} from '../../services/npepStudyDeviceService.js';
+import {HOMEWORK_CHUNK_BYTES, HOMEWORK_MAX_BYTES} from '../../services/npepStudyHomework.js';
 import {validateStudyDevice} from '../../domain/npep/studyDevice.js';
 import {createSchoolManagementService, schoolManagementRepository} from '../../services/npepSchoolManagementService.js';
 import {createClassroomActionPolicyService} from '../../services/npepClassroomActionPolicyService.js';
 import {createManagedUninstallService} from '../../services/npepManagedUninstallService.js';
 import {createWebsitePolicyService} from '../../services/npepWebsitePolicyService.js';
 import {createSoftwareUpdateService} from '../../services/npepSoftwareUpdateService.js';
+import {readSoftwareUpdateReceiptQuery} from '../../domain/npep/softwareUpdate.js';
 import {connectionDiagnostics} from '../../domain/npep/connectionDiagnostics.js';
 import {createNpepFieldActionService} from '../../services/npepFieldActionService.js';
 import {fieldActionBodyValid, fieldActionQueryValid} from '../../domain/npep/deviceFieldActions.js';
+
+const HOMEWORK_STARTS_PER_MINUTE = 12;
+// A Host refreshes every 30 seconds and can restart once if a teacher edits mid-read.
+const HOMEWORK_CHUNKS_PER_MINUTE = 4 * Math.ceil(HOMEWORK_MAX_BYTES / HOMEWORK_CHUNK_BYTES);
 
 export function createNpepRouter({client = prisma, deployment = readDeployment, authenticate = verifyAccessToken, rateLimits = true, diagnosticLog, diagnosticClock} = {}) {
   const router = express.Router();
@@ -89,8 +95,8 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
       }
       if (/^\/(?:admission\/catalog(?:\/lookup)?|device\/school-management(?:\/receipt)?|schools\/[^/]+\/(?:class-management\/[^/]+|classroom-credential-progress\/[^/]+|devices\/[^/]+\/equipment|classes\/[^/]+\/first-screen))\/?$/i.test(req.path)) req.npepVersion = '0.16';
       if (/^\/schools\/[^/]+\/(?:classroom-action-policy|website-policy)(?:\/(?:scope\/[^/]+\/[^/]+\/[^/]+|history-usb|preview|receipts\/[^/]+))?\/?$/i.test(req.path)) req.npepVersion = '0.16';
-      if (/^\/(?:pairings\/replacement|schools\/[^/]+\/screen-bindings\/[^/]+\/replacements(?:\/[^/]+(?:\/(?:approve|reject))?)?)\/?$/i.test(req.path)) req.npepVersion = '0.16';
-      if (/^\/(?:device\/software-update\/exchange|schools\/[^/]+\/devices\/[^/]+\/software-update)\/?$/i.test(req.path)) req.npepVersion = '0.18';
+      if (/^\/(?:pairings\/replacement|schools\/[^/]+\/screen-bindings\/[^/]+\/replacements(?:\/[^/]+(?:\/(?:approve|reject|receipts\/[^/]+))?)?)\/?$/i.test(req.path)) req.npepVersion = '0.16';
+      if (/^\/(?:device\/software-update\/exchange|schools\/[^/]+\/devices\/[^/]+\/software-update(?:\/receipts\/[^/]+)?)\/?$/i.test(req.path)) req.npepVersion = '0.18';
       if (/^\/schools\/[^/]+\/devices\/[^/]+\/field-actions(?:\/requests\/[^/]+)?\/?$/i.test(req.path)) req.npepVersion = '0.19';
       if (/^\/device\/managed-uninstall(?:\/(?:issue|redeem))?\/?$/i.test(req.path)) req.npepVersion = '0.20';
       if (req.get('X-NPEP-Version') !== req.npepVersion) fail(426, 'PROTOCOL_UNSUPPORTED');
@@ -169,6 +175,8 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
     service.replacements(req.npepClaims, req.params.schoolId, req.params.bindingId)));
   router.get(`${replacements}/:id`, admin, noQuery, send(req =>
     service.replacementDetail(req.npepClaims, req.params.schoolId, req.params.bindingId, req.params.id)));
+  router.get(`${replacements}/:id/receipts/:receiptId`, admin, noQuery, send(req =>
+    service.replacementReceipt(req.npepClaims, req.params.schoolId, req.params.bindingId, req.params.id, req.params.receiptId)));
   for (const decision of ['approve', 'reject']) {
     router.post(`${replacements}/:id/${decision}`, admin, noQuery, body('reviewReplacement'), send(req =>
       service.reviewReplacement(req.npepClaims, req.params.schoolId, req.params.bindingId, req.params.id, req.body, decision === 'approve')));
@@ -214,6 +222,11 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   router.post('/schools/:schoolId/devices/:deviceId/equipment',admin,noQuery,send(req=>schoolManagement.setEquipment(req.npepClaims,req.params.schoolId,req.params.deviceId,req.body)));
   router.get('/schools/:schoolId/devices/:deviceId/software-update',admin,noQuery,
     send(req=>softwareUpdate.read(req.npepClaims,req.params.schoolId,req.params.deviceId)));
+  router.get('/schools/:schoolId/devices/:deviceId/software-update/receipts/:receiptId',admin,send(req=>{
+    const scope=readSoftwareUpdateReceiptQuery(req.query);
+    if (!scope) fail(400,'INVALID_REQUEST');
+    return softwareUpdate.receipt(req.npepClaims,req.params.schoolId,req.params.deviceId,req.params.receiptId,scope);
+  }));
   router.post('/schools/:schoolId/devices/:deviceId/software-update',admin,noQuery,
     send(req=>softwareUpdate.write(req.npepClaims,req.params.schoolId,req.params.deviceId,req.body)));
   router.post('/device/software-update/exchange',noQuery,send(async req=>{
@@ -331,7 +344,9 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   router.post('/device/study-settings/homework', noQuery,
     (req, _res, next) => next(validateStudyDevice('homeworkRequest', req.body) ? undefined : new NpepError(400, 'INVALID_REQUEST')),
     send(async req => {
-      const auth = deviceAuth(req); await deviceRate(auth, 'study-homework', 180, 60);
+      const auth = deviceAuth(req);
+      if (req.body.index === 0) await deviceRate(auth, 'study-homework-start', HOMEWORK_STARTS_PER_MINUTE, 60);
+      else await deviceRate(auth, 'study-homework-chunks', HOMEWORK_CHUNKS_PER_MINUTE, 60);
       return studyDevice.homework(auth, req.body);
     }));
   router.post('/device/study-settings/presentation', noQuery,
@@ -486,7 +501,7 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
         (req.query.cursor !== undefined && (typeof req.query.cursor !== 'string' || !notificationCursor.test(req.query.cursor)))) fail(400, 'INVALID_REQUEST');
     await deviceRate(auth, req.query.cursor ? 'notification-pages' : 'notifications', req.query.cursor ? 180 : 12, 60);
     await service.me(auth);
-    return notifications.snapshot(auth, req.query.cursor);
+    return notifications.snapshot(auth, req.query.cursor, () => { req.npepLegacyNoticeOmitted = true; });
   }));
   router.post('/device/notification-receipts', send(async req => {
     if (!validateNotification('receiptRequest', req.body)) fail(400, 'INVALID_REQUEST');

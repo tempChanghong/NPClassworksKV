@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {digest,fail} from '../domain/npep/wire.js';
+import {digest,fail,NpepError} from '../domain/npep/wire.js';
 import {compareVersion, readUpdateCatalog, statusVersionMatches, validAdminUpdate, validUpdateExchange} from '../domain/npep/softwareUpdate.js';
 
 const terminal = new Set(['SUCCEEDED','FAILED','CANCELLED']);
@@ -26,6 +26,9 @@ const repository = {
 };
 function identity(d) {
   return {serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,deviceId:d.id,bindingRevision:d.bindingRevision,credentialGeneration:1};
+}
+function deviceScope(d) {
+  return digest({...identity(d),credentialId:d.credentialId,schoolId:d.schoolId,classId:d.administrativeClassId,screenId:d.screenBindingId});
 }
 function publicPlan(row, device) {
   const plan=row.plan;
@@ -73,35 +76,80 @@ async function assertSession(tx,d,context) {
 
 export function createSoftwareUpdateService(base,repo=repository,catalogProvider=readUpdateCatalog) {
   async function load(tx,d) {
-    const scope=digest({...identity(d),credentialId:d.credentialId,schoolId:d.schoolId,classId:d.administrativeClassId,screenId:d.screenBindingId});
+    const scope=deviceScope(d);
     const row=await repo.load(tx,d.id);
     return row?.scope===scope ? row : {scope,revision:0,enrollment:'UNMANAGED',enrollmentId:null,plan:null,observation:null};
   }
   async function audit(tx,d,action,actorId=null) {
     await tx.npepAudit.create({data:{id:randomUUID(),schoolId:d.schoolId,actorId,action,objectId:d.id}});
   }
-  function overview(row,catalog) {
+  function overview(row,catalog,device) {
     const invited=row.enrollment==='INVITED';
     return {...snapshot(row,false),catalogStatus:catalog.status,catalog:catalog.releases.map(({version})=>({version})),
+      bindingId:device.screenBindingId,bindingRevision:device.bindingRevision,
       canWithdrawInvitation:invited,
       invitationLastExchangeAt:invited && row.observation?.invitationId===row.enrollmentId ? row.observation.at : null};
   }
+  async function checkWrite(tx,d,claims,schoolId,body) {
+    if (body.bindingId!==undefined && (body.bindingId!==d.screenBindingId || body.bindingRevision!==d.bindingRevision))
+      fail(409,'BINDING_CHANGED');
+    const row=await load(tx,d);
+    const signature=digest({operation:'software-update',scope:row.scope,body});
+    const previous=await repo.request(tx,schoolId,body.requestId);
+    if (previous) {
+      if (previous.digest!==signature || previous.receipt && previous.receipt.actorId!==claims.accountId) fail(409,'IDEMPOTENCY_CONFLICT');
+    } else if (body.expectedRevision!==row.revision) fail(409,'REVISION_CONFLICT');
+    return {row,signature,previous};
+  }
   return {
-    read: (claims,schoolId,id) => base.withRuntimeAdmin(claims,schoolId,id,async(tx,d)=>{
-      const row=await load(tx,d), catalog=await catalogProvider();
-      return {...overview(row,catalog),pilotEvidence:preflightEvidence(row,d)};
-    }),
-    write: (claims,schoolId,id,body) => {
-      if (!validAdminUpdate(body)) fail(400,'INVALID_REQUEST');
+    async read(claims,schoolId,id) {
+      const scope=await base.withRuntimeAdmin(claims,schoolId,id,(_tx,d)=>deviceScope(d));
+      const catalog=structuredClone(await catalogProvider());
       return base.withRuntimeAdmin(claims,schoolId,id,async(tx,d)=>{
-        const row=await load(tx,d), catalog=await catalogProvider();
-        const signature=digest({operation:'software-update',scope:row.scope,body});
-        const previous=await repo.request(tx,schoolId,body.requestId);
+        if (scope!==deviceScope(d)) fail(409,'BINDING_CHANGED');
+        const row=await load(tx,d);
+        return {...overview(row,catalog,d),pilotEvidence:preflightEvidence(row,d)};
+      });
+    },
+    receipt: (claims,schoolId,deviceId,requestId,{bindingId,bindingRevision,expectedRevision}) =>
+      base.withScheduleAdmin(claims,schoolId,async(tx,config)=>{
+        const scope={schoolId,bindingId,deviceId,bindingRevision,requestId,expectedRevision};
+        const previous=await repo.request(tx,schoolId,requestId);
+        const screen=await tx.classroomScreenBinding.findUnique({where:{id:bindingId},
+          select:{schoolId:true,administrativeClassId:true,administrativeClass:{select:{termId:true}}}});
+        if (screen?.schoolId!==schoolId) fail(404,'SOFTWARE_UPDATE_RECEIPT_NOT_FOUND');
         if (previous) {
-          if (previous.digest!==signature) fail(409,'IDEMPOTENCY_CONFLICT');
-          return previous.result;
+          const {receipt}=previous;
+          if (receipt?.actorId!==claims.accountId || receipt.serverInstanceId!==config.serverInstanceId ||
+              receipt.deploymentEpoch!==config.deploymentEpoch ||
+              Object.entries(scope).some(([key,value])=>receipt.data?.[key]!==value))
+            fail(404,'SOFTWARE_UPDATE_RECEIPT_NOT_FOUND');
+          return receipt.data;
         }
-        if (body.expectedRevision!==row.revision) fail(409,'REVISION_CONFLICT');
+        // With no durable record, only a still-current target and original revision can support an explicit retry.
+        try {
+          const {device,target}=await base.fieldActionTarget(tx,config,schoolId,deviceId,
+            {bindingId,classId:screen.administrativeClassId,termId:screen.administrativeClass?.termId});
+          if (target.state==='ACTIVE' && target.bindingRevision===bindingRevision && (await load(tx,device)).revision===expectedRevision)
+            return {...scope,state:'MISSING',revision:null,action:null,targetVersion:null,enrollmentId:null};
+        } catch (error) {
+          if (!(error instanceof NpepError)) throw error;
+        }
+        fail(404,'SOFTWARE_UPDATE_RECEIPT_NOT_FOUND');
+      }),
+    async write(claims,schoolId,id,body) {
+      if (!validAdminUpdate(body)) fail(400,'INVALID_REQUEST');
+      const before=await base.withRuntimeAdmin(claims,schoolId,id,async(tx,d)=>{
+        const {row,previous}=await checkWrite(tx,d,claims,schoolId,body);
+        return {scope:row.scope,previous};
+      });
+      // An already completed request is independent of today's catalog or disk.
+      if (before.previous) return before.previous.result;
+      const catalog=structuredClone(await catalogProvider());
+      return base.withRuntimeAdmin(claims,schoolId,id,async(tx,d)=>{
+        if (before.scope!==deviceScope(d)) fail(409,'BINDING_CHANGED');
+        const {row,signature,previous}=await checkWrite(tx,d,claims,schoolId,body);
+        if (previous) return previous.result;
         if (body.action==='ENROLL') {
           if (row.enrollment!=='UNMANAGED') fail(409,'UPDATE_ALREADY_ENROLLED');
           row.enrollment='INVITED'; row.enrollmentId=randomUUID();
@@ -125,9 +173,13 @@ export function createSoftwareUpdateService(base,repo=repository,catalogProvider
             updatedAt:new Date().toISOString(),release,previousRelease,installEpoch:null};
         }
         advance(row);
-        const result=overview(row,catalog);
+        const result=overview(row,catalog,d);
+        const receipt={actorId:claims.accountId,serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,
+          data:{schoolId,bindingId:d.screenBindingId,deviceId:d.id,bindingRevision:d.bindingRevision,requestId:body.requestId,
+            expectedRevision:body.expectedRevision,state:'ACCEPTED',revision:result.revision,action:body.action,
+            targetVersion:body.targetVersion??null,enrollmentId:body.enrollmentId??null}};
         await repo.save(tx,d.id,row);
-        await repo.remember(tx,schoolId,body.requestId,{digest:signature,result});
+        await repo.remember(tx,schoolId,body.requestId,{digest:signature,result,receipt});
         await audit(tx,d,'SOFTWARE_UPDATE_'+body.action,claims.accountId);
         return result;
       });

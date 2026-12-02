@@ -23,6 +23,7 @@ test('device study configuration uses actual router/auth/repository without gran
   session.deviceId=device.id;
   let stored=null, writes=0, role='OWNER', revokedAt=null;
   const fieldReceipts = new Map();
+  let homeworkSnapshot = null;
   const settings=defaultStudySettings();settings.schedule.effectiveFrom='2026-10-12';settings.schedule.rules[0].days=[1];
   settings.schedule.rules[0].start='19:00'; // Explicit existing schedule, independent of new defaults.
   const rows=[{schoolId:'school',termId:'term',targetType:'GRADE',targetId:'grade',revision:3,policy:{mode:'Override',settings}}];
@@ -40,6 +41,12 @@ test('device study configuration uses actual router/auth/repository without gran
     $queryRaw:async(strings,...values)=>{
       const sql=strings.join('?');
       if(sql.includes('FROM "SchoolManagementAuthority"'))return [];
+      if (sql.includes('FROM "NpepStudyHomeworkSnapshot"')) {
+        const [start,count,id,purpose,key] = values;
+        if (!homeworkSnapshot || homeworkSnapshot.id !== id || homeworkSnapshot.purpose !== purpose || homeworkSnapshot.key !== key) return [];
+        const {snapshotId,revisionKey,bytes} = homeworkSnapshot;
+        return [{snapshotId,revisionKey,byteCount:bytes.length,part:bytes.subarray(start-1,start-1+count)}];
+      }
       if(sql.includes('FROM "NpepStudySetting"')){
         assert.deepEqual(values,['school','term']);
         return structuredClone(rows.filter(row=>row.schoolId===values[0]&&row.termId===values[1]));
@@ -50,6 +57,11 @@ test('device study configuration uses actual router/auth/repository without gran
     },
     $executeRaw:async(strings,...values)=>{
       const sql = strings.join('?');
+      if (sql.includes('INSERT INTO "NpepStudyHomeworkSnapshot"')) {
+        const [id,purpose,key,revisionKey,snapshotId,bytes] = values;
+        homeworkSnapshot = {id,purpose,key,revisionKey,snapshotId,bytes};
+        return 1;
+      }
       if(sql.includes('INSERT INTO "NpepFieldActionReceipt"')){
         fieldReceipts.set(values[2], {digest: values[5], data: JSON.parse(values[6])}); return 1;
       }
@@ -313,10 +325,12 @@ test('device study configuration uses actual router/auth/repository without gran
   await t.test('read-only 0.12 homework requires fresh applied current context/date/version and never changes capture receipts',async()=>{
     stored=structuredClone(baseline); stored.receivedAt=new Date().toISOString();
     tx.workspace.findMany=async query=>{assert.equal(query.where.term.schoolId,'school');return [classroom];};
+    let bodyReads=0, work='当天作业\n第二行', revision=2;
     tx.publication={findMany:async query=>{
       assert.equal(query.where.type,'ASSIGNMENT');assert.equal(query.where.status,'PUBLISHED');
       assert.deepEqual(query.where.targets.some.workspaceId.in,['one']);
-      return [{id:'work',revision:2,title:'',content:'当天作业\n第二行',subject:{name:'物理'},targets:[{workspaceId:'one'}]}];
+      if (query.select.content) bodyReads++;
+      return [{id:'work',revision,title:'',content:work,subject:{name:'物理'},targets:[{workspaceId:'one'}]}];
     }};
     const body=()=>({requestId:randomUUID(),context,version:configView.version,date:'2026-10-12',index:0,snapshotId:null});
     async function homework(value=body(),auth=`Bearer npep1.${credentialId}.${secret}`,version='0.12',query='') {
@@ -328,6 +342,17 @@ test('device study configuration uses actual router/auth/repository without gran
     const first=await homework();assert.equal(first.status,200);assert.equal(first.data.count,1);
     const value=JSON.parse(Buffer.from(first.data.data,'base64'));assert.equal(value.date,'2026-10-12');assert.equal(value.items[0].content,'当天作业\n第二行');
     assert.equal(writes,initialWrites);assert.deepEqual(stored,initialStored);
+    revision++; work='🙂第 82–83 页\n'.repeat(7000);
+    const large=await homework();assert.ok(large.data.count>2);
+    const originalBytes=bodyReads;
+    const next=await homework({...body(),index:1,snapshotId:large.data.snapshotId});
+    assert.equal(next.status,200);
+    assert.equal(bodyReads,originalBytes,'continuations must not read assignment bodies');
+    const refresh=await homework();assert.equal(refresh.data.snapshotId,large.data.snapshotId);
+    assert.equal(bodyReads,originalBytes,'an unchanged first page must also reuse the snapshot');
+    revision++;
+    assert.equal((await homework({...body(),index:1,snapshotId:large.data.snapshotId})).error.code,'HOMEWORK_CHANGED');
+    assert.equal(bodyReads,originalBytes,'a stale continuation must not rebuild a snapshot');
     assert.equal((await homework({...body(),date:'2026-10-13'})).error.code,'STUDY_NOT_APPLIED');
     assert.equal((await homework({...body(),version:'b'.repeat(64)})).error.code,'POLICY_CHANGED');
     assert.equal((await homework({...body(),context:{...context,runId:randomUUID()}})).error.code,'SESSION_SUPERSEDED');

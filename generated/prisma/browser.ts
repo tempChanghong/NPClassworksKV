@@ -267,10 +267,20 @@ export type PublicationTarget = Prisma.PublicationTargetModel
  */
 export type ClassroomScreenBinding = Prisma.ClassroomScreenBindingModel
 /**
+ * Model ClassroomScreenPublicationRejection
+ * 能按原编号查回的作业重复拒绝，不存储作业原文。
+ */
+export type ClassroomScreenPublicationRejection = Prisma.ClassroomScreenPublicationRejectionModel
+/**
  * Model NpepNoiseDevice
  * 
  */
 export type NpepNoiseDevice = Prisma.NpepNoiseDeviceModel
+/**
+ * Model NpepStudyReport
+ * Accepted study evidence keeps its original scope beyond device credential expiry.
+ */
+export type NpepStudyReport = Prisma.NpepStudyReportModel
 /**
  * Model NpepNoiseScheduleDevice
  * 
@@ -326,6 +336,11 @@ export type NpepManagedUninstallGrant = Prisma.NpepManagedUninstallGrantModel
  * Presentation-policy receipt only; does not certify capture or visible presentation.
  */
 export type NpepStudyDevice = Prisma.NpepStudyDeviceModel
+/**
+ * Model NpepStudyHomeworkSnapshot
+ * Disposable transport cache. Every chunk still requires the live device context and current publication revisions.
+ */
+export type NpepStudyHomeworkSnapshot = Prisma.NpepStudyHomeworkSnapshotModel
 /**
  * Model NpepFieldActionReceipt
  * Private administrator receipts. Short device delivery history and school transfers do not own these records.

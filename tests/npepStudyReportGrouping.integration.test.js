@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
+import {randomBytes, randomUUID} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {openSync, closeSync, readFileSync} from 'node:fs';
 import {mkdtemp, mkdir, writeFile, access} from 'node:fs/promises';
@@ -110,6 +110,19 @@ test('study report grouping uses actual PostgreSQL without merging unrelated ses
     await client.query('INSERT INTO "NpepNoiseDevice" ("deviceId",data) VALUES ($1,$2::jsonb),($3,$4::jsonb)',
       [deviceA, JSON.stringify({reports: [updated, exam, otherClass, anotherWindow, shorterWindow, original, otherSchool, otherTerm, expired]}),
         deviceB, JSON.stringify({reports: [secondDevice]})]);
+    const archiveDevice = randomUUID();
+    const archivedScope = {...ownership, classId: 'class:archive.a'};
+    const legacyDate = new Date(Date.now() + 3600000).toISOString().replace(/[.][0-9]{3}Z$/, '+01:00');
+    const migrated = report(randomUUID(), 'a', {ownership: archivedScope, receivedAt: legacyDate});
+    const duplicate = {...migrated, receivedAt: new Date(Date.now() + 1000).toISOString(), deviceName: 'later copy'};
+    const unowned = report(randomUUID(), 'b', {ownership: archivedScope});
+    delete unowned.ownership;
+    const tooOld = {...expired, sessionId: randomUUID(), ownership: archivedScope};
+    const damaged = {...migrated, sessionId: randomUUID(), receivedAt: legacyDate.replace('+01:00', '+99:00')};
+    await client.query('INSERT INTO "NpepNoiseDevice" ("deviceId",data) VALUES ($1,$2::jsonb)',
+      [archiveDevice, JSON.stringify({reports: [migrated, duplicate, unowned, tooOld, damaged]})]);
+    const migration = readFileSync(new URL('../prisma/migrations/20261202090000_npep_study_report_retention/migration.sql', import.meta.url), 'utf8');
+    await client.query(migration.replace(/^BEGIN;\s*|\s*COMMIT;\s*$/g, ''));
     const all = (scope = ownership, mode = null, date = null, selected = null, before = {start: '9999', key: '~'}, exact = null) =>
       studyReportsRepository.groups(tx, scope.schoolId, scope.termId, scope.classId, mode, date, before, selected, exact);
     await t.test('versions join one window while preserving every fragment and its independent units/statistics', async () => {
@@ -169,6 +182,19 @@ test('study report grouping uses actual PostgreSQL without merging unrelated ses
       assert.deepEqual(await exact(deviceA, updated.sessionId, otherClass.ownership), []);
       assert.deepEqual(await exact(deviceA, expired.sessionId), []);
       evidence.cases.push('exact device/session preserves original class and retention');
+    });
+    await t.test('upgrade backfills original known scope, leaves rollback source intact and deduplicates mixed storage', async () => {
+      const {rows: archived} = await client.query('SELECT "deviceId", "classId", data FROM "NpepStudyReport"');
+      assert.deepEqual(archived, [{deviceId: archiveDevice, classId: archivedScope.classId, data: migrated}]);
+      const {rows: old} = await client.query('SELECT data FROM "NpepNoiseDevice" WHERE "deviceId"=$1', [archiveDevice]);
+      assert.deepEqual(old[0].data.reports, [migrated, duplicate, unowned, tooOld, damaged]);
+      const [joined] = await all(archivedScope);
+      assert.deepEqual(joined.fragments, [migrated]);
+      assert.equal(joined.fragmentCount, 1);
+      await client.query('DELETE FROM "NpepNoiseDevice" WHERE "deviceId"=$1', [archiveDevice]);
+      const [independent] = await all(archivedScope, null, null, null, undefined, {deviceId: archiveDevice, sessionId: migrated.sessionId});
+      assert.deepEqual(independent.fragments, [migrated]);
+      evidence.cases.push('original known scope backfill, rollback source, mixed dedupe and independent lookup');
     });
     evidence.query = statements[0];
     evidence.queryCount = statements.length;

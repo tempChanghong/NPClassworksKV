@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {digest, fail, UUID, OPAQUE_ID} from '../domain/npep/wire.js';
+import {digest, fail, NpepError, UUID, OPAQUE_ID} from '../domain/npep/wire.js';
 import {identityOf, requireSame} from '../domain/npep/runtimeControl.js';
 import {studyDeviceRepository} from './npepStudyDeviceService.js';
 import {photoRepository} from './npepPhotoRepository.js';
@@ -7,6 +7,8 @@ import {sanitizePhoto, NpepPhotoStore} from './npepPhotoStore.js';
 import {PHOTO_LIMITS, validatePhotoMetadata, validatePhotoLeaseRequest, jpegDimensions, photoHash} from '../domain/npep/studyPhotos.js';
 import {validStudyDate} from '../domain/npep/studySettings.js';
 const fresh = (stamp, now) => Number.isFinite(Date.parse(stamp)) && now - Date.parse(stamp) >= 0 && now - Date.parse(stamp) < 15000;
+const storageKey = row => row.metadata?.storageKey ?? null;
+const fileIdentity = row => [row.schoolId, row.termId, row.classId, row.deviceId, row.digest, row.storedHash, storageKey(row)];
 const view = r => ({eventId: r.eventId, classId: r.classId, deviceId: r.deviceId, capturedAt: new Date(r.capturedAt).toISOString(),
   expiresAt: new Date(r.expiresAt).toISOString(), reason: r.metadata.reason, sessionKind:r.metadata.sessionKind || 'Schedule', unit: r.metadata.unit,
   level: r.metadata.level, high: r.metadata.high, width: r.width, height: r.height, byteCount: r.byteCount});
@@ -46,6 +48,18 @@ export function createNpepPhotoService(base, study, {repo = photoRepository, sto
     const expiresAt = new Date(at.getTime() + Math.min(lease.settings.photos.retentionDays, config.effective.settings.photos.retentionDays) * 86400000);
     if (expiresAt.getTime() <= now) fail(410, 'PHOTO_EXPIRED');
     return {lease, config, at, expiresAt};
+  }
+  function checkExisting(row, device, fingerprint, storedHash) {
+    if (!row) return;
+    requireSame([row.deviceId, row.digest], [device.id, fingerprint], 'IDEMPOTENCY_CONFLICT');
+    if (row.state === 'Deleted' || row.state === 'DeletePending') fail(410, 'PHOTO_DELETED');
+    if (storedHash !== undefined) requireSame(row.storedHash, storedHash, 'IDEMPOTENCY_CONFLICT');
+  }
+  async function availableImage(tx, school, id, scope) {
+    const row = await repo.event(tx, id);
+    if (row?.schoolId !== school || scope && (row.termId !== scope.termId || row.classId !== scope.classId) ||
+        row.state !== 'Stored' || new Date(row.expiresAt).getTime() <= clock()) fail(404, 'NOT_FOUND');
+    return row;
   }
   return {
     lease: (auth, body) => base.withRuntimeDevice(auth, async (tx, device) => {
@@ -89,43 +103,65 @@ export function createNpepPhotoService(base, study, {repo = photoRepository, sto
       if (!validatePhotoMetadata(meta)) fail(400, 'INVALID_REQUEST');
       const size = jpegDimensions(bytes);
       if (bytes.length !== meta.byteCount || size.width !== meta.width || size.height !== meta.height || photoHash(bytes) !== meta.hash) fail(400, 'PHOTO_CONTENT_MISMATCH');
-      // Authorize before CPU-heavy decoding; repeat inside the admission transaction.
-      await base.withRuntimeDevice(auth, (tx, device) => eligibleUpload(tx, device, meta));
+      const fingerprint = digest(meta);
+      // Authorize before decoding or touching storage.
+      const prior = await base.withRuntimeDevice(auth, async (tx, device) => {
+        await eligibleUpload(tx, device, meta);
+        const row = await repo.event(tx, meta.eventId);
+        checkExisting(row, device, fingerprint);
+        return row;
+      });
       let image;
       try { image = await encode(bytes); } catch (e) {
         if (e.message === 'PHOTO_ENCODING_TIMEOUT') fail(503, 'PHOTO_ENCODING_TIMEOUT');
         if (e.photoEncoding) fail(400, 'INVALID_PHOTO'); throw e;
       }
-      const fingerprint = digest(meta), storedHash = photoHash(image.bytes);
+      const storedHash = photoHash(image.bytes);
+      const prepared = !prior || prior.state === 'Uploading' && !storageKey(prior) ? await store.prepare(meta.eventId) : null;
       const admitted = await base.withRuntimeDevice(auth, async (tx, device) => {
         const {lease, config, at, expiresAt} = await eligibleUpload(tx, device, meta);
         requireSame(meta.sessionId, lease.settings.noiseSessionId, 'PHOTO_SESSION_CHANGED');
         const old = await repo.event(tx, meta.eventId);
         if (old) {
-          requireSame([old.deviceId, old.digest], [device.id, fingerprint], 'IDEMPOTENCY_CONFLICT');
-          if (old.state === 'Deleted' || old.state === 'DeletePending') fail(410, 'PHOTO_DELETED');
-          requireSame(old.storedHash, storedHash, 'IDEMPOTENCY_CONFLICT');
+          checkExisting(old, device, fingerprint, storedHash);
+          if (old.state === 'Uploading' && !storageKey(old)) {
+            if (!prepared) fail(503, 'PHOTO_TEMPORARILY_UNAVAILABLE');
+            const metadata = {...old.metadata, storageKey: prepared};
+            await repo.bindStorage(tx, meta.eventId, metadata);
+            return {...old, metadata};
+          }
           return old;
         }
+        if (!prepared) fail(503, 'PHOTO_TEMPORARILY_UNAVAILABLE');
         if (await repo.neighboring(tx, device.id, at, lease.settings.photos.cooldownSeconds)) fail(429, 'PHOTO_COOLDOWN');
         if (await repo.usage(tx, device.schoolId) + image.bytes.length > quotaBytes) fail(507, 'PHOTO_STORAGE_QUOTA');
         const row = {eventId: meta.eventId, deviceId: device.id, ...config.scope, leaseId: meta.leaseId, version: meta.version,
-          metadata: meta, digest: fingerprint, storedHash, width: image.width, height: image.height, byteCount: image.bytes.length,
+          metadata: {...meta, storageKey: prepared}, digest: fingerprint, storedHash, width: image.width, height: image.height, byteCount: image.bytes.length,
           capturedAt: at, expiresAt, state: 'Uploading'};
         await repo.saveEvent(tx, row); return row;
+      }).catch(async error => {
+        // A business rejection rolled back. An ambiguous commit must keep its
+        // reserved directory available for retry, even if it is still empty.
+        if (prepared && error instanceof NpepError) await store.discard(meta.eventId, prepared).catch(() => {});
+        throw error;
       });
+      if (prepared && prepared !== storageKey(admitted)) await store.discard(meta.eventId, prepared).catch(() => {});
       if (admitted.state === 'Stored') return {eventId: meta.eventId, state: 'Stored', storedHash: admitted.storedHash};
-      // Publication shares the school/device locks with deletion. A crash leaves
-      // Uploading metadata for cleanup, never an accessible orphan.
+      // The admitted directory is unique and never recreated. Removing it
+      // fences a delayed write even after a concurrent deletion has finished.
+      let writeFailure;
+      try { await store.put(meta.eventId, image.bytes, storageKey(admitted)); }
+      catch (error) { writeFailure = error; }
       return await base.withRuntimeDevice(auth, async (tx, device) => {
-          await eligibleUpload(tx, device, meta);
-          const current = await repo.event(tx, meta.eventId);
-          if (!current || ['Deleted', 'DeletePending'].includes(current.state)) fail(410, 'PHOTO_DELETED');
-          requireSame(current.digest, fingerprint, 'IDEMPOTENCY_CONFLICT');
+        await eligibleUpload(tx, device, meta);
+        const current = await repo.event(tx, meta.eventId);
+        if (!current) fail(410, 'PHOTO_DELETED');
+        checkExisting(current, device, fingerprint, storedHash);
+        requireSame(fileIdentity(current), fileIdentity(admitted), 'IDEMPOTENCY_CONFLICT');
           if (current.state === 'Stored') return {eventId: meta.eventId, state: 'Stored', storedHash};
-          await store.put(meta.eventId, image.bytes);
-          await repo.state(tx, meta.eventId, 'Stored');
-          return {eventId: meta.eventId, state: 'Stored', storedHash};
+        if (writeFailure) throw writeFailure;
+        await repo.state(tx, meta.eventId, 'Stored');
+        return {eventId: meta.eventId, state: 'Stored', storedHash};
       });
     },
     list: (claims, school, term, classroom, cursor = null, date = null) => base.withScheduleAdmin(claims, school, async tx => {
@@ -141,23 +177,40 @@ export function createNpepPhotoService(base, study, {repo = photoRepository, sto
       await audit(tx, school, claims.accountId, 'STUDY_PHOTO_LIST', classroom);
       return {items: rows.slice(0, 30).map(view), cursor: next ? Buffer.from(JSON.stringify({at: new Date(next.capturedAt).toISOString(), id: next.eventId})).toString('base64url') : null};
     }),
-    image: (claims, school, id, download = false, scope = null) => base.withScheduleAdmin(claims, school, async tx => {
+    async image(claims, school, id, download = false, scope = null) {
       if (!UUID.test(id || '')) fail(400, 'INVALID_REQUEST');
-      const row = await repo.event(tx, id);
-      if (row?.schoolId !== school || scope && (row.termId !== scope.termId || row.classId !== scope.classId) ||
-          row.state !== 'Stored' || new Date(row.expiresAt).getTime() <= clock()) fail(404, 'NOT_FOUND');
-      await audit(tx, school, claims.accountId, download ? 'STUDY_PHOTO_DOWNLOAD' : 'STUDY_PHOTO_VIEW', id);
-      return store.read(id, row.storedHash);
-    }),
+      const row = await base.withScheduleAdmin(claims, school, tx => availableImage(tx, school, id, scope));
+      const identity = digest(fileIdentity(row));
+      let bytes, readFailure;
+      try { bytes = await store.read(id, row.storedHash); }
+      catch (error) { readFailure = error; }
+      return base.withScheduleAdmin(claims, school, async tx => {
+        const current = await availableImage(tx, school, id, scope);
+        if (digest(fileIdentity(current)) !== identity) fail(404, 'PHOTO_UNAVAILABLE');
+        if (readFailure) throw readFailure;
+        await audit(tx, school, claims.accountId, download ? 'STUDY_PHOTO_DOWNLOAD' : 'STUDY_PHOTO_VIEW', id);
+        return bytes;
+      });
+    },
     async remove(claims, school, id, scope = null) {
-      await base.withScheduleAdmin(claims, school, async tx => {
+      const row = await base.withScheduleAdmin(claims, school, async tx => {
         if (!UUID.test(id || '')) fail(400, 'INVALID_REQUEST');
         const row = await repo.event(tx, id);
         if (row?.schoolId !== school || scope && (row.termId !== scope.termId || row.classId !== scope.classId)) fail(404, 'NOT_FOUND');
-        await repo.state(tx, id, 'DeletePending'); await audit(tx, school, claims.accountId, 'STUDY_PHOTO_DELETE', id);
+        if (row.state !== 'Deleted') await repo.state(tx, id, 'DeletePending');
+        await audit(tx, school, claims.accountId, 'STUDY_PHOTO_DELETE', id);
+        return row;
       });
-      await store.remove(id);
-      await base.withScheduleAdmin(claims, school, tx => repo.state(tx, id, 'Deleted'));
+      if (row.state !== 'Deleted') {
+        const identity = digest(fileIdentity(row));
+        await store.remove(id, storageKey(row));
+        await base.withScheduleAdmin(claims, school, async tx => {
+          const current = await repo.event(tx, id);
+          if (current?.state !== 'DeletePending') return;
+          if (digest(fileIdentity(current)) !== identity) fail(404, 'PHOTO_UNAVAILABLE');
+          await repo.state(tx, id, 'Deleted');
+        });
+      }
       return {eventId: id, state: 'Deleted'};
     },
   };

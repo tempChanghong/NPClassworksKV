@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {randomBytes, randomUUID} from 'node:crypto';
 import {writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
@@ -29,6 +29,69 @@ export async function verifySoftwareUpdateDatabase(t,{fixture,request,activate,o
     const exchange = body => request('/device/software-update/exchange', {auth: device.auth, body, headers});
     return {home, device, session, manage, exchangeBody, exchange};
   }
+
+  await t.test('software maintenance receipt belongs to the original administrator and binding', async () => {
+    const {home, device, manage} = await invitationFixture();
+    const {generateAccessToken} = await import('../../utils/tokenManager.js');
+    const path = `/schools/${home.school.id}/devices/${device.deviceId}/software-update`;
+    const binding = {bindingId: home.binding.id, bindingRevision: device.bindingRevision};
+    const scope = {...binding, expectedRevision: 0};
+    const original = action('ENROLL', 0, binding);
+    const read = (requestId, changes = {}, auth = home.admin, target = path) =>
+      request(`${target}/receipts/${requestId}?${new URLSearchParams({...scope, ...changes})}`, {auth, headers});
+    const missing = async promise => {
+      const response = await promise;
+      assert.equal(response.status, 404);
+      assert.equal(response.error.code, 'SOFTWARE_UPDATE_RECEIPT_NOT_FOUND');
+      assert.equal(response.data, undefined);
+    };
+    const expected = {schoolId: home.school.id, ...scope, deviceId: device.deviceId, requestId: original.requestId,
+      state: 'ACCEPTED', revision: 1, action: 'ENROLL', targetVersion: null, enrollmentId: null};
+    assert.deepEqual(ok(await read(original.requestId)), {...expected, state: 'MISSING', revision: null, action: null});
+    assert.equal(ok(await manage()).bindingId, binding.bindingId);
+    assert.equal(ok(await manage()).bindingRevision, binding.bindingRevision);
+    assert.equal((await read(original.requestId, {expectedRevision: '00'})).status, 400);
+    assert.equal((await read(original.requestId, {expectedRevision: '9007199254740992'})).status, 400);
+    assert.equal((await read(original.requestId, {arbitrary: 'query'})).status, 400);
+    assert.equal((await manage({...original, bindingRevision: undefined})).status, 400);
+    conflict(await manage({...original, bindingRevision: binding.bindingRevision + 1}), 'BINDING_CHANGED');
+    assert.equal(await prisma.npepAudit.count({where: {objectId: device.deviceId, action: 'SOFTWARE_UPDATE_ENROLL'}}), 0);
+    const invitation = ok(await manage(original)); // An intermediary may lose this successful reply.
+    assert.equal(invitation.bindingId, binding.bindingId);
+    assert.deepEqual(ok(await read(original.requestId)), expected);
+    await missing(read(original.requestId, {expectedRevision: 1}));
+    await missing(read(original.requestId, {bindingRevision: binding.bindingRevision + 1}));
+    await missing(read(randomUUID()));
+
+    const another = await fixture();
+    assert.equal((await read(original.requestId, {}, another.admin)).status, 403);
+    await prisma.schoolMember.create({data: {schoolId: home.school.id, accountId: another.account.id, role: 'ADMIN'}});
+    await missing(read(original.requestId, {}, another.admin));
+    conflict(await manage(original, another.admin), 'IDEMPOTENCY_CONFLICT');
+    await missing(read(original.requestId, {bindingId: another.binding.id}));
+    await missing(read(original.requestId, {}, home.admin, path.replace(device.deviceId, randomUUID())));
+    const otherWrite = action('WITHDRAW_INVITATION', invitation.revision, {...binding, enrollmentId: invitation.enrollmentId});
+    assert.equal(ok(await manage(otherWrite, another.admin)).revision, 2);
+    assert.deepEqual(ok(await read(original.requestId)), expected, 'the other administrator\'s later action cannot replace the original receipt');
+    await missing(read(otherWrite.requestId, {expectedRevision: 1}));
+
+    // A current session for the same administrator can reopen the original record.
+    const newSession = await prisma.accountSession.create({data: {id: randomUUID(), accountId: home.account.id,
+      refreshTokenHash: randomBytes(32).toString('hex'), expiresAt: new Date(Date.now() + 60000)}});
+    const renewed = generateAccessToken(home.account, newSession.id);
+    await prisma.accountSession.update({where: {id: home.session.id}, data: {revokedAt: new Date()}});
+    assert.equal((await read(original.requestId)).status, 401);
+    assert.deepEqual(ok(await read(original.requestId, {}, renewed)), expected);
+    await prisma.classroomScreenBinding.update({where: {id: home.binding.id}, data: {npepBindingRevision: {increment: 1}}});
+    await prisma.npepDevice.update({where: {id: device.deviceId}, data: {state: 'REVOKED'}});
+    assert.deepEqual(ok(await read(original.requestId, {}, renewed)), expected, 'historical confirmation is separate from current target');
+    await missing(read(randomUUID(), {}, renewed));
+    assert.equal(await prisma.npepAudit.count({where: {objectId: device.deviceId, action: 'SOFTWARE_UPDATE_ENROLL'}}), 1);
+    // Records created before scoped metadata was introduced stay unconfirmed.
+    await prisma.$executeRaw`UPDATE "NpepManagementRequest" SET data=data-'receipt'
+      WHERE "schoolId"=${home.school.id} AND "requestId"=${original.requestId}::uuid`;
+    await missing(read(original.requestId, {}, renewed));
+  });
 
   await t.test('software update: withdraw an offline invitation, preserve teaching and isolate a reissued invitation', async () => {
     const {home, device, session, manage, exchangeBody, exchange} = await invitationFixture();

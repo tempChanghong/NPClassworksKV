@@ -84,6 +84,8 @@ GET `/history-usb` 按原学校列出仍有效、但原学期或范围已不能�
 
 `/device/school-management/receipt` 可在原设备、原会话及递增的序号下附 `actionPolicyReceipt`，包含实际接收的策略 `schemaVersion`（1 至 5）、已应用的 `revision` 与 `policyId`、`error`。没有已应用版本时两个值均为 `null`。逐屏核对使用当前会话中的回执、该班最新生效修订及策略编号。明确配置的课堂模式至少需要 v2 回执，手动自习需要 v4，手动录课需要 v5。设备回执确认策略已应用，具体课堂动作由教室端判定。
 
+学校管理员可用 GET `/schools/:schoolId/classroom-credential-progress/:requestId` 按原账号核对口令轮换和 U 盘挂失。绑定、设备或原范围变化返回 `REBOUND`。原绑定凭据到期时返回 0.16 的 `WAITING`，并附可选原因 `screens[].reason: CREDENTIAL_EXPIRED`。凭据到期前已确认应用的原回执可保留 `observedAt` 作为历史观测。设备有心跳史但现已失联，且没有新鲜回执时，返回 `WAITING` 和 `DEVICE_OFFLINE`。未升级的 Console 按原状态与观测时间显示。
+
 班级可送 `classActionOverrides` 逐项预览并发布。需要列出该版本支持的项目，`null` 跟随年级，`{rule}` 为班级自定，支持沿用教室原行为的项目可用 `{rule:null}`。既有整套班级设置中的三项仍逐项视为本班自定。旧管理端可查看其不能编辑的范围。
 
 教室端可同时发送 `X-NPEP-Classroom-Action-Policy: 2` 和 `X-NPEP-Classroom-Action-Inheritance: 1` 协商 v3，单独发 `X-NPEP-Classroom-Action-Policy: 3` 也可。v3 的有效 `actions` 总有三项，未设规则的值为 `null`。可无损表示的 v1/v2 策略沿用原编号。旧版无法表示某一停场或退出项沿用原行为时，该项在兼容投影中暂为 `DENY`，并使用不同策略编号。完整策略的应用以满足所需版本和实际策略编号的当前回执为准，v3 回报接收的版本为 3。

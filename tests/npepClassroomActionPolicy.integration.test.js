@@ -145,6 +145,92 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
     const gradeKey = key('老师值班 U 盘');
     const gradeRules = rules(choice('VERIFY', 'USB'), choice('VERIFY', 'ANY'));
 
+    await t.test('credential progress separates expired credentials, offline screens and actual replacement', async () => {
+      const school = await makeSchool('凭据核对专项学校');
+      const owner = await session(school.id, 'OWNER');
+      const sameSchoolAdmin = await session(school.id, 'ADMIN');
+      const term = await prisma.academicTerm.create({data: {schoolId: school.id, name: '凭据核对专项学期',
+        academicYear: 2099, semester: 1, status: 'ACTIVE'}});
+      const grade = await prisma.grade.create({data: {termId: term.id, name: '高二', code: 'CHECK'}});
+      const room = await prisma.workspace.create({data: {termId: term.id, gradeId: grade.id, type: 'ADMIN_CLASS',
+        name: '凭据核对专项班', code: '41'}});
+      const front = await device(room, '原前屏', {school, owner});
+      const rear = await device(room, '原后屏', {school, owner});
+      const root = `/schools/${school.id}`;
+      const rotationId = randomUUID();
+      const rotate = await request(`${root}/class-management/${front.binding.id}`, owner.token,
+        {requestId: rotationId, expectedRevision: 0, enabled: true, secret: randomBytes(16).toString('hex')});
+      assert.equal(rotate.status, 200, JSON.stringify(rotate.error));
+      const path = `${root}/${schoolPolicy}`;
+      const usbKey = key('凭据核对专项 U 盘');
+      async function publish(operation, fields) {
+        const change = {termId: term.id, scopeKind: 'GRADE', scopeId: grade.id, operation,
+          actions: null, usbKey: null, keyId: null, ...fields};
+        const shown = await request(`${path}/preview`, owner.token, {requestId: randomUUID(), change});
+        assert.equal(shown.status, 200, JSON.stringify(shown.error));
+        const saved = await request(path, owner.token, {requestId: randomUUID(), change, expectedVersion: shown.data.version});
+        assert.equal(saved.status, 200, JSON.stringify(saved.error));
+        return saved.data;
+      }
+      await publish('REGISTER_USB', {usbKey});
+      await publish('SET_POLICY', {actions: gradeRules});
+      const usb = await publish('REVOKE_USB', {keyId: usbKey.keyId});
+      const getProgress = (requestId, auth = owner.token) => request(`${root}/classroom-credential-progress/${requestId}`, auth);
+      async function row(requestId, screen) {
+        const response = await getProgress(requestId);
+        assert.equal(response.status, 200, JSON.stringify(response.error));
+        return response.data.screens.find(row => row.bindingName === screen.binding.name);
+      }
+
+      const effective = await getPolicy(front);
+      const observed = await request('/device/school-management/receipt', front.bearer,
+        {requestId: randomUUID(), context: front.context, sequence: 1, microphones: [], cameras: [], unlocked: false,
+          appliedRevision: 0, credentialRevision: rotate.data.revision, selectedMicrophoneId: null, selectedCameraId: null, error: null,
+          actionPolicyReceipt: {schemaVersion: effective.schemaVersion, revision: effective.revision, policyId: effective.policyId, error: null},
+          credentialReceipt: {targetRevision: rotate.data.revision, appliedRevision: rotate.data.revision, error: null}});
+      assert.equal(observed.status, 200, JSON.stringify(observed.error));
+      assert.deepEqual(await row(rotationId, rear), {className: room.name, bindingName: rear.binding.name,
+        status: 'WAITING', observedAt: null});
+      await prisma.npepDevice.update({where: {id: rear.row.id}, data: {lastSeenAt: new Date(Date.now() - 120000)}});
+      const requests = [rotationId, usb.requestId];
+      const previousAcks = new Map();
+      for (const requestId of requests) {
+        const applied = await row(requestId, front);
+        assert.equal(applied.status, 'APPLIED');
+        assert.ok(applied.observedAt);
+        previousAcks.set(requestId, applied.observedAt);
+      }
+      await prisma.npepDevice.update({where: {id: front.row.id}, data: {credentialExpiresAt: new Date()}});
+      for (const requestId of requests) {
+        assert.deepEqual(await row(requestId, front), {className: room.name, bindingName: front.binding.name,
+          status: 'WAITING', observedAt: previousAcks.get(requestId), reason: 'CREDENTIAL_EXPIRED'});
+        assert.deepEqual(await row(requestId, rear), {className: room.name, bindingName: rear.binding.name,
+          status: 'WAITING', observedAt: null, reason: 'DEVICE_OFFLINE'});
+        assert.equal((await getProgress(requestId, sameSchoolAdmin.token)).status, 404);
+        assert.equal((await getProgress(requestId, otherAdmin.token)).status, 403);
+      }
+      const laterRotation = await request(`${root}/class-management/${front.binding.id}`, owner.token,
+        {requestId: randomUUID(), expectedRevision: rotate.data.revision, enabled: true, secret: randomBytes(16).toString('hex')});
+      assert.equal(laterRotation.status, 200, JSON.stringify(laterRotation.error));
+      assert.equal((await row(rotationId, front)).observedAt, previousAcks.get(rotationId),
+        'a later password revision does not remove the original expired device acknowledgment');
+
+      // A stored EXPIRED state is equivalent to an ACTIVE row past its deadline.
+      await prisma.npepDevice.update({where: {id: front.row.id}, data: {state: 'EXPIRED', sessionId: null}});
+      assert.equal((await row(rotationId, front)).reason, 'CREDENTIAL_EXPIRED');
+      assert.equal((await row(rotationId, front)).observedAt, previousAcks.get(rotationId));
+      await prisma.npepDevice.update({where: {id: front.row.id}, data: {statusEpoch: {increment: 1}}});
+      assert.equal((await row(rotationId, front)).observedAt, null);
+      await prisma.npepDevice.create({data: {id: randomUUID(), installationId: randomUUID(), credentialId: randomUUID(),
+        secretHash: hex(), deviceName: '替换前屏 NPEduTools', ...identity, schoolId: school.id, administrativeClassId: room.id,
+        screenBindingId: front.binding.id, bindingRevision: front.binding.npepBindingRevision,
+        credentialExpiresAt: new Date(Date.now() + HOUR)}});
+      assert.equal((await row(rotationId, front)).status, 'REBOUND');
+      assert.equal((await row(usb.requestId, front)).status, 'REBOUND');
+      await prisma.classroomScreenBinding.update({where: {id: rear.binding.id}, data: {npepBindingRevision: {increment: 1}}});
+      assert.equal((await row(rotationId, rear)).status, 'REBOUND');
+    });
+
     await t.test('an old grade revocation stops counting a classroom that has since left that grade', async () => {
       const isolatedSchool = await makeSchool('Grade transfer receipt fixture');
       const actor = await session(isolatedSchool.id, 'OWNER');
@@ -197,12 +283,14 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
       const path = `/schools/${school.id}/${schoolPolicy}`;
       const change = (scopeKind, scopeId, operation, {actions = null, usbKey = null, keyId = null} = {}) =>
         ({termId: term.id, scopeKind, scopeId, operation, actions, usbKey, keyId});
+      const readScope = (kind, id) => request(`${path}/scope/${term.id}/${kind}/${id}`, owner.token, undefined, '0.16', 6);
+      const previewManaged = draft => request(path + '/preview', owner.token, {requestId: randomUUID(), change: draft}, '0.16', 6);
       const check = device => request('/device/managed-uninstall', device.bearer, undefined, '0.20');
       const issue = (device, installId, policyVersion) => request('/device/managed-uninstall/issue', device.bearer,
         {requestId: randomUUID(), installId, policyVersion}, '0.20');
       const redeem = (installId, token) => request('/device/managed-uninstall/redeem', '', {requestId: randomUUID(), installId, token}, '0.20');
       const publish = async draft => {
-        const shown = await request(path + '/preview', owner.token, {requestId: randomUUID(), change: draft}, '0.16', 6);
+        const shown = await previewManaged(draft);
         assert.equal(shown.status, 200, JSON.stringify(shown.error));
         assert.equal(shown.data.canApply, true);
         const saved = await request(path, owner.token, {requestId: randomUUID(), change: draft, expectedVersion: shown.data.version}, '0.16', 6);
@@ -216,24 +304,79 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
       const before = await check(front);
       assert.equal(before.status, 200, JSON.stringify(before.error));
       assert.equal(before.data.rule, null);
+      const initial = await readScope('GRADE', grade.id);
+      assert.equal(initial.status, 200, JSON.stringify(initial.error));
+      assert.equal(initial.data.rooms.length, 2);
+      const runtimeBefore = await getPolicy(front, 5);
+      for (const room of initial.data.rooms) {
+        assert.equal(room.before.source, 'LEGACY', 'Console schema 6 needs an explicit policy source');
+        assert.equal(room.before.actions, null);
+        assert.equal(room.before.usbCount, 0);
+        assert.equal(room.before.minimumReceiptSchema, 1);
+        assert.deepEqual(room.after, room.before);
+      }
       const install = randomUUID();
       assert.equal((await issue(front, install, before.data.version)).status, 409);
       await publish(change('GRADE', grade.id, 'REGISTER_USB', {usbKey: key('卸载验证用测试钥匙')}));
+      const uninstallOnly = {...change('CLASS', seven.id, 'SET_POLICY'), classActionOverrides: {
+        stopScheduledMonitoring: null, exitBackground: null, switchClassroomMode: null,
+        startManualStudy: null, startManualRecording: null, uninstallTools: {rule: choice('VERIFY', 'USB')}
+      }};
+      const classDeny = {...uninstallOnly, classActionOverrides: {...uninstallOnly.classActionOverrides, uninstallTools: {rule: choice('DENY')}}};
+      const denial = await previewManaged(classDeny);
+      assert.equal(denial.status, 200, JSON.stringify(denial.error));
+      const denied = denial.data.rooms[0].after;
+      assert.equal(denied.source, 'CLASS');
+      assert.deepEqual(denied.actions.uninstallTools, choice('DENY'));
+      assert.equal(denied.usbCount, 0);
+      assert.equal(denied.policyId, runtimeBefore.policyId);
+      const standalone = await previewManaged(uninstallOnly);
+      assert.equal(standalone.status, 200, JSON.stringify(standalone.error));
+      assert.equal(standalone.data.canApply, true);
+      const previewed = standalone.data.rooms[0].after;
+      assert.equal(previewed.source, 'CLASS');
+      assert.equal(previewed.actionOrigins.stopScheduledMonitoring, 'LEGACY');
+      assert.equal(previewed.actionOrigins.uninstallTools, 'CLASS');
+      assert.equal(previewed.actions.exitBackground, null);
+      assert.deepEqual(previewed.actions.uninstallTools, choice('VERIFY', 'USB'));
+      assert.equal(previewed.usbCount, 1);
+      assert.equal(previewed.minimumReceiptSchema, 1);
+      assert.equal(previewed.policyId, runtimeBefore.policyId);
+      await publish(uninstallOnly);
+      const classScope = await readScope('CLASS', seven.id);
+      assert.equal(classScope.status, 200, JSON.stringify(classScope.error));
+      assert.deepEqual(classScope.data.rooms[0].before, previewed);
+      const runtimeAfter = await getPolicy(front, 5);
+      assert.equal(runtimeAfter.source, 'LEGACY');
+      assert.equal(runtimeAfter.actions.exitBackground, null);
+      assert.equal('uninstallTools' in runtimeAfter.actions, false);
+      assert.deepEqual(runtimeAfter.usbKeys, []);
+      assert.equal(runtimeAfter.policyId, runtimeBefore.policyId);
+      await publish(change('CLASS', seven.id, 'SET_POLICY'));
       assert.equal((await publish(edit('VERIFY'))).changedClasses, 2);
+      const published = await readScope('GRADE', grade.id);
+      assert.equal(published.status, 200, JSON.stringify(published.error));
+      for (const room of published.data.rooms) {
+        assert.equal(room.before.source, 'GRADE');
+        assert.equal(room.before.actionOrigins.uninstallTools, 'GRADE');
+        assert.deepEqual(room.before.actions.uninstallTools, choice('VERIFY', 'USB'));
+        assert.equal(room.before.usbCount, 1);
+      }
       const latest = await check(front);
       assert.equal(latest.data.identity.bindingId, front.binding.id);
       assert.equal(latest.data.identity.installationId, front.row.installationId);
       assert.notEqual(latest.data.identity.installationId, rear.row.installationId);
       assert.equal(latest.data.rule.factor, 'USB');
       assert.equal(latest.data.usbKeys.length, 1);
-      const classDeny = {...change('CLASS', seven.id, 'SET_POLICY'), classActionOverrides: {
-        stopScheduledMonitoring: null, exitBackground: null, switchClassroomMode: null,
-        startManualStudy: null, startManualRecording: null, uninstallTools: {rule: choice('DENY')}
-      }};
       const neighborBefore = await check(neighbor);
       const issued = await issue(neighbor, install, neighborBefore.data.version);
       assert.equal(issued.status, 200, JSON.stringify(issued.error));
       await publish(classDeny);
+      const inherited = (await readScope('CLASS', seven.id)).data.rooms[0].before;
+      assert.equal(inherited.source, 'GRADE');
+      assert.equal(inherited.actionOrigins.uninstallTools, 'CLASS');
+      assert.deepEqual(inherited.actions.uninstallTools, choice('DENY'));
+      assert.equal(inherited.usbCount, 0);
       assert.equal((await check(rear)).data.rule.mode, 'DENY');
       assert.equal((await check(neighbor)).data.version, neighborBefore.data.version, 'another class is unrelated');
       assert.equal((await issue(front, install, latest.data.version)).status, 409);
@@ -377,6 +520,51 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
       assert.equal((await timing(website, {requestId: randomUUID(), scope: classTarget, draft: null, expectedVersion: inherit.version})).status, 200);
       assert.deepEqual((await get(front, 3)).blockedHosts, before.blockedHosts);
       await prisma.$executeRaw`DELETE FROM "NpepEquipmentInventory" WHERE "deviceId"=${front.row.id}::uuid`;
+    });
+
+    for (const override of [false, true]) await t.test(`a timed website preview binds the entire grade draft (${override ? 'class overrides' : 'empty grade'})`, async () => {
+      const targetGrade = await prisma.grade.create({data: {termId: term.id,
+        name: override ? '全班独立规则年级' : '待编班', code: override ? 'OVERRIDE' : 'PENDING'}});
+      const scope = {termId: term.id, scopeKind: 'GRADE', scopeId: targetGrade.id};
+      const website = `/schools/${school.id}/website-policy`;
+      const timing = (path, body) => request(path, owner.token, body, '0.16', 1, 3);
+      if (override) {
+        const room = await prisma.workspace.create({data: {termId: term.id, gradeId: targetGrade.id, type: 'ADMIN_CLASS',
+          name: '独立规则班', code: 'OVERRIDE-01'}});
+        const classScope = {termId: term.id, scopeKind: 'CLASS', scopeId: room.id};
+        const classDraft = {rules: [{host: 'example.net', period: 'ALWAYS'}], unavailableBehavior: 'BLOCK'};
+        const classPreview = await timing(`${website}/preview`, {requestId: randomUUID(), scope: classScope, draft: classDraft});
+        assert.equal(classPreview.status, 200, JSON.stringify(classPreview.error));
+        const classSaved = await timing(website, {requestId: randomUUID(), scope: classScope, draft: classDraft,
+          expectedVersion: classPreview.data.version});
+        assert.equal(classSaved.status, 200, JSON.stringify(classSaved.error));
+      }
+      const draft = {rules: [{host: 'example.org', period: 'LESSON'}], unavailableBehavior: 'BLOCK'};
+      const preview = await timing(`${website}/preview`, {requestId: randomUUID(), scope, draft});
+      assert.equal(preview.status, 200, JSON.stringify(preview.error));
+      assert.equal(preview.data.canApply, true);
+      assert.deepEqual(preview.data.rows.map(row => row.after.source), override ? ['CLASS'] : []);
+
+      const apply = (draft, requestId = randomUUID()) => timing(website, {requestId, scope, draft, expectedVersion: preview.data.version});
+      for (const changed of [
+        {...draft, rules: [{host: 'example.org', period: 'BREAK'}]},
+        {...draft, unavailableBehavior: 'ALLOW'},
+      ]) {
+        const rejected = await apply(changed);
+        assert.equal(rejected.error?.code, 'WEBSITE_POLICY_STALE', 'the preview must identify more than its host list');
+        assert.equal(rejected.status, 409);
+      }
+
+      const requestId = randomUUID();
+      const equivalent = {...draft, rules: [{host: 'EXAMPLE.ORG', period: 'LESSON'}]};
+      const saved = await apply(equivalent, requestId);
+      assert.equal(saved.status, 200, JSON.stringify(saved.error));
+      assert.equal(saved.data.changedClasses, 0);
+      assert.deepEqual((await apply(equivalent, requestId)).data, saved.data);
+      assert.deepEqual((await timing(`${website}/receipts/${requestId}`)).data, saved.data);
+      const current = await timing(`${website}/scope/${term.id}/GRADE/${targetGrade.id}`);
+      assert.equal(current.status, 200, JSON.stringify(current.error));
+      assert.deepEqual(current.data.beforeDraft, draft);
     });
 
     await t.test('OWNER and ADMIN only, original school and active term paths', async () => {

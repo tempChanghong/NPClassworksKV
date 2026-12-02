@@ -4,6 +4,7 @@ export const PASSWORD_ROTATION = 'ROTATE_PASSWORD';
 
 const selectDevice = {id: true, screenBindingId: true, administrativeClassId: true, bindingRevision: true,
   sessionId: true, statusEpoch: true};
+const DEVICE_HEARTBEAT_MAX_AGE_MS = 60000;
 
 async function devicesAt(tx, config, schoolId, bindingIds, now) {
   return tx.npepDevice.findMany({where: {schoolId, screenBindingId: {in: bindingIds}, state: 'ACTIVE',
@@ -67,32 +68,58 @@ export function createCredentialProgress(base, repo) {
       select: {id: true, npepBindingRevision: true, isActive: true, administrativeClassId: true,
         administrativeClass: {select: {isActive: true, termId: true, gradeId: true, term: {select: {status: true}}}}}}))
       .map(binding => [binding.id, binding]));
-    const devices = new Map((await devicesAt(tx, config, schoolId, bindingIds, now)).map(device => [device.screenBindingId, device]));
     const deviceIds = original.flatMap(target => target.deviceId ? [target.deviceId] : []);
+    // Keep the original rows even after expiry, and also find any replacement
+    // occupying the same binding. Only issuance needs currently valid credentials.
+    const records = await tx.npepDevice.findMany({where: {schoolId, serverInstanceId: config.serverInstanceId,
+      deploymentEpoch: config.deploymentEpoch, OR: [{id: {in: deviceIds}}, {screenBindingId: {in: bindingIds}, state: 'ACTIVE'}]},
+    select: {...selectDevice, state: true, credentialExpiresAt: true, lastSeenAt: true}});
+    const devices = new Map(records.map(device => [device.id, device]));
+    const activeByBinding = new Map(records.filter(device => device.state === 'ACTIVE')
+      .map(device => [device.screenBindingId, device.id]));
     const inventory = deviceIds.length ? await tx.$queryRaw`SELECT "deviceId", data FROM "NpepEquipmentInventory" WHERE "deviceId"=ANY(${deviceIds}::uuid[])` : [];
     const observations = new Map(inventory.map(row => [row.deviceId, row.data]));
     const currentPassword = usb ? null : (await repo.credential(tx, schoolId, scopeId))?.revision ?? null;
     const sameDeployment = request.progress.serverInstanceId === config.serverInstanceId &&
       request.progress.deploymentEpoch === config.deploymentEpoch;
+    const issuedAt = Date.parse(request.progress.issuedAt);
     result.screens = original.map(target => {
       const row = {className: target.className, bindingName: target.bindingName, status: 'WAITING', observedAt: null};
       const binding = bindings.get(target.bindingId);
-      const device = devices.get(target.bindingId);
+      const device = devices.get(target.deviceId);
+      const occupying = activeByBinding.get(target.bindingId);
       if (!sameDeployment || !binding?.isActive || !binding.administrativeClass?.isActive ||
           binding.administrativeClass.termId !== termId || binding.administrativeClass.term?.status !== 'ACTIVE' ||
           scopeKind === 'GRADE' && binding.administrativeClass.gradeId !== scopeId ||
           binding.administrativeClassId !== target.classId || binding.npepBindingRevision !== target.bindingRevision ||
-          target.deviceId && (device?.id !== target.deviceId || device.bindingRevision !== target.bindingRevision ||
-            device.administrativeClassId !== target.classId)) return {...row, status: 'REBOUND'};
+          target.deviceId && (!device || device.screenBindingId !== target.bindingId || device.bindingRevision !== target.bindingRevision ||
+            device.administrativeClassId !== target.classId || (occupying && occupying !== target.deviceId) ||
+            !['ACTIVE', 'EXPIRED'].includes(device.state))) return {...row, status: 'REBOUND'};
       if (!target.deviceId) return {...row, status: 'UNPAIRED'};
       const observed = observations.get(target.deviceId);
       const identity = observed?.context?.identity;
       const observedTime = Date.parse(observed?.receivedAt);
       const age = now.valueOf() - observedTime;
-      if (!identity || identity.deviceId !== target.deviceId || identity.bindingRevision !== target.bindingRevision ||
-          identity.serverInstanceId !== config.serverInstanceId || identity.deploymentEpoch !== config.deploymentEpoch ||
-          observed.context.sessionId !== device.sessionId || observed.context.statusEpoch !== device.statusEpoch ||
-          !(age >= 0 && age < 90000) || observedTime < Date.parse(request.progress.issuedAt)) return row;
+      const sameEvidence = identity?.deviceId === target.deviceId && identity.bindingRevision === target.bindingRevision &&
+        identity.serverInstanceId === config.serverInstanceId && identity.deploymentEpoch === config.deploymentEpoch &&
+        observed.context.statusEpoch === device.statusEpoch && age >= 0 && observedTime >= issuedAt;
+      const sameSession = sameEvidence && observed.context.sessionId === device.sessionId;
+      const expiresAt = device.credentialExpiresAt.getTime();
+      if (device.state === 'EXPIRED' || expiresAt <= now.valueOf()) {
+        // Old clients already label WAITING timestamps as observations. Keep an
+        // authentic prior application visible without claiming it is still current.
+        const historicalSession = sameSession || sameEvidence && device.state === 'EXPIRED' && device.sessionId === null;
+        // A later rotation does not change which revision the original operation proves.
+        const applied = historicalSession && observedTime <= expiresAt &&
+          (usb ? usbResult(observed, revision, target) : passwordResult(observed, revision, revision)) === 'APPLIED';
+        return {...row, reason: 'CREDENTIAL_EXPIRED', observedAt: applied ? observed.receivedAt : null};
+      }
+      if (!sameSession || age >= 90000) {
+        if (device.lastSeenAt && now.valueOf() - device.lastSeenAt.getTime() > DEVICE_HEARTBEAT_MAX_AGE_MS) {
+          return {...row, reason: 'DEVICE_OFFLINE'};
+        }
+        return row;
+      }
       const status = usb ? usbResult(observed, revision, target) : passwordResult(observed, revision, currentPassword);
       return {...row, status, observedAt: observed.receivedAt};
     });

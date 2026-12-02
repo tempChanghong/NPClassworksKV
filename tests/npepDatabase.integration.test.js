@@ -23,6 +23,8 @@ import {verifyNoiseManagementDatabase} from './helpers/noiseManagementDatabase.j
 import {verifyNoiseDisplayPresenceDatabase} from './helpers/noiseDisplayPresenceDatabase.js';
 import {verifyDeviceOverviewDatabase} from './helpers/deviceOverviewDatabase.js';
 import {verifySoftwareUpdateDatabase} from './helpers/softwareUpdateDatabase.js';
+import {verifyStudyHomeworkSnapshotDatabase} from './helpers/studyHomeworkSnapshotDatabase.js';
+import {verifyNotificationSnapshotRetryDatabase} from './helpers/notificationSnapshotRetryDatabase.js';
 
 test('N1 real HTTP/PostgreSQL pairing, lifecycle fencing and recovery gate', {skip: process.env.RUN_DATABASE_TESTS !== 'true', timeout: 360000}, async t => {
   const url = new URL(process.env.DATABASE_URL);
@@ -38,7 +40,8 @@ test('N1 real HTTP/PostgreSQL pairing, lifecycle fencing and recovery gate', {sk
   await activateDeployment(prisma, gateFile);
   const deployment = () => readDeployment({NPEP_ENABLED: 'true', NPEP_DEPLOYMENT_FILE: gateFile});
   const app = express();
-  app.use('/api/v2/npep', createNpepRouter({deployment, rateLimits: false}));
+  const diagnostics = [];
+  app.use('/api/v2/npep', createNpepRouter({deployment, rateLimits: false, diagnosticLog: entry => diagnostics.push(entry)}));
   const server = await new Promise(resolve => { const instance = app.listen(0, '127.0.0.1', () => resolve(instance)); });
   const origin = `http://127.0.0.1:${server.address().port}/api/v2/npep`;
   const observer = new Client({connectionString: process.env.DATABASE_URL});
@@ -117,6 +120,7 @@ test('N1 real HTTP/PostgreSQL pairing, lifecycle fencing and recovery gate', {sk
   await verifySoftwareUpdateDatabase(t, {fixture, request, activate, open, sample, directory, identity});
   await verifyNoiseManagementDatabase(t, {fixture, request, prisma, req, activate, open, identity});
   await verifyNoiseDisplayPresenceDatabase(t, {fixture, request, prisma, req, activate, open, identity});
+  await verifyStudyHomeworkSnapshotDatabase(t, {fixture, request, prisma, req, activate, open, deployment});
 
   const requestN2 = (path, options = {}) => request(path, {...options, headers: {'X-NPEP-Version': '0.2', ...options.headers}});
   await t.test('Noise lost report acknowledgement and replacement Host deduplicate through HTTP/SQL', async () => {
@@ -319,6 +323,7 @@ test('N1 real HTTP/PostgreSQL pairing, lifecycle fencing and recovery gate', {sk
     await prisma.publication.update({where: {id: rows[0].id}, data: {expiresAt: new Date(0)}});
     assert.equal((await requestN2(`/device/notifications?cursor=${after.data.nextCursor}`, {auth: d.auth})).status, 409);
   });
+  await verifyNotificationSnapshotRetryDatabase(t, {fixture, activate, notification, prisma, deployment, requestN2, req});
   await t.test('N2 historical receipts never confirm the new version or bypass revocation', async () => {
     const f = await fixture(), d = await activate(f), row = await notification(f);
     await requestN2('/device/notifications', {auth: d.auth});
@@ -338,15 +343,177 @@ test('N1 real HTTP/PostgreSQL pairing, lifecycle fencing and recovery gate', {sk
     assert.equal((await requestN2('/device/notifications', {auth: d.auth})).status, 401);
     assert.equal(await prisma.npepNotificationReceipt.count({where: {deviceId: d.deviceId}}), 1);
   });
-  await t.test('N2 oversized contents and overflowing snapshots fail without truncation', async () => {
-    const f = await fixture(), d = await activate(f), long = await notification(f, {content: 'x'.repeat(8001)});
-    assert.equal((await requestN2('/device/notifications', {auth: d.auth})).error.code, 'SNAPSHOT_LIMIT_EXCEEDED');
-    await prisma.publication.delete({where: {id: long.id}});
-    for (let i = 0; i < 501; i++) await notification(f);
-    const response = await requestN2('/device/notifications', {auth: d.auth});
-    assert.equal(response.status, 503);
-    assert.equal(response.error.code, 'SNAPSHOT_LIMIT_EXCEEDED');
-    assert.equal(await prisma.npepNotificationSnapshot.count({where: {deviceId: d.deviceId}}), 0);
+  await t.test('N2 overlength legacy revisions leave valid notifications, exposure and receipts intact', async () => {
+    const f = await fixture(), d = await activate(f);
+    const title = '😀'.repeat(80), content = '😀'.repeat(4000);
+    const valid = [await notification(f), await notification(f, {title, content})];
+    const excluded = [await notification(f, {title: title + '私'}),
+      await notification(f, {content: '旧稿私密标记' + 'x'.repeat(8001)})];
+    const requestId = randomUUID();
+    const first = await requestN2('/device/notifications', {auth: d.auth, headers: {'X-Request-Id': requestId}});
+    assert.equal(first.status, 200, first.error?.code);
+    assert.equal(first.data.nextCursor, null);
+    const expected = valid.map(row => [row.id, row.revision]).sort();
+    assert.deepEqual(first.data.items.map(item => [item.publicationId, item.revision]), expected);
+    const exact = first.data.items.find(item => item.publicationId === valid[1].id);
+    assert.equal(exact.title, title);
+    assert.equal(exact.content, content);
+    assert.deepEqual((await prisma.npepNotificationExposure.findMany({where: {deviceId: d.deviceId}, orderBy: {publicationId: 'asc'}}))
+      .map(row => [row.publicationId, row.revision]), expected);
+    assert.deepEqual(await prisma.publication.findMany({where: {id: {in: excluded.map(row => row.id)}}, orderBy: {id: 'asc'}}),
+      excluded, 'legacy values, revisions and IDs stay in the publication store');
+
+    const warning = diagnostics.find(entry => entry.requestId === requestId);
+    assert.equal(warning?.error, 'NOTICE_ITEM_LIMIT_EXCEEDED');
+    assert.equal(warning.outcome, 'Degraded');
+    assert.equal(warning.httpStatus, 200);
+    assert.doesNotMatch(JSON.stringify(warning), /旧稿私密标记|npep1\.|authorization/);
+    assert.equal(Object.values(warning).includes(f.school.id), false);
+    assert.equal(Object.values(warning).includes(d.deviceId), false);
+
+    const [oldTitle] = excluded;
+    const event = {eventId: randomUUID(), publicationId: oldTitle.id, revision: oldTitle.revision,
+      stage: 'RECEIVED', occurredAt: new Date().toISOString()};
+    const send = receipt => requestN2('/device/notification-receipts', {auth: d.auth, body: req({events: [receipt]})});
+    assert.equal((await send(event)).data.results[0].code, 'NOTICE_NOT_AVAILABLE');
+    await prisma.publication.update({where: {id: oldTitle.id}, data: {title, revision: {increment: 1}}});
+    const recovered = await requestN2('/device/notifications', {auth: d.auth});
+    assert.equal(recovered.data.items.some(item => item.publicationId === oldTitle.id && item.revision === oldTitle.revision + 1), true);
+    assert.equal((await send(event)).data.results[0].code, 'NOTICE_NOT_AVAILABLE');
+    const current = {...event, revision: oldTitle.revision + 1};
+    assert.equal((await send(current)).data.results[0].status, 'ACCEPTED');
+    assert.equal((await send(current)).data.results[0].status, 'DUPLICATE');
+  });
+
+  await t.test('N2 item and byte overflow and receipt capacity retain their distinct diagnostics', async () => {
+    const f = await fixture(), d = await activate(f);
+    const visibleRows = Array.from({length: 500}, (_, index) => ({id: `notice-${f.workspace.id}-${index.toString().padStart(3, '0')}`,
+      type: 'NOTICE', status: 'PUBLISHED', authorAccountId: f.account.id, content: '真实通知正文'}));
+    await prisma.publication.createMany({data: visibleRows});
+    await prisma.publicationTarget.createMany({data: visibleRows.map(row => ({publicationId: row.id, workspaceId: f.workspace.id}))});
+    await notification(f, {id: `000-legacy-${f.workspace.id}`, title: '长'.repeat(161)});
+    const first = await requestN2('/device/notifications', {auth: d.auth});
+    assert.equal(first.status, 200, first.error?.code);
+    assert.equal(first.data.items.length, 20);
+    assert.ok(first.data.nextCursor);
+    const stored = await prisma.npepNotificationSnapshot.findUnique({where: {deviceId: d.deviceId}});
+    assert.deepEqual(stored.items.map(item => item.publicationId), visibleRows.map(row => row.id));
+
+    async function assertSnapshotFailure(code) {
+      const id = randomUUID();
+      const response = await requestN2('/device/notifications', {auth: d.auth, headers: {'X-Request-Id': id}});
+      assert.equal(response.status, 503);
+      assert.equal(response.error.code, code);
+      const entry = diagnostics.find(item => item.requestId === id);
+      assert.equal(entry?.error, code);
+      assert.equal(entry?.endpoint, 'Notifications');
+      assert.equal(entry?.outcome, 'Rejected');
+      assert.equal(await prisma.npepNotificationSnapshot.count({where: {deviceId: d.deviceId}}), 1);
+      assert.equal((await prisma.npepNotificationSnapshot.findUnique({where: {deviceId: d.deviceId}})).snapshotId, stored.snapshotId);
+    }
+    const overflow = await notification(f);
+    await assertSnapshotFailure('SNAPSHOT_LIMIT_EXCEEDED');
+    await prisma.publication.delete({where: {id: overflow.id}});
+    const largeIds = visibleRows.slice(0, 90).map(row => row.id);
+    await prisma.publication.updateMany({where: {id: {in: largeIds}}, data: {content: '甲'.repeat(8000)}});
+    await assertSnapshotFailure('SNAPSHOT_LIMIT_EXCEEDED');
+    await prisma.publication.updateMany({where: {id: {in: largeIds}}, data: {content: '恢复通知'}});
+
+    const overBudget = Array.from({length: 500}, (_, index) => ({id: `more-legacy-${f.workspace.id}-${index}`,
+      type: 'NOTICE', status: 'PUBLISHED', content: '旧正文', title: '长'.repeat(162)}));
+    await prisma.publication.createMany({data: overBudget});
+    await prisma.publicationTarget.createMany({data: overBudget.map(row => ({publicationId: row.id, workspaceId: f.workspace.id}))});
+    await assertSnapshotFailure('SNAPSHOT_LIMIT_EXCEEDED');
+    await prisma.publication.deleteMany({where: {id: {in: overBudget.map(row => row.id)}}});
+
+    const second = await requestN2(`/device/notifications?cursor=${first.data.nextCursor}`, {auth: d.auth});
+    assert.equal(second.status, 409, second.error?.code);
+  });
+
+  await t.test('N2 retained history leaves room for new notices and exact late receipts, with a separate recent limit', async () => {
+    const f = await fixture(), d = await activate(f);
+    const retired = await notification(f), current = await notification(f);
+    const first = await requestN2('/device/notifications', {auth: d.auth});
+    assert.equal(first.status, 200, first.error?.code);
+    assert.equal(first.data.items.length, 2);
+    await prisma.publication.update({where: {id: retired.id}, data: {status: 'WITHDRAWN', revision: 2}});
+    const newlyPosted = await notification(f);
+    const historical = new Date(Date.now() - 10 * 86400000);
+    await prisma.npepNotificationExposure.update({
+      where: {deviceId_publicationId_revision: {deviceId: d.deviceId, publicationId: retired.id, revision: 1}},
+      data: {exposedAt: historical},
+    });
+    await prisma.$executeRaw`INSERT INTO "NpepNotificationExposure" ("deviceId","publicationId","revision","exposedAt")
+      SELECT ${d.deviceId}::uuid,'historical-'||i,1,${historical} FROM generate_series(1,10000) i`;
+    await prisma.$executeRaw`INSERT INTO "NpepNotificationReceipt"
+      ("deviceId","eventId","publicationId","revision","stage","occurredAt","receivedAt","digest")
+      SELECT ${d.deviceId}::uuid,md5(i::text)::uuid,'historical-'||i,1,'RECEIVED',${historical},${historical},repeat('a',64)
+      FROM generate_series(1,100000) i`;
+
+    const fetched = await requestN2('/device/notifications', {auth: d.auth});
+    assert.equal(fetched.status, 200, fetched.error?.code);
+    assert.deepEqual(fetched.data.items.map(item => item.publicationId).sort(), [current.id, newlyPosted.id].sort());
+    const send = (...events) => requestN2('/device/notification-receipts', {auth: d.auth, body: req({events})});
+    const historicalEvent = {eventId: randomUUID(), publicationId: retired.id, revision: 1,
+      occurredAt: historical.toISOString(), stage: 'DISPLAYED'};
+    const newEvent = {eventId: randomUUID(), publicationId: newlyPosted.id, revision: 1,
+      occurredAt: new Date().toISOString(), stage: 'RECEIVED'};
+    const accepted = await send(historicalEvent, newEvent);
+    assert.equal(accepted.status, 200, accepted.error?.code);
+    assert.deepEqual(accepted.data.results.map(row => row.status), ['ACCEPTED', 'ACCEPTED']);
+    const replay = await send(historicalEvent, {...newEvent, stage: 'DISMISSED'});
+    assert.deepEqual(replay.data.results.map(row => [row.status, row.code]), [
+      ['DUPLICATE', null], ['REJECTED', 'IDEMPOTENCY_CONFLICT'],
+    ]);
+    assert.equal(await prisma.npepNotificationExposure.count({where: {deviceId: d.deviceId, exposedAt: historical}}), 10001);
+    assert.equal(await prisma.npepNotificationReceipt.count({where: {deviceId: d.deviceId, receivedAt: historical}}), 100000);
+    assert.equal(await prisma.npepNotificationReceipt.count({where: {deviceId: d.deviceId, publicationId: retired.id, revision: 2}}), 0);
+
+    const recent = new Date(Date.now() - 3600000);
+    await prisma.$executeRaw`UPDATE "NpepNotificationExposure" SET "exposedAt"=${recent}
+      WHERE "deviceId"=${d.deviceId}::uuid AND "exposedAt"=${historical}`;
+    await prisma.$executeRaw`UPDATE "NpepNotificationReceipt" SET "receivedAt"=${recent}
+      WHERE "deviceId"=${d.deviceId}::uuid AND "receivedAt"=${historical}`;
+    const existingPage = await requestN2('/device/notifications', {auth: d.auth});
+    assert.equal(existingPage.status, 200, existingPage.error?.code);
+    const overLimit = await notification(f);
+    const id = randomUUID();
+    const capacity = await requestN2('/device/notifications', {auth: d.auth, headers: {'X-Request-Id': id}});
+    assert.equal(capacity.status, 503);
+    assert.equal(capacity.error.code, 'RECEIPT_CAPACITY_EXCEEDED');
+    assert.equal(diagnostics.find(entry => entry.requestId === id)?.error, 'RECEIPT_CAPACITY_EXCEEDED');
+    assert.equal(await prisma.npepNotificationExposure.count({where: {deviceId: d.deviceId, publicationId: overLimit.id}}), 0);
+    assert.equal((await send(historicalEvent)).data.results[0].status, 'DUPLICATE');
+    const receiptCapacity = await send({...newEvent, eventId: randomUUID(), stage: 'DISPLAYED'});
+    assert.equal(receiptCapacity.status, 503);
+    assert.equal(receiptCapacity.error.code, 'RECEIPT_CAPACITY_EXCEEDED');
+  });
+
+  await t.test('N2 snapshot reevaluates length after waiting for the publication write lock', async () => {
+    const f = await fixture(), d = await activate(f), row = await notification(f), ordinary = await notification(f);
+    await observer.query('BEGIN');
+    try {
+      await observer.query('SELECT id FROM "Publication" WHERE id=$1 FOR UPDATE', [row.id]);
+      const pendingSnapshot = requestN2('/device/notifications', {auth: d.auth});
+      let waiting = false;
+      for (let attempt = 0; attempt < 50 && !waiting; attempt++) {
+        const [{blocked}] = await prisma.$queryRaw`SELECT EXISTS(
+          SELECT 1 FROM pg_stat_activity WHERE query LIKE '%FROM "Publication"%FOR SHARE'
+            AND ${observer.processID}::integer = ANY (pg_blocking_pids(pid))
+        ) AS blocked`;
+        waiting = blocked;
+        if (!waiting) await delay(20);
+      }
+      await observer.query('UPDATE "Publication" SET content=$2, revision=revision+1 WHERE id=$1', [row.id, '长'.repeat(8001)]);
+      await observer.query('COMMIT');
+      const result = await pendingSnapshot;
+      assert.equal(waiting, true, 'the HTTP route reached the publication lock before the edit committed');
+      assert.equal(result.status, 200, result.error?.code);
+      assert.deepEqual(result.data.items.map(item => item.publicationId), [ordinary.id]);
+      assert.equal(await prisma.npepNotificationExposure.count({where: {deviceId: d.deviceId, publicationId: row.id}}), 0);
+    } finally {
+      await observer.query('ROLLBACK');
+    }
   });
 
   await t.test('strict request boundary and separate auth domains', async () => {
@@ -556,6 +723,40 @@ test('N1 real HTTP/PostgreSQL pairing, lifecycle fencing and recovery gate', {sk
       SET "expiresAt"=clock_timestamp()-interval '2 days' WHERE id=${p.pairingId}::uuid`, 1);
     await cleanupNpep(prisma);
     assert.equal(await prisma.npepPairing.findUnique({where: {id: p.pairingId}}), null);
+  });
+  await t.test('notification maintenance preserves a snapshot refreshed while its expired row is locked', async () => {
+    const {cleanupNpep} = await import('../services/npepMaintenanceService.js');
+    const refreshed = await activate(await fixture()), abandoned = await activate(await fixture());
+    for (const registration of [refreshed, abandoned]) {
+      await prisma.$executeRaw`INSERT INTO "NpepNotificationSnapshot" ("deviceId","snapshotId",fingerprint,items,"expiresAt")
+        VALUES (${registration.deviceId}::uuid,${randomUUID()}::uuid,${hash('test snapshot')},'[]'::jsonb,clock_timestamp()-interval '1 second')`;
+    }
+    const writer = new Client({connectionString: process.env.DATABASE_URL});
+    await writer.connect();
+    let finished = false, lockWaitObserved = false, failure, cleaning;
+    const snapshotId = randomUUID();
+    try {
+      await writer.query('BEGIN');
+      await writer.query(`UPDATE "NpepNotificationSnapshot" SET "snapshotId"=$2,
+        "expiresAt"=clock_timestamp()+interval '2 minutes' WHERE "deviceId"=$1`, [refreshed.deviceId, snapshotId]);
+      cleaning = cleanupNpep(prisma).then(() => { finished = true; }, error => { finished = true; failure = error; });
+      for (let attempt = 0; attempt < 80 && !finished; attempt++) {
+        const {rows: [activity]} = await observer.query(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+          WHERE datname=current_database() AND pid<>pg_backend_pid() AND wait_event_type='Lock'
+            AND query LIKE 'DELETE FROM "NpepNotificationSnapshot"%') AS blocked`);
+        if (activity.blocked) { lockWaitObserved = true; break; }
+        await delay(25);
+      }
+      await writer.query('COMMIT');
+    } finally {
+      await writer.end();
+      await cleaning;
+    }
+    if (failure) throw failure;
+    assert.equal((await prisma.npepNotificationSnapshot.findUnique({where: {deviceId: refreshed.deviceId}}))?.snapshotId,
+      snapshotId, 'maintenance must retain the newly issued cursor');
+    assert.equal(await prisma.npepNotificationSnapshot.findUnique({where: {deviceId: abandoned.deviceId}}), null);
+    assert.equal(lockWaitObserved, false, 'maintenance must skip a busy snapshot row');
   });
   await verifyNoiseScheduleDatabase(t, {fixture, request, prisma, req, activate});
   await verifyScreenPairingDatabase(t, {fixture, request, prisma, req, identity, activate, directory, origin});

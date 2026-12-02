@@ -36,7 +36,7 @@ test('release catalog is deployment-controlled, canonical, unique, HTTPS and fre
   } finally { await rm(path,{force:true}); await rm(dir,{recursive:true}); }
 });
 
-function fixture({legacyHandoff=false}={}) {
+function fixture({legacyHandoff=false,onCatalog=()=>{}}={}) {
   const d={id:randomUUID(),schoolId:'school',administrativeClassId:'class',screenBindingId:'screen',bindingRevision:1,
     serverInstanceId:randomUUID(),deploymentEpoch:randomUUID(),sessionId:randomUUID(),statusEpoch:1,
     credentialExpiresAt:new Date(Date.now()+120000),lastSequence:0};
@@ -44,7 +44,11 @@ function fixture({legacyHandoff=false}={}) {
   const claims={accountId:'admin'};
   const audits=[];
   const tx={npepAudit:{create:async({data})=>audits.push(data)},npepSessionReceipt:{findUnique:async()=>({deviceId:d.id,runId,statusEpoch:d.statusEpoch,expiresAt:new Date(Date.now()+10000)})}};
-  const base={withRuntimeAdmin:async(_claims,_school,_id,fn)=>fn(tx,d),withRuntimeDevice:async(_auth,fn)=>fn(tx,d)};
+  let insideAdmin = false;
+  const base={withRuntimeAdmin:async(_claims,_school,_id,fn)=>{
+    insideAdmin = true;
+    try {return await fn(tx,d);} finally {insideAdmin = false;}
+  },withRuntimeDevice:async(_auth,fn)=>fn(tx,d)};
   let row,sequence=0;
   const log=new Map();
   const repo={load:async()=>structuredClone(row),save:async(_tx,_id,data)=>{
@@ -53,7 +57,10 @@ function fixture({legacyHandoff=false}={}) {
   },
     request:async(_tx,_school,id)=>log.get(id),remember:async(_tx,_school,id,data)=>{log.set(id,data);}};
   const catalog={status:'AVAILABLE',releases:[release(current),release(target)]};
-  const service=createSoftwareUpdateService(base,repo,async()=>catalog);
+  const service=createSoftwareUpdateService(base,repo,async()=>{
+    await onCatalog({device: d, insideAdmin});
+    return catalog;
+  });
   const write=(action,expectedRevision,extra={})=>service.write(claims,d.schoolId,d.id,{requestId:randomUUID(),action,expectedRevision,...extra});
   const exchange=(enrollmentId,extra={})=>service.exchange({},{
     requestId:randomUUID(),context:{identity:{serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,
@@ -69,6 +76,26 @@ function fixture({legacyHandoff=false}={}) {
   }
   return {write,exchange,openSession,observe,read:()=>service.read(claims,d.schoolId,d.id),d,catalog,audits};
 }
+
+test('release catalog avoids the school transaction and old bindings cannot reuse its results', async () => {
+  let catalogReads = 0, changeBinding = false;
+  const f = fixture({onCatalog({device, insideAdmin}) {
+    assert.equal(insideAdmin, false);
+    catalogReads++;
+    if (changeBinding) device.bindingRevision++;
+  }});
+  const requestId = randomUUID();
+  const enroll = () => f.write('ENROLL', 0, {requestId});
+  const original = await enroll();
+  assert.deepEqual(await enroll(), original);
+  assert.equal(catalogReads, 1, 'original receipt does not wait on present-day catalog');
+  changeBinding = true;
+  await assert.rejects(f.read(), {code: 'BINDING_CHANGED'});
+
+  const write = fixture({onCatalog({device}) {device.bindingRevision++;}});
+  await assert.rejects(write.write('ENROLL', 0), {code: 'BINDING_CHANGED'});
+  assert.equal(write.audits.length, 0);
+});
 
 test('pilot preflight GET attaches a deadline only to matching, fresh evidence from the current Host session',async()=>{
   const f=fixture(), invited=await f.write('ENROLL',0);

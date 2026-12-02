@@ -125,6 +125,28 @@ test("notices may target mixed administrative classes and course groups without 
     assert.equal(result.valid, true);
 });
 
+test("native notice limits use UTF-16 on publish, without blocking drafts or web-only content", () => {
+    const group = courseGroup("notice-native", "走班通知");
+    const channel = {...group, id: "notice-web", type: WORKSPACE_TYPES.SCHOOL_CHANNEL};
+    const input = {
+        type: "NOTICE", status: "PUBLISHED", title: "校".repeat(158) + "🎒",
+        content: "课".repeat(7998) + "🎒", targetWorkspaceIds: [group.id],
+    };
+    const check = (overrides = {}, target = group) => validatePublicationSnapshot({
+        input: {...input, ...overrides, targetWorkspaceIds: [target.id]}, workspaces: [target],
+    });
+    assert.equal(check().valid, true);
+    const tooLong = {title: input.title + "校", content: input.content + "课"};
+    assert.deepEqual(check(tooLong).errors.map(({path, code}) => [path, code]), [
+        ["title", "NATIVE_NOTICE_TITLE_TOO_LONG"], ["content", "NATIVE_NOTICE_CONTENT_TOO_LONG"],
+    ]);
+    assert.equal(check({...tooLong, status: "DRAFT"}).valid, true);
+    assert.equal(check(tooLong, channel).valid, true);
+    assert.equal(validatePublicationSnapshot({
+        input: {...assignment([group.id]), ...tooLong}, workspaces: [group],
+    }).valid, true);
+});
+
 test("notices without an explicit expiry default to one day after publication", () => {
     const classOne = adminClass("g2-c1", "高二1班", SUBJECT_DELIVERY_MODES.ADMIN_CLASS);
     const publishAt = "2026-08-09T08:15:30.000Z";

@@ -47,3 +47,58 @@ test('real NPEP router records redacted 503 correlation without leaking a databa
   assert.equal(entries.length, 1); assert.equal(entries[0].requestId, id); assert.equal(entries[0].endpoint, 'Info');
   assert.doesNotMatch(JSON.stringify({entries, body}), /PRIVATE|password|authorization|deployment path/);
 });
+
+test('notification omissions stay throttled and leave the two snapshot failure codes distinct', () => {
+  const entries = [];
+  let ms = 0;
+  const middleware = connectionDiagnostics({write: entry => entries.push(entry), clock: () => ms});
+  function complete(statusCode, path, code = null) {
+    const res = new EventEmitter();
+    res.statusCode = statusCode;
+    res.writableFinished = true;
+    middleware({path, npepLegacyNoticeOmitted: true, npepDiagnosticError: code, get: () => null,
+      body: {notice: 'PRIVATE'}}, res, () => {});
+    res.emit('finish');
+  }
+  complete(200, '/info');
+  complete(200, '/device/notifications');
+  complete(200, '/device/notifications');
+  complete(503, '/device/notifications', 'SNAPSHOT_LIMIT_EXCEEDED');
+  complete(503, '/device/notifications', 'RECEIPT_CAPACITY_EXCEEDED');
+  assert.deepEqual(entries.map(({outcome, error}) => [outcome, error]), [
+    ['Degraded', 'NOTICE_ITEM_LIMIT_EXCEEDED'],
+    ['Rejected', 'SNAPSHOT_LIMIT_EXCEEDED'],
+    ['Rejected', 'RECEIPT_CAPACITY_EXCEEDED'],
+  ]);
+  ms += 60000;
+  complete(200, '/device/notifications');
+  assert.equal(entries.length, 4);
+  assert.equal(entries.at(-1).error, 'NOTICE_ITEM_LIMIT_EXCEEDED');
+  assert.doesNotMatch(JSON.stringify(entries), /PRIVATE/);
+});
+
+test('snapshot diagnostics distinguish restart, expiry, and content problems without retaining request data', () => {
+  const entries = [];
+  const middleware = connectionDiagnostics({write: entry => entries.push(entry)});
+  const homework = '/device/study-settings/homework';
+  const notifications = '/device/notifications';
+  const cases = [
+    [homework, 409, 'HOMEWORK_CHANGED', 'StudySettings'],
+    [homework, 429, 'RATE_LIMITED', 'StudySettings'],
+    [homework, 503, 'HOMEWORK_LIMIT_EXCEEDED', 'StudySettings'],
+    [homework, 503, 'INVALID_HOMEWORK_CONTENT', 'StudySettings'],
+    [notifications, 410, 'SNAPSHOT_EXPIRED', 'Notifications'],
+    [notifications, 409, 'SNAPSHOT_INVALIDATED', 'Notifications'],
+  ];
+  for (const [path, statusCode, code] of cases) {
+    const res = new EventEmitter();
+    res.statusCode = statusCode;
+    res.writableFinished = true;
+    middleware({path, npepDiagnosticError: code, get: () => null,
+      body: {content: 'PRIVATE'}, query: {cursor: 'PRIVATE'}}, res, () => {});
+    res.emit('finish');
+  }
+  assert.deepEqual(entries.map(({endpoint, httpStatus, error}) => [endpoint, httpStatus, error]),
+    cases.map(([, statusCode, code, endpoint]) => [endpoint, statusCode, code]));
+  assert.doesNotMatch(JSON.stringify(entries), /PRIVATE|cursor|content/);
+});

@@ -14,11 +14,20 @@ export async function cleanupNpep(client = prisma) {
     // Retention also runs for offline devices, not only when their screen is opened.
     await tx.$executeRaw`UPDATE "NpepNoiseDevice" n SET data=jsonb_set(n.data,'{reports}',
       COALESCE((SELECT jsonb_agg(r) FROM jsonb_array_elements(n.data->'reports') r
-        WHERE (r->>'receivedAt')::timestamptz >= clock_timestamp()-interval '30 days'),'[]'::jsonb))
+        WHERE npep_study_report_received_at(r->>'receivedAt') >= transaction_timestamp()-interval '30 days'),'[]'::jsonb))
       WHERE n."deviceId" IN (SELECT "deviceId" FROM "NpepNoiseDevice" n2
-        WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(n2.data->'reports') r WHERE (r->>'receivedAt')::timestamptz < clock_timestamp()-interval '30 days') LIMIT 500)`;
-    await tx.$executeRaw`DELETE FROM "NpepNotificationSnapshot" WHERE "deviceId" IN
-      (SELECT "deviceId" FROM "NpepNotificationSnapshot" WHERE "expiresAt"<=clock_timestamp() ORDER BY "expiresAt" LIMIT 5000)`;
+        WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(n2.data->'reports')='array'
+          THEN n2.data->'reports' ELSE '[]'::jsonb END) r
+          WHERE npep_study_report_received_at(r->>'receivedAt') < transaction_timestamp()-interval '30 days') LIMIT 500)`;
+    await tx.$executeRaw`DELETE FROM "NpepStudyReport" WHERE ("deviceId","sessionId") IN
+      (SELECT "deviceId","sessionId" FROM "NpepStudyReport"
+       WHERE "receivedAt"<=clock_timestamp()-interval '30 days' ORDER BY "receivedAt" LIMIT 5000)`;
+    await tx.$executeRaw`DELETE FROM "NpepNotificationSnapshot" WHERE "expiresAt"<=clock_timestamp() AND "deviceId" IN
+      (SELECT "deviceId" FROM "NpepNotificationSnapshot" WHERE "expiresAt"<=clock_timestamp()
+        ORDER BY "expiresAt" LIMIT 5000 FOR UPDATE SKIP LOCKED)`;
+    await tx.$executeRaw`DELETE FROM "NpepStudyHomeworkSnapshot" WHERE "expiresAt"<=clock_timestamp() AND ("deviceId", "purpose") IN
+      (SELECT "deviceId", "purpose" FROM "NpepStudyHomeworkSnapshot" WHERE "expiresAt"<=clock_timestamp()
+        ORDER BY "expiresAt" LIMIT 5000 FOR UPDATE SKIP LOCKED)`;
     await tx.$executeRaw`DELETE FROM "NpepNotificationReceipt" WHERE ("deviceId","eventId") IN
       (SELECT "deviceId","eventId" FROM "NpepNotificationReceipt" WHERE "receivedAt"<clock_timestamp()-interval '90 days' ORDER BY "receivedAt" LIMIT 5000)`;
     await tx.$executeRaw`DELETE FROM "NpepNotificationExposure" WHERE ("deviceId","publicationId","revision") IN

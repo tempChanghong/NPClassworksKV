@@ -4,15 +4,17 @@ function normalizeText(value) {
         : "";
 }
 
-export function assignmentDuplicateReason(input, candidate) {
+export function assignmentDuplicateKey(input) {
     const content = normalizeText(input?.content);
-    const candidateContent = normalizeText(candidate?.content);
-    if (content && content === candidateContent) return "CONTENT_MATCH";
-
+    if (content) return {reason: "CONTENT_MATCH", text: content};
     const title = normalizeText(input?.title);
-    const candidateTitle = normalizeText(candidate?.title);
-    if (!content && !candidateContent && title && title === candidateTitle) return "TITLE_MATCH";
-    return null;
+    return title ? {reason: "TITLE_MATCH", text: title} : null;
+}
+
+export function assignmentDuplicateReason(input, candidate) {
+    const a = assignmentDuplicateKey(input);
+    const b = assignmentDuplicateKey(candidate);
+    return a && b && a.reason === b.reason && a.text === b.text ? a.reason : null;
 }
 
 export function findDuplicateAssignmentCandidates(input, candidates = []) {
