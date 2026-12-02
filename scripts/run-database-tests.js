@@ -39,6 +39,7 @@ try {
         "tests/npepClassroomActionPolicy.integration.test.js",
         "tests/npepExamWorkbench.integration.test.js",
         "tests/npepStudyRecords.integration.test.js",
+        "tests/readinessDatabase.integration.test.js",
         ...(process.argv.includes('--npep') ? [] : ["tests/managementDatabase.integration.test.js",
         "tests/classRosterDatabase.integration.test.js",
         "tests/reviewBoundariesDatabase.integration.test.js",

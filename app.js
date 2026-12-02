@@ -1,6 +1,7 @@
 import "./utils/instrumentation.js";
 // import createError from "http-errors";
 import express from "express";
+import {existsSync, readdirSync} from "node:fs";
 import {dirname, join} from "path";
 import {fileURLToPath} from "url";
 // import cookieParser from "cookie-parser";
@@ -41,6 +42,36 @@ app.disable("x-powered-by");
 // 获取当前文件的目录路径
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
+
+function bundledMigrations() {
+    const directory = new URL("./prisma/migrations/", import.meta.url);
+    try {
+        return readdirSync(directory, {withFileTypes: true})
+            .filter(entry => entry.isDirectory() && existsSync(join(fileURLToPath(directory), entry.name, "migration.sql")))
+            .map(entry => entry.name);
+    } catch {
+        return [];
+    }
+}
+const requiredMigrations = bundledMigrations();
+
+async function databaseReady() {
+    if (!requiredMigrations.length) return false;
+    return prisma.$transaction(async tx => {
+        // DDL or a busy pool must fail within the deployment probe's 3-second window.
+        await tx.$executeRaw`SET LOCAL statement_timeout = '1200ms'`;
+        const [schema] = await tx.$queryRaw`
+            SELECT count(DISTINCT migration_name) FILTER (WHERE finished_at IS NOT NULL)::int AS "appliedCount",
+                count(*) FILTER (WHERE finished_at IS NULL) = 0 AS "noPending",
+                to_regclass('"InstanceSetup"') IS NOT NULL AND to_regclass('"School"') IS NOT NULL
+                    AND to_regclass('"Workspace"') IS NOT NULL AND to_regclass('"Publication"') IS NOT NULL
+                    AND to_regclass('"NpepDevice"') IS NOT NULL AND to_regclass('"NpepStudyReport"') IS NOT NULL
+                    AND to_regclass('"NpepStudyHomeworkSnapshot"') IS NOT NULL AS "corePresent"
+            FROM "_prisma_migrations"
+            WHERE rolled_back_at IS NULL AND migration_name = ANY (${requiredMigrations}::text[])`;
+        return schema.appliedCount === requiredMigrations.length && schema.noPending && schema.corePresent;
+    }, {maxWait: 750, timeout: 1750});
+}
 
 // view engine setup
 app.set("views", join(__dirname, "views"));
@@ -97,26 +128,23 @@ app.get("/check", (req, res) => {
     });
 });
 
-// Readiness additionally verifies that PostgreSQL is reachable. The reverse
-// proxy and container orchestrator should use this endpoint before routing.
+// A newer database can retain additive migrations after reverting the app.
+// Require this release's completed migrations and representative business tables.
 app.get("/ready", async (req, res) => {
+    res.set("Cache-Control", "no-store");
     try {
-        await prisma.$queryRaw`SELECT 1`;
-        res.json({
-            status: "success",
-            message: "Classworks KV is ready",
-            version: packageJson.version,
-            codename: packageJson.codename,
-            codenameZh: packageJson.codenameZh,
-            time: new Date().getTime(),
-        });
-    } catch (error) {
-        res.status(503).json({
-            status: "error",
-            message: "Database is unavailable",
-            time: new Date().getTime(),
-        });
-    }
+        if (await databaseReady()) {
+            return res.json({
+                status: "success",
+                message: "Classworks KV is ready",
+                version: packageJson.version,
+                codename: packageJson.codename,
+                codenameZh: packageJson.codenameZh,
+                time: Date.now(),
+            });
+        }
+    } catch { /* Keep database and migration details private. */ }
+    return res.status(503).json({status: "error", message: "Database is unavailable or its schema is not ready", time: Date.now()});
 });
 
 // Prometheus metrics endpoint with token auth

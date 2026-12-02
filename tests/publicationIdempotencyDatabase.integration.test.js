@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import test from "node:test";
+import {verifyScreenBoardCopy} from "./helpers/screenBoardCopyDatabase.js";
 
 test("screen creation is idempotent across concurrent requests and later retries", {
     skip: process.env.RUN_DATABASE_TESTS !== "true",
-}, async () => {
+}, async t => {
     const {prisma} = await import("../utils/prisma.js");
     const {createScreenPublication} = await import("../services/publicationService.js");
     const suffix = randomUUID();
@@ -58,6 +59,8 @@ test("screen creation is idempotent across concurrent requests and later retries
         await assert.rejects(createScreenPublication({screenBinding, input: retryInput}), {code: "DUPLICATE_ASSIGNMENT_SUSPECTED"});
         const confirmed = await createScreenPublication({screenBinding, input: {...retryInput, allowDuplicate: true}});
         assert.ok(confirmed.id);
+
+        await verifyScreenBoardCopy(t, {prisma, account, school, term, subject, workspace});
     } finally {
         if (school) {
             const subjects = await prisma.subject.findMany({where: {schoolId: school.id}, select: {id: true}});

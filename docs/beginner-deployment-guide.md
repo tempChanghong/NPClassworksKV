@@ -515,6 +515,8 @@ curl -i https://cs.newfires.top/ready
 
 重点检查 `.env.production` 中是否仍有占位符、五组密钥是否不同、数据库是否 healthy。
 
+`/check` 用于进程探活。`/ready` 还要求当前版本自带的数据库迁移均已完成，且首配、作业和设备相关的关键表存在。非 Docker 部署请随服务保留 `prisma/migrations`，接入流量前执行 `pnpm exec prisma migrate deploy`，直至 `/ready` 返回 HTTP 200 和 `status: "success"`。迁移过程中或数据库暂时不可用时，这个接口返回 503。
+
 ### 修改了 `.env.production`，页面仍没变化
 
 前端后端地址是在前端构建时写入的。改完后必须重建：
