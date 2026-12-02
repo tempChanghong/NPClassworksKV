@@ -19,13 +19,16 @@ const session={sessionId:randomUUID(),deviceId:id,runId:randomUUID(),statusEpoch
 const device={id,credentialId,secretHash:secretHash(secret),...deployment,schoolId:'school',administrativeClassId:'class',screenBindingId:'screen',bindingRevision:1,
   state:'ACTIVE',sessionId:session.sessionId,statusEpoch:1,controlEpoch:randomUUID(),credentialExpiresAt:new Date(Date.now()+120000)};
 const settings=defaultStudySettings();settings.schedule.effectiveFrom='2026-10-12';settings.schedule.rules[0]={days:[1],start:'19:00',end:'19:01'}; // Short synthetic window, not a school default.
-settings.noise.redLineDbfs=-40;settings.noise.mediumLineDbfs=-50; // Explicit synthetic fixture thresholds; never a calibrated school default.
+// This fixture runs a synthetic raw capture, with no estimated acoustic profile.
+delete settings.noise.estimated;
+Object.assign(settings.noise,{redLineDbfs:-40,mediumLineDbfs:-50,highContinuousSeconds:5,disciplineCooldownSeconds:600});
+settings.photos.continuousSeconds=5;
 let policy=null,stored=null,noiseStored=null;
-const requests=new Map(),audits=[];
+const requests=new Map(),audits=[],studyReports=new Map(),homeworkSnapshots=new Map(),fieldReceipts=new Map();
 const tx={
   account:{findUnique:async()=>({id:'fixture-admin',tokenVersion:1,localDisabled:false})},
   accountSession:{findUnique:async()=>({id:'fixture-session',accountId:'fixture-admin',revokedAt:null,expiresAt:new Date(Date.now()+120000)})},
-  schoolMember:{findUnique:async q=>q.where.schoolId_accountId.schoolId==='school'?{role:'OWNER'}:null},
+  schoolMember:{findUnique:async q=>q.where.schoolId_accountId.schoolId==='school'?{schoolId:'school',role:'OWNER'}:null},
   npepDeployment:{findUnique:async()=>deployment},
   npepDevice:{findUnique:async q=>q.where.credentialId===credentialId || q.where.id===id?device:null,findMany:async()=>[device]},
   classroomScreenBinding:{findUnique:async q=>q.where.id==='screen'?binding:null,findMany:async()=>[binding]},
@@ -40,9 +43,26 @@ const tx={
   npepSessionReceipt:{findUnique:async q=>q.where.sessionId===session.sessionId?session:null},
   $queryRaw:async(strings,...values)=>{
     const sql=strings.join('?');
+    if(sql.includes('FROM "SchoolManagementAuthority"') || sql.includes('FROM "NpepNoiseSchedulePolicy"'))return [];
     if(sql.includes('FROM "NpepStudySettingRequest"'))return requests.has(values[1])?[requests.get(values[1])]:[];
     if(sql.includes('FROM "NpepStudySetting"'))return policy?[structuredClone(policy)]:[];
+    if(sql.includes('FROM "NpepFieldActionReceipt"')){
+      return [...fieldReceipts.values()].filter(row=>row.data.requestId===values[2]).map(row=>structuredClone(row));
+    }
+    if(sql.includes('FROM "NpepStudyHomeworkSnapshot"')){
+      const [start,count,deviceId,purpose,scopeKey]=values;
+      const saved=homeworkSnapshots.get(JSON.stringify([deviceId,purpose]));
+      return saved?.scopeKey===scopeKey?[{snapshotId:saved.snapshotId,revisionKey:saved.revisionKey,byteCount:saved.bytes.length,
+        part:saved.bytes.subarray(start-1,start-1+count)}]:[];
+    }
     if(sql.includes('FROM "NpepStudyDevice"'))return stored?[{data:stored}]:[];
+    if(sql.includes('FROM "NpepStudyReport"')){
+      if(sql.includes('count(*)'))return [{count:studyReports.size}];
+      if(sql.includes('jsonb_array_elements_text'))return JSON.parse(values[1])
+        .filter(sessionId=>studyReports.has(sessionId)).map(sessionId=>({data:studyReports.get(sessionId)}));
+      return [...studyReports.values()].filter(report=>report.ownership.schoolId===values[1] && report.ownership.classId===values[2])
+        .reverse().slice(0,20).map(data=>({data}));
+    }
     if(sql.includes('FROM "NpepNoiseDevice"'))return noiseStored?[{data:noiseStored}]:[];
     return [{id:values[0]}];
   },
@@ -50,8 +70,21 @@ const tx={
     const sql=strings.join('?');
     if(sql.includes('INSERT INTO "NpepStudySettingRequest"'))requests.set(values[1],{actorId:values[2],digest:values[3],result:JSON.parse(values[4])});
     else if(sql.includes('INSERT INTO "NpepStudySetting"'))policy={targetType:values[2],targetId:values[3],revision:values[4],policy:JSON.parse(values[5])};
+    else if(sql.includes('INSERT INTO "NpepFieldActionReceipt"'))fieldReceipts.set(values[4],{digest:values[5],data:JSON.parse(values[6])});
+    else if(sql.includes('UPDATE "NpepFieldActionReceipt"')){
+      const row=fieldReceipts.get(values[1]);
+      if(row?.data.target.deviceId===values[2])Object.assign(row.data,JSON.parse(values[0]));
+    }
+    else if(sql.includes('INSERT INTO "NpepStudyHomeworkSnapshot"')){
+      const [deviceId,purpose,scopeKey,revisionKey,snapshotId,bytes]=values;
+      homeworkSnapshots.set(JSON.stringify([deviceId,purpose]),{scopeKey,revisionKey,snapshotId,bytes});
+    }
     else if(sql.includes('INSERT INTO "NpepStudyDevice"'))stored=JSON.parse(values[1]);
+    else if(sql.includes('INSERT INTO "NpepStudyReport"')){
+      for(const report of JSON.parse(values[1]))if(!studyReports.has(report.sessionId))studyReports.set(report.sessionId,report);
+    }
     else if(sql.includes('INSERT INTO "NpepNoiseDevice"'))noiseStored=JSON.parse(values[1]);
+    else if(sql.includes('UPDATE "NpepStudyPhoto"') || sql.includes('UPDATE "NpepStudyExitEvent"'))return 0;
     else throw new Error('Unexpected mutation');return 1;
   },
 };
@@ -90,8 +123,9 @@ try{
   if(stored.execution?.status.signalFresh!==false || stored.execution?.status.reason!=='OUTSIDE_WINDOW')throw new Error('Final native execution mismatch');
   if(stored.commands?.length!==1 || stored.commands[0].receipt?.outcome!=='ACCEPTED')throw new Error('Actual resume exchange lacks the persisted device receipt');
   if(noiseStored?.reports?.length!==3)throw new Error('Final uploaded report count mismatch');
+  if(studyReports.size!==noiseStored.reports.filter(report=>report.study).length)throw new Error('Study archive count mismatch');
 }finally{
   if(child && child.exitCode===null)child.kill();
   server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
-  fs.unlinkSync(fixturePath); // Only the exact random fixture created by this run; no recursive removal.
+  fs.rmSync(fixturePath,{force:true}); // Only the exact random fixture created by this run.
 }

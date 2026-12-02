@@ -27,6 +27,9 @@ const repository = {
 function identity(d) {
   return {serverInstanceId:d.serverInstanceId,deploymentEpoch:d.deploymentEpoch,deviceId:d.id,bindingRevision:d.bindingRevision,credentialGeneration:1};
 }
+function deviceScope(d) {
+  return digest({...identity(d),credentialId:d.credentialId,schoolId:d.schoolId,classId:d.administrativeClassId,screenId:d.screenBindingId});
+}
 function publicPlan(row, device) {
   const plan=row.plan;
   if (!plan) return null;
@@ -73,7 +76,7 @@ async function assertSession(tx,d,context) {
 
 export function createSoftwareUpdateService(base,repo=repository,catalogProvider=readUpdateCatalog) {
   async function load(tx,d) {
-    const scope=digest({...identity(d),credentialId:d.credentialId,schoolId:d.schoolId,classId:d.administrativeClassId,screenId:d.screenBindingId});
+    const scope=deviceScope(d);
     const row=await repo.load(tx,d.id);
     return row?.scope===scope ? row : {scope,revision:0,enrollment:'UNMANAGED',enrollmentId:null,plan:null,observation:null};
   }
@@ -87,11 +90,27 @@ export function createSoftwareUpdateService(base,repo=repository,catalogProvider
       canWithdrawInvitation:invited,
       invitationLastExchangeAt:invited && row.observation?.invitationId===row.enrollmentId ? row.observation.at : null};
   }
+  async function checkWrite(tx,d,claims,schoolId,body) {
+    if (body.bindingId!==undefined && (body.bindingId!==d.screenBindingId || body.bindingRevision!==d.bindingRevision))
+      fail(409,'BINDING_CHANGED');
+    const row=await load(tx,d);
+    const signature=digest({operation:'software-update',scope:row.scope,body});
+    const previous=await repo.request(tx,schoolId,body.requestId);
+    if (previous) {
+      if (previous.digest!==signature || previous.receipt && previous.receipt.actorId!==claims.accountId) fail(409,'IDEMPOTENCY_CONFLICT');
+    } else if (body.expectedRevision!==row.revision) fail(409,'REVISION_CONFLICT');
+    return {row,signature,previous};
+  }
   return {
-    read: (claims,schoolId,id) => base.withRuntimeAdmin(claims,schoolId,id,async(tx,d)=>{
-      const row=await load(tx,d), catalog=await catalogProvider();
-      return {...overview(row,catalog,d),pilotEvidence:preflightEvidence(row,d)};
-    }),
+    async read(claims,schoolId,id) {
+      const scope=await base.withRuntimeAdmin(claims,schoolId,id,(_tx,d)=>deviceScope(d));
+      const catalog=structuredClone(await catalogProvider());
+      return base.withRuntimeAdmin(claims,schoolId,id,async(tx,d)=>{
+        if (scope!==deviceScope(d)) fail(409,'BINDING_CHANGED');
+        const row=await load(tx,d);
+        return {...overview(row,catalog,d),pilotEvidence:preflightEvidence(row,d)};
+      });
+    },
     receipt: (claims,schoolId,deviceId,requestId,{bindingId,bindingRevision,expectedRevision}) =>
       base.withScheduleAdmin(claims,schoolId,async(tx,config)=>{
         const scope={schoolId,bindingId,deviceId,bindingRevision,requestId,expectedRevision};
@@ -118,19 +137,19 @@ export function createSoftwareUpdateService(base,repo=repository,catalogProvider
         }
         fail(404,'SOFTWARE_UPDATE_RECEIPT_NOT_FOUND');
       }),
-    write: (claims,schoolId,id,body) => {
+    async write(claims,schoolId,id,body) {
       if (!validAdminUpdate(body)) fail(400,'INVALID_REQUEST');
+      const before=await base.withRuntimeAdmin(claims,schoolId,id,async(tx,d)=>{
+        const {row,previous}=await checkWrite(tx,d,claims,schoolId,body);
+        return {scope:row.scope,previous};
+      });
+      // An already completed request is independent of today's catalog or disk.
+      if (before.previous) return before.previous.result;
+      const catalog=structuredClone(await catalogProvider());
       return base.withRuntimeAdmin(claims,schoolId,id,async(tx,d)=>{
-        if (body.bindingId!==undefined && (body.bindingId!==d.screenBindingId || body.bindingRevision!==d.bindingRevision))
-          fail(409,'BINDING_CHANGED');
-        const row=await load(tx,d), catalog=await catalogProvider();
-        const signature=digest({operation:'software-update',scope:row.scope,body});
-        const previous=await repo.request(tx,schoolId,body.requestId);
-        if (previous) {
-          if (previous.digest!==signature || previous.receipt && previous.receipt.actorId!==claims.accountId) fail(409,'IDEMPOTENCY_CONFLICT');
-          return previous.result;
-        }
-        if (body.expectedRevision!==row.revision) fail(409,'REVISION_CONFLICT');
+        if (before.scope!==deviceScope(d)) fail(409,'BINDING_CHANGED');
+        const {row,signature,previous}=await checkWrite(tx,d,claims,schoolId,body);
+        if (previous) return previous.result;
         if (body.action==='ENROLL') {
           if (row.enrollment!=='UNMANAGED') fail(409,'UPDATE_ALREADY_ENROLLED');
           row.enrollment='INVITED'; row.enrollmentId=randomUUID();

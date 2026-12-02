@@ -1,11 +1,12 @@
 import {Prisma} from '../generated/prisma/client.ts';
-import {hash, fail} from '../domain/npep/wire.js';
+import {digest, hash, fail} from '../domain/npep/wire.js';
 import {studySettingsRepository} from './npepStudySettingsRepository.js';
 import {validateStudyDevice} from '../domain/npep/studyDevice.js';
 
 // Read-only snapshots. Chunks are transport boundaries, never homework display pages.
 export const HOMEWORK_CHUNK_BYTES = 16384;
 export const HOMEWORK_MAX_BYTES = 2 * 1024 * 1024;
+const MAX_PUBLICATIONS = 500;
 const dateFormat = new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'});
 export function studyHomeworkDate(now = new Date()) {
   const parts = Object.fromEntries(dateFormat.formatToParts(now).map(part => [part.type, part.value]));
@@ -25,36 +26,51 @@ function displayContent(row) {
   if (submission) parts.push(`提交说明：\n${submission}`);
   return parts.filter(Boolean).join('\n\n');
 }
+async function homeworkSources(tx, scope, homework, repository) {
+  if (!homework?.enabled) return [];
+  const ids = homework.sourceMode === 'SelectedClasses' ? homework.sourceClassIds : [scope.classId];
+  return repository.homeworkSources(tx, scope.schoolId, scope.termId, ids);
+}
+
+function publicationQuery(sources, date, now = new Date()) {
+  const workspaceId = {in: sources.map(source => source.id)};
+  const where = {type: 'ASSIGNMENT', status: 'PUBLISHED', publishAt: {lte: now},
+    OR: [{expiresAt: null}, {expiresAt: {gt: now}}],
+    boardDate: new Date(`${date}T00:00:00Z`), targets: {some: {workspaceId}}};
+  return {where, orderBy: {id: 'asc'}, take: MAX_PUBLICATIONS + 1,
+    select: {id: true, revision: true, updatedAt: true, subject: {select: {name: true}},
+      targets: {where: {workspaceId}, select: {workspaceId: true}}}};
+}
+
+function publicationRevisionKey(sources, rows) {
+  const names = Object.fromEntries(sources.map(source => [source.id, source.name]));
+  return digest({sources: names, publications: rows.map(row => [row.id, row.revision, row.updatedAt?.toISOString() ?? null,
+    row.subject?.name ?? null, row.targets.map(target => target.workspaceId).filter(id => Object.hasOwn(names, id)).sort()])});
+}
+
 export async function projectStudyHomework(tx, scope, homework, date, repository = studySettingsRepository, knownSources) {
-  let items = [];
-  let sources = [];
-  if (homework?.enabled) {
-    const ids = homework.sourceMode === 'SelectedClasses' ? homework.sourceClassIds : [scope.classId];
-    sources = knownSources ?? await repository.homeworkSources(tx, scope.schoolId, scope.termId, ids);
-    const sourceById = new Map(sources.map(source => [source.id, source]));
-    const now = new Date();
-    const where = {type: 'ASSIGNMENT', status: 'PUBLISHED', publishAt: {lte: now},
-      OR: [{expiresAt: null}, {expiresAt: {gt: now}}],
-      boardDate: new Date(`${date}T00:00:00Z`), targets: {some: {workspaceId: {in: [...sourceById.keys()]}}}};
-    const query = {where, orderBy: {id: 'asc'}, take: 501,
-      select: {id: true, revision: true, title: true, content: true, contentJson: true, dueAt: true, subject: {select: {name: true}},
-        targets: {select: {workspaceId: true}}}};
-    let rows = await tx.publication.findMany(query);
-    if (rows.length > 500) fail(503, 'HOMEWORK_LIMIT_EXCEEDED');
-    if (rows.length) {
-      const ids = rows.map(row => row.id);
+  const sources = homework?.enabled ? knownSources ?? await homeworkSources(tx, scope, homework, repository) : [];
+  const sourceById = new Map(sources.map(source => [source.id, source]));
+  let rows = [];
+  if (sources.length) {
+    const query = publicationQuery(sources, date);
+    const candidates = await tx.publication.findMany({...query, select: {id: true}});
+    if (candidates.length > MAX_PUBLICATIONS) fail(503, 'HOMEWORK_LIMIT_EXCEEDED');
+    if (candidates.length) {
+      const ids = candidates.map(row => row.id);
       await tx.$queryRaw`SELECT id FROM "Publication" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR SHARE`;
-      rows = await tx.publication.findMany({...query, where: {...where, id: {in: ids}}});
+      rows = await tx.publication.findMany({...query, where: {...query.where, id: {in: ids}},
+        select: {...query.select, title: true, content: true, contentJson: true, dueAt: true}});
     }
-    // A publication targeting several selected spaces appears once, with every matching source.
-    items = rows.filter(row => !noHomework(row)).map(row => ({
-      id: row.id, revision: row.revision, subject: row.subject?.name || '未命名科目',
-      title: row.title || '', content: displayContent(row),
-      sources: [...new Set(row.targets.map(target => target.workspaceId))].filter(id => sourceById.has(id))
-        .sort().map(id => ({id, name: sourceById.get(id).name})),
-    })).filter(row => row.title.trim() || row.content.trim());
   }
-  return {sources, items};
+  // A publication targeting several selected spaces appears once, with every matching source.
+  const items = rows.filter(row => !noHomework(row)).map(row => ({
+    id: row.id, revision: row.revision, subject: row.subject?.name || '未命名科目',
+    title: row.title || '', content: displayContent(row),
+    sources: [...new Set(row.targets.map(target => target.workspaceId))].filter(id => sourceById.has(id))
+      .sort().map(id => ({id, name: sourceById.get(id).name})),
+  })).filter(row => row.title.trim() || row.content.trim());
+  return {sources, items, revisionKey: publicationRevisionKey(sources, rows)};
 }
 
 export function studyHomeworkPayload(version, date, items) {
@@ -65,16 +81,48 @@ export function studyHomeworkPayload(version, date, items) {
   return bytes;
 }
 
-export async function readStudyHomework(tx, current, date, repository = studySettingsRepository) {
-  const {items} = await projectStudyHomework(tx, current.scope, current.effective.settings?.homework, date, repository);
+export async function readStudyHomework(tx, current, date, repository = studySettingsRepository, knownSources) {
+  const {items, revisionKey} = await projectStudyHomework(tx, current.scope, current.effective.settings?.homework, date, repository, knownSources);
   const bytes = studyHomeworkPayload(current.version, date, items);
-  return {snapshotId: hash(bytes), bytes};
+  return {snapshotId: hash(bytes), bytes, revisionKey};
 }
 
 export function homeworkChunk(snapshot, index, expected = null) {
   if (expected !== null && expected !== snapshot.snapshotId) fail(409, 'HOMEWORK_CHANGED');
-  const count = Math.max(1, Math.ceil(snapshot.bytes.length / HOMEWORK_CHUNK_BYTES));
+  const start = index * HOMEWORK_CHUNK_BYTES;
+  return formatChunk(snapshot.snapshotId, index, snapshot.bytes.length, snapshot.bytes.subarray(start, start + HOMEWORK_CHUNK_BYTES));
+}
+
+function formatChunk(snapshotId, index, byteCount, bytes) {
+  const count = Math.max(1, Math.ceil(byteCount / HOMEWORK_CHUNK_BYTES));
   if (index >= count) fail(400, 'INVALID_REQUEST');
-  return {snapshotId: snapshot.snapshotId, index, count,
-    data: snapshot.bytes.subarray(index * HOMEWORK_CHUNK_BYTES, (index + 1) * HOMEWORK_CHUNK_BYTES).toString('base64')};
+  return {snapshotId, index, count, data: Buffer.from(bytes).toString('base64')};
+}
+
+export async function readStudyHomeworkPage(tx, deviceId, current, body, repository = studySettingsRepository) {
+  const {context, date, index, snapshotId, purpose = 'Scheduled'} = body;
+  const scopeKey = digest({context, scope: current.scope, version: current.version, date});
+  const start = index * HOMEWORK_CHUNK_BYTES + 1; // PostgreSQL byte ranges start at 1.
+  const [saved] = await tx.$queryRaw`SELECT "snapshotId", "revisionKey", octet_length(payload) AS "byteCount",
+    substring(payload FROM ${start}::integer FOR ${HOMEWORK_CHUNK_BYTES}::integer) AS "part"
+    FROM "NpepStudyHomeworkSnapshot" WHERE "deviceId"=${deviceId}::uuid AND "purpose"=${purpose}
+      AND "scopeKey"=${scopeKey} AND "expiresAt">clock_timestamp()`;
+  if (index !== 0 && saved?.snapshotId !== snapshotId) fail(409, 'HOMEWORK_CHANGED');
+
+  const sources = await homeworkSources(tx, current.scope, current.effective.settings?.homework, repository);
+  if (saved) {
+    const rows = sources.length ? await tx.publication.findMany(publicationQuery(sources, date)) : [];
+    if (rows.length > MAX_PUBLICATIONS) fail(503, 'HOMEWORK_LIMIT_EXCEEDED');
+    if (saved.revisionKey === publicationRevisionKey(sources, rows))
+      return formatChunk(saved.snapshotId, index, saved.byteCount, saved.part);
+  }
+  if (index !== 0) fail(409, 'HOMEWORK_CHANGED');
+
+  const snapshot = await readStudyHomework(tx, current, date, repository, sources);
+  await tx.$executeRaw`INSERT INTO "NpepStudyHomeworkSnapshot" ("deviceId", "purpose", "scopeKey", "revisionKey", "snapshotId", payload, "expiresAt")
+    VALUES (${deviceId}::uuid, ${purpose}, ${scopeKey}, ${snapshot.revisionKey}, ${snapshot.snapshotId}, ${snapshot.bytes}::bytea,
+      clock_timestamp() + interval '120 seconds')
+    ON CONFLICT ("deviceId", "purpose") DO UPDATE SET "scopeKey"=EXCLUDED."scopeKey", "revisionKey"=EXCLUDED."revisionKey",
+      "snapshotId"=EXCLUDED."snapshotId", payload=EXCLUDED.payload, "expiresAt"=EXCLUDED."expiresAt"`;
+  return homeworkChunk(snapshot, index);
 }

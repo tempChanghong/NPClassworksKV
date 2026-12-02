@@ -18,6 +18,9 @@ export const photoRepository = {
       ${JSON.stringify(row.metadata)}::jsonb,${row.digest},${row.storedHash},${row.width},${row.height},${row.byteCount},${row.capturedAt},${row.expiresAt},'Uploading')`;
   },
   async state(tx, id, state) { await tx.$executeRaw`UPDATE "NpepStudyPhoto" SET state=${state} WHERE "eventId"=${id}::uuid`; },
+  async bindStorage(tx, id, metadata) {
+    await tx.$executeRaw`UPDATE "NpepStudyPhoto" SET metadata=${JSON.stringify(metadata)}::jsonb WHERE "eventId"=${id}::uuid`;
+  },
   async list(tx, school, term, classroom, before, date = null) {
     return tx.$queryRaw`SELECT * FROM "NpepStudyPhoto" WHERE "schoolId"=${school} AND "termId"=${term} AND "classId"=${classroom}
       AND state='Stored' AND "expiresAt">clock_timestamp() AND ("capturedAt","eventId")<(${before.at},${before.id}::uuid)

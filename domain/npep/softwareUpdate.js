@@ -1,4 +1,4 @@
-import {open} from 'node:fs/promises';
+import {open, stat} from 'node:fs/promises';
 import {isAbsolute} from 'node:path';
 import {OPAQUE_ID, UUID} from './wire.js';
 
@@ -79,9 +79,20 @@ export async function readUpdateCatalog(path = process.env.NPEP_UPDATE_CATALOG_F
   try {
     if (!isAbsolute(path)) throw new Error();
     file=await open(path,'r');
-    const stat=await file.stat();
-    if (!stat.isFile() || stat.size > 256*1024) throw new Error();
-    const json=JSON.parse(await file.readFile('utf8'));
+    const before=await file.stat({bigint:true});
+    const limit=256*1024;
+    if (!before.isFile() || before.size>BigInt(limit)) throw new Error();
+    const buffer=Buffer.allocUnsafe(Number(before.size)+1);
+    let offset=0;
+    while (offset<buffer.length) {
+      const {bytesRead}=await file.read(buffer,offset,buffer.length-offset,offset);
+      if (!bytesRead) break;
+      offset+=bytesRead;
+    }
+    const current=await stat(path,{bigint:true});
+    if (BigInt(offset)!==before.size || current.dev!==before.dev || current.ino!==before.ino ||
+        current.mtimeNs!==before.mtimeNs || current.ctimeNs!==before.ctimeNs || current.size!==before.size) throw new Error();
+    const json=JSON.parse(buffer.toString('utf8',0,offset));
     if (!exact(json,['releases']) || !Array.isArray(json.releases) || json.releases.length>256 ||
         !json.releases.every(validRelease) || new Set(json.releases.map(row=>row.version)).size!==json.releases.length) throw new Error();
     return {status:'AVAILABLE',releases:json.releases.sort((a,b)=>compareVersion(b.version,a.version))};

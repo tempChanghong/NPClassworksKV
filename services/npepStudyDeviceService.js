@@ -4,7 +4,7 @@ import {identityOf, requireSame} from '../domain/npep/runtimeControl.js';
 import {resolveStudyPolicy, validateStudyPolicy, studyWindowsForDate, STUDY_LIMITS} from '../domain/npep/studySettings.js';
 import {studySettingsRepository} from './npepStudySettingsRepository.js';
 import {validateStudyDevice} from '../domain/npep/studyDevice.js';
-import {readStudyHomework, homeworkChunk, studyHomeworkDate} from './npepStudyHomework.js';
+import {readStudyHomeworkPage, studyHomeworkDate} from './npepStudyHomework.js';
 import {fieldActionRepository} from './npepFieldActionRepository.js';
 
 export const studyDeviceRepository = {
@@ -291,7 +291,7 @@ export function createNpepStudyDeviceService(base, repo = studyDeviceRepository)
         : receipt?.status.clockReady && ['Preparing', 'Active'].includes(receipt.status.phase) && receipt.status.schoolNow?.slice(0, 10) === body.date;
       if (!applied(receipt, current, body.context) || !dateAllowed)
         fail(409, 'STUDY_NOT_APPLIED');
-      return homeworkChunk(await readStudyHomework(tx, current, body.date), body.index, body.snapshotId);
+      return readStudyHomeworkPage(tx, device.id, current, body);
     }),
     receipt: (auth, body) => base.withRuntimeDevice(auth, async (tx, device) => {
       requireSame(body.context.identity, identityOf(device), 'AUTH_INVALID');

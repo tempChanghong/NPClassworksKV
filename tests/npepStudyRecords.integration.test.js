@@ -114,7 +114,7 @@ test('自习记录、照片与退出记录的范围与保留期', {skip: reason,
         await prisma.workspaceMember.create({data: {workspaceId: classA.id, accountId: lead.row.id, role: 'TEACHER'}});
         const device = async () => {
             const id = randomUUID();
-            // 报告的归档行有外键指向真实设备；这里只造一条登记过的大屏记录。
+            // 兼容聚合行有设备外键；这里只造一条登记过的大屏记录。
             await prisma.npepDevice.create({data: {id, installationId: randomUUID(), credentialId: randomUUID(), secretHash: hex(),
                 serverInstanceId: randomUUID(), deploymentEpoch: randomUUID(), schoolId: school.id,
                 administrativeClassId: classA.id, screenBindingId: randomUUID(), bindingRevision: 1,
@@ -173,6 +173,109 @@ test('自习记录、照片与退出记录的范围与保留期', {skip: reason,
         const base = Date.UTC(2026, 10, 20 + dayOffset, hour, 0, 0);
         return {start: new Date(base).toISOString().slice(0, 19), end: new Date(base + 3600000).toISOString().slice(0, 19)};
     }
+
+    await t.test('普通噪音超过 200 份后仍可按原编号读到归属自习报告', async () => {
+        const f = await fixture();
+        const {secretHash, digest} = await import('../domain/npep/wire.js');
+        const credentialId = randomUUID(), secret = randomBytes(32).toString('base64url');
+        const token = `npep1.${credentialId}.${secret}`;
+        const {serverInstanceId, deploymentEpoch} = deployment();
+        const identity = {serverInstanceId, deploymentEpoch};
+        const binding = await prisma.classroomScreenBinding.create({data: {
+            schoolId: f.school.id, administrativeClassId: f.classA.id, name: '保留期回归大屏',
+            tokenHash: hex(), createdByAccountId: f.owner.row.id,
+        }});
+        await prisma.npepDevice.update({where: {id: f.deviceA}, data: {
+            ...identity, credentialId, secretHash: secretHash(secret), screenBindingId: binding.id,
+            bindingRevision: binding.npepBindingRevision, credentialExpiresAt: new Date(Date.now() + DAY),
+        }});
+        const runId = randomUUID();
+        const opened = ok(await request('0.1', '/device/sessions', {auth: token,
+            body: {...identity, requestId: randomUUID(), runId, expectedStatusEpoch: 0}}), '打开现用会话');
+        const context = {identity: {...identity, deviceId: f.deviceA, bindingRevision: binding.npepBindingRevision, credentialGeneration: 1},
+            runId, sessionId: opened.sessionId, statusEpoch: opened.statusEpoch, controlEpoch: randomUUID()};
+        const status = {instanceId: randomUUID(), revision: 0, sessionId: null, state: 'Idle', deviceName: null,
+            configured: true, startedAt: null, currentDbfs: null, quality: 'Waiting', summary: null,
+            algorithm: 'pcm-energy-v1', uploadError: null};
+        const date = new Date().toISOString();
+        const ordinary = () => ({sessionId: randomUUID(), startedAt: date, endedAt: date, deviceName: null,
+            algorithm: 'pcm-energy-v1', outcome: 'Stopped', summary: {
+                elapsedSeconds: 2, sampledSeconds: 0, coverage: 0, energyMeanDbfs: null, peakDbfs: null, clippedPercent: 0, frames: 0,
+            }});
+        const ownership = {schoolId: f.school.id, termId: f.term.id, classId: f.classA.id};
+        const study = {...ordinary(), study: {scope: ownership, policyVersion: 'a'.repeat(64), mode: 'Daily', clockSource: 'ClassIsland',
+            window: {start: '2026-12-01T19:00:00.000', end: '2026-12-01T20:00:00.000'}}};
+        const legacy = value => ({...value, digest: digest(value), receivedAt: date});
+        await prisma.npepNoiseDevice.update({where: {deviceId: f.deviceA}, data: {data: {
+            status: null, commands: [], reports: [{...legacy(study), ownership}, ...Array.from({length: 199}, () => legacy(ordinary()))],
+        }}});
+        const exact = {termId: f.term.id, classId: f.classA.id, deviceId: f.deviceA, sessionId: study.sessionId};
+        assert.equal(ok(await sessions(f, exact), '挤占前的自习报告').items[0].fragments[0].sessionId, study.sessionId);
+        const send = (sequence, reports, target = {token, context}) => request('0.6', '/device/noise-exchange', {auth: target.token,
+            body: {requestId: randomUUID(), context: target.context, sequence, status, receipts: [], reports}});
+        const next = ordinary();
+        assert.deepEqual(ok(await send(1, [next]), '新普通报告').acceptedReports, [next.sessionId]);
+        const after = ok(await sessions(f, exact), '挤占后的原自习报告');
+        assert.equal(after.items[0].fragments[0].sessionId, study.sessionId);
+        assert.deepEqual(after.items[0].fragments[0].ownership, ownership);
+
+        assert.deepEqual(ok(await send(2, [study]), '旧报告丢回包后以原编号重试').acceptedReports, [study.sessionId]);
+        const {reports: shadow} = (await prisma.npepNoiseDevice.findUnique({where: {deviceId: f.deviceA}})).data;
+        assert.equal(shadow.length, 200);
+        assert.equal(shadow.at(-1).sessionId, next.sessionId);
+        assert.equal(shadow.some(value => value.sessionId === study.sessionId), false);
+
+        const fragments = Array.from({length: 301}, (_, index) => ({
+            ...study, sessionId: randomUUID(), startedAt: new Date(Date.parse(date) + index + 1).toISOString(),
+            endedAt: new Date(Date.parse(date) + index + 1).toISOString(),
+        }));
+        for (let offset = 0; offset < fragments.length; offset += 4) {
+            const batch = fragments.slice(offset, offset + 4);
+            assert.deepEqual(ok(await send(3 + offset / 4, batch), '连续上报自习片段').acceptedReports, batch.map(value => value.sessionId));
+        }
+        const scope = {termId: f.term.id, classId: f.classA.id, deviceId: f.deviceA};
+        const [{groupId, fragmentCount}] = ok(await sessions(f, scope), '超过旧上限后的分组列表').items;
+        assert.equal(fragmentCount, 302);
+        const detail = ok(await sessions(f, {...scope, groupId}), '分组详情保持旧客户端契约').items[0];
+        assert.equal(detail.fragmentCount, detail.fragments.length);
+        assert.equal(detail.fragmentCount, 300);
+        assert.equal(detail.truncated, true);
+        assert.equal(ok(await sessions(f, exact), '原编号仍可独立回查').items[0].fragments.length, 1);
+        const later = {...exact, sessionId: fragments.at(-1).sessionId};
+        assert.equal(ok(await sessions(f, later), '超分组显示上限的片段仍可回查').items[0].fragments[0].sessionId, later.sessionId);
+        assert.equal(rejected(await send(79, [{...study, deviceName: '改变原内容'}]), 409, '拒绝改写旧报告').code, 'IDEMPOTENCY_CONFLICT');
+
+        const newBinding = await prisma.classroomScreenBinding.update({where: {id: binding.id}, data: {
+            administrativeClassId: f.classB.id,
+        }});
+        rejected(await send(79, [study]), 401, '换绑时数据库撤销旧设备凭据');
+        const nextId = randomUUID(), nextSecret = randomBytes(32).toString('base64url'), nextToken = `npep1.${nextId}.${nextSecret}`;
+        await prisma.npepDevice.update({where: {id: f.deviceB}, data: {
+            ...identity, credentialId: nextId, secretHash: secretHash(nextSecret), screenBindingId: binding.id,
+            bindingRevision: newBinding.npepBindingRevision, administrativeClassId: f.classB.id,
+        }});
+        await prisma.npepNoiseDevice.delete({where: {deviceId: f.deviceB}});
+        const nextRun = randomUUID();
+        const newSession = ok(await request('0.1', '/device/sessions', {auth: nextToken,
+            body: {...identity, requestId: randomUUID(), runId: nextRun, expectedStatusEpoch: 0}}), '新绑定打开会话');
+        const nextContext = {identity: {...context.identity, deviceId: f.deviceB, bindingRevision: newBinding.npepBindingRevision},
+            runId: nextRun, sessionId: newSession.sessionId, statusEpoch: newSession.statusEpoch, controlEpoch: randomUUID()};
+        assert.equal(rejected(await send(1, [study], {token: nextToken, context: nextContext}), 409,
+            '拒绝在新绑定重放旧班报告').code, 'BINDING_CHANGED');
+        rejected(await sessions(f, {...exact, classId: f.classB.id, deviceId: f.deviceB}), 404, '旧报告不移入新班');
+        assert.equal(ok(await sessions(f, scope), '旧班还是原分组').items[0].fragmentCount, 302);
+
+        await prisma.$executeRaw`UPDATE "NpepStudyReport" SET "receivedAt"=clock_timestamp()-interval '31 days'
+            WHERE "deviceId"=${f.deviceA}::uuid AND "sessionId"=${study.sessionId}::uuid`;
+        await prisma.npepDevice.update({where: {id: f.deviceA}, data: {credentialExpiresAt: new Date(Date.now() - 2 * DAY)}});
+        const {cleanupNpep} = await import('../services/npepMaintenanceService.js');
+        await cleanupNpep(prisma);
+        assert.equal(await prisma.npepDevice.findUnique({where: {id: f.deviceA}}), null);
+        const [{count}] = await prisma.$queryRaw`SELECT count(*)::int AS count FROM "NpepStudyReport" WHERE "deviceId"=${f.deviceA}::uuid`;
+        assert.equal(count, 301);
+        rejected(await sessions(f, exact), 404, '超期片段已清理');
+        assert.equal(ok(await sessions(f, later), '设备清除未改变未到期归属').items[0].fragments[0].ownership.classId, f.classA.id);
+    });
 
     await t.test('只有学校管理者能看记录，撤权与跨校都拒绝', async () => {
         const f = await fixture();

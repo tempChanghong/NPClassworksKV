@@ -6,6 +6,8 @@ import {resolveClassroomScreenWorkspaces} from './classroomScreenService.js';
 
 const PAGE = 20, MAX_ITEMS = 500, MAX_BYTES = 2 * 1024 * 1024;
 const MAX_SCAN_ITEMS = 2 * MAX_ITEMS;
+const ADMISSION_WINDOW_MS = 24 * 60 * 60 * 1000;
+const MAX_RECENT_EXPOSURES = 10000, MAX_RECENT_RECEIPTS = 100000;
 const nonSupplementaryCodePoints = '[^\u{10000}-\u{10FFFF}]';
 export const notificationCursor = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:\d{1,3}$/;
 export function notificationProjection(row) {
@@ -75,18 +77,29 @@ export function createNpepNotificationService(identity) {
       }
       const page = snapshot.items.slice(offset, offset + PAGE);
       // Evidence of authorized delivery, not a fabricated RECEIVED/displayed receipt.
-      const exposureCount = await tx.npepNotificationExposure.count({where: {deviceId: device.id}});
-      const existing = await tx.npepNotificationExposure.count({where: {deviceId: device.id,
-        OR: page.map(item => ({publicationId: item.publicationId, revision: item.revision}))}});
-      if (exposureCount + page.length - existing > 10000) fail(503, 'RECEIPT_CAPACITY_EXCEEDED');
-      await tx.npepNotificationExposure.createMany({data: page.map(item => ({deviceId: device.id,
-        publicationId: item.publicationId, revision: item.revision, exposedAt: now})), skipDuplicates: true});
+      if (page.length) {
+        const keys = page.map(({publicationId, revision}) => ({publicationId, revision}));
+        const existing = await tx.npepNotificationExposure.count({where: {deviceId: device.id, OR: keys}});
+        const newExposures = page.length - existing;
+        if (newExposures > 0) {
+          const since = new Date(now.getTime() - ADMISSION_WINDOW_MS);
+          const recent = await tx.npepNotificationExposure.count({
+            where: {deviceId: device.id, exposedAt: {gte: since}}, take: MAX_RECENT_EXPOSURES,
+          });
+          if (recent + newExposures > MAX_RECENT_EXPOSURES) fail(503, 'RECEIPT_CAPACITY_EXCEEDED');
+          await tx.npepNotificationExposure.createMany({
+            data: keys.map(key => ({deviceId: device.id, ...key, exposedAt: now})), skipDuplicates: true,
+          });
+        }
+      }
       if (legacyOmitted && !cursor) onLegacyOmission?.();
       return {serverTime: now.toISOString(), pollAfterSeconds: 10, snapshotId: snapshot.snapshotId, items: page,
         nextCursor: offset + PAGE < snapshot.items.length ? `${snapshot.snapshotId}:${offset + PAGE}` : null};
     }),
     receipts: (auth, events) => identity.withDevice(auth, async (tx, device) => {
       const results = [];
+      const now = new Date(), since = new Date(now.getTime() - ADMISSION_WINDOW_MS);
+      let remaining;
       for (const event of events) {
         const key = {deviceId: device.id, eventId: event.eventId};
         const previous = await tx.npepNotificationReceipt.findUnique({where: {deviceId_eventId: key}});
@@ -100,9 +113,13 @@ export function createNpepNotificationService(identity) {
         if (!exposure) {
           results.push({eventId: event.eventId, status: 'REJECTED', code: 'NOTICE_NOT_AVAILABLE'}); continue;
         }
-        if (await tx.npepNotificationReceipt.count({where: {deviceId: device.id}}) >= 100000) fail(503, 'RECEIPT_CAPACITY_EXCEEDED');
+        remaining ??= MAX_RECENT_RECEIPTS - await tx.npepNotificationReceipt.count({
+          where: {deviceId: device.id, receivedAt: {gte: since}}, take: MAX_RECENT_RECEIPTS,
+        });
+        if (remaining === 0) fail(503, 'RECEIPT_CAPACITY_EXCEEDED');
         await tx.npepNotificationReceipt.create({data: {...key, publicationId: event.publicationId,
-          revision: event.revision, stage: event.stage, occurredAt: new Date(event.occurredAt), digest: eventDigest}});
+          revision: event.revision, stage: event.stage, occurredAt: new Date(event.occurredAt), receivedAt: now, digest: eventDigest}});
+        remaining--;
         results.push({eventId: event.eventId, status: 'ACCEPTED', code: null});
       }
       return {results};

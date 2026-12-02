@@ -30,15 +30,17 @@ function fixture(options = {}) {
     event: async (_t, id) => rows.get(id), usage: async () => [...rows.values()].filter(r => ['Stored', 'Uploading', 'DeletePending'].includes(r.state)).reduce((a,r) => a+r.byteCount, 0),
     neighboring: async (_t, d, at, seconds) => [...rows.values()].find(r => r.deviceId === d && Math.abs(r.capturedAt-at)<seconds*1000),
     saveEvent: async (_t, r) => rows.set(r.eventId, r), state: async (_t, id, state) => {rows.get(id).state = state;},
+    bindStorage: async (_t, id, metadata) => {rows.get(id).metadata = metadata;},
     list: async (_t, school, term, classroom) => [...rows.values()].filter(r => r.schoolId === school && r.termId === term && r.classId === classroom && r.state === 'Stored' && r.expiresAt.getTime()>now)};
-  const store = {put: async (id, b) => files.set(id, b), read: async id => files.get(id), remove: async id => files.delete(id)};
-  const service = createNpepPhotoService(f.base, f.study, {repo, store, clock: () => now, encode: async bytes => ({bytes, width: 2, height: 2}), ...options});
+  const store = {prepare: async () => randomUUID(), discard: async () => {}, put: async (id, b) => files.set(id, b),
+    read: async id => files.get(id), remove: async id => files.delete(id), ...options.store};
+  const service = createNpepPhotoService(f.base, f.study, {repo, clock: () => now, encode: async bytes => ({bytes, width: 2, height: 2}), ...options, store});
   const body = {requestId: randomUUID(), version: f.version, context: f.context};
   const bytes = jpeg.encode({width: 2, height: 2, data: Buffer.alloc(16, 255)}, 60).data;
   const meta = lease => ({eventId: randomUUID(), leaseId: lease.leaseId, sessionId, version: f.version,
     capturedAt: new Date(now).toISOString(), schoolNow: '2026-10-11T20:00:00.000', reason: 'Noise', unit: 'Dbfs',
     level: -20, high: -30, continuousSeconds: 3, calibrationId: null, hash: photoHash(bytes), width: 2, height: 2, byteCount: bytes.length});
-  return {...f, repo, rows, files, leases, service, body, bytes, meta, auth: {id:f.device.id}, clock:()=>now, advance: ms => {now += ms;}};
+  return {...f, repo, rows, files, leases, store, service, body, bytes, meta, auth: {id:f.device.id}, clock:()=>now, advance: ms => {now += ms;}};
 }
 test('photo permission is separate and requires fresh actual scheduled sampling', async () => {
   const f=fixture(); const lease=await f.service.lease(f.auth,f.body);
@@ -158,7 +160,7 @@ test('actual loopback HTTP photo flow keeps private bytes, strict headers and cu
   const f=fixture(); f.base.preflightDevice=async auth=>{assert.equal(auth.id,f.device.id);};
   const app=express();app.use(createNpepPhotoRouter({base:f.base,study:f.study,rateLimits:false,
     authenticate:token=>{if(token!=='admin-token')throw Error();return f.claims;},
-    options:{repo:f.repo,store:{put:async(id,b)=>f.files.set(id,b),read:async id=>f.files.get(id),remove:async id=>f.files.delete(id)},
+    options:{repo:f.repo,store:f.store,
       clock:f.clock, encode:async bytes=>({bytes,width:2,height:2})}}));
   const server=app.listen(0,'127.0.0.1');t.after(()=>new Promise(resolve=>server.close(resolve)));await once(server,'listening');
   const origin='http://127.0.0.1:'+server.address().port;
@@ -188,10 +190,50 @@ test('cleanup retries failed file removal and keeps deletion tombstones', async 
   const tx={$queryRaw:async strings=>strings.join('').includes('advisory')?[{locked:true}]:[{eventId:id},{eventId:failed}],
     $executeRaw:async(strings,...values)=>{states.push({sql:strings.join(''),values});}};
   let removed=[];
-  await cleanupStudyPhotos({$transaction:async work=>work(tx)},{remove:async event=>{removed.push(event);if(event===failed)throw Error('simulated filesystem failure');}});
+  await cleanupStudyPhotos({$transaction:async work=>work(tx),$executeRaw:tx.$executeRaw},
+    {remove:async event=>{removed.push(event);if(event===failed)throw Error('simulated filesystem failure');}});
   assert.deepEqual(removed,[id,failed]);
   const final=states.filter(s=>s.sql.includes("SET state='Deleted'"));assert.equal(final.length,1);assert.equal(final[0].values[0],id);
   assert.ok(states.some(s=>s.sql.includes("interval '2 days'")));
+});
+test('a photo read rechecks role and deletion after the bytes are in memory', async () => {
+  const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+  const f = fixture({store:{read: async id => {
+    const bytes = f.files.get(id);
+    entered.resolve();
+    await resume.promise;
+    return bytes;
+  }}});
+  const lease = await f.service.lease(f.auth,f.body), meta = f.meta(lease);
+  await f.service.upload(f.auth,meta,f.bytes);
+  const pending = f.service.image(f.claims,'school',meta.eventId);
+  await entered.promise;
+  f.setRole('TEACHER');
+  resume.resolve();
+  await assert.rejects(pending,{code:'ADMIN_REQUIRED'});
+  f.setRole('ADMIN');
+  await f.service.remove(f.claims,'school',meta.eventId);
+  await assert.rejects(f.service.image(f.claims,'school',meta.eventId),{code:'NOT_FOUND'});
+});
+test('physical deletion fences a delayed upload and cleanup never recreates its directory', async () => {
+  const root = await mkdtemp(path.join(tmpdir(),'np-photo-fence-'));
+  const store = new NpepPhotoStore(root), entered = Promise.withResolvers(), resume = Promise.withResolvers();
+  const f = fixture({store:{
+    prepare: (...args) => store.prepare(...args), discard: (...args) => store.discard(...args),
+    put: async (...args) => {entered.resolve();await resume.promise;await store.put(...args);},
+    read: (...args) => store.read(...args),remove: (...args) => store.remove(...args),
+  }});
+  try {
+    const lease = await f.service.lease(f.auth,f.body), meta = f.meta(lease);
+    const pending = f.service.upload(f.auth,meta,f.bytes);
+    await entered.promise;
+    const key = f.rows.get(meta.eventId).metadata.storageKey;
+    await f.service.remove(f.claims,'school',meta.eventId);
+    resume.resolve();
+    await assert.rejects(pending,{code:'PHOTO_DELETED'});
+    await assert.rejects(store.read(meta.eventId,photoHash(f.bytes),key),{code:'ENOENT'});
+    assert.equal(f.rows.get(meta.eventId).state,'Deleted');
+  } finally {resume.resolve();await rm(root,{recursive:true,force:true});}
 });
 test('failed storage publication is not visible; retry publishes once; window boundary is excluded', async () => {
   const f=fixture(), lease=await f.service.lease(f.auth,f.body), meta=f.meta(lease);

@@ -20,7 +20,17 @@ function fixture() {
     npepNoiseScheduleDevice: {findUnique: async () => ({data: scheduled})},
   };
   const base = {withRuntimeDevice: (_a, f) => f(tx, d), withNoiseScreen: (_s, f) => f(tx, d), withRuntimeAdmin: (_c, _s, _d, f) => f(tx, d)};
-  const repo = {read: async () => structuredClone(data), save: async (_tx, _id, value) => { data = structuredClone(value); }};
+  const archived = new Map();
+  const repo = {
+    read: async () => structuredClone(data),
+    save: async (_tx, _id, value) => { data = structuredClone(value); },
+    studyReports: async (_tx, _id, ids) => ids.map(id => archived.get(id)).filter(Boolean),
+    recentStudyReports: async (_tx, _id, schoolId, classId) => [...archived.values()]
+      .filter(report => report.ownership.schoolId === schoolId && report.ownership.classId === classId),
+    saveStudyReports: async (_tx, _id, reports) => {
+      for (const report of reports) if (!archived.has(report.sessionId)) archived.set(report.sessionId, structuredClone(report));
+    },
+  };
   const service = createNpepNoiseService(base, repo);
   const status = {instanceId: randomUUID(), revision: 0, sessionId: null, state: 'Idle', deviceName: null, configured: true,
     startedAt: null, currentDbfs: null, quality: 'Waiting', summary: null, algorithm: 'pcm-energy-v1', uploadError: null};

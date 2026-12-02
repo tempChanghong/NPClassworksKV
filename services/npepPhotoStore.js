@@ -1,5 +1,5 @@
 import {Worker} from 'node:worker_threads';
-import {mkdir, writeFile, readFile, rename, unlink, lstat, realpath} from 'node:fs/promises';
+import {mkdir, writeFile, readFile, rename, unlink, lstat, realpath, readdir, rmdir} from 'node:fs/promises';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {fail, UUID} from '../domain/npep/wire.js';
@@ -44,28 +44,65 @@ export class NpepPhotoStore {
     if (normalizedRoot === publicRoot || normalizedRoot.startsWith(publicRoot + path.sep)) throw new Error('Photo storage must be private');
   }
   file(id) { if (!UUID.test(id || '')) fail(400, 'INVALID_REQUEST'); return path.join(this.root, id.slice(0, 2), id + '.jpg'); }
+  directory(id, key) {
+    if (!UUID.test(key || '')) fail(503, 'PHOTO_TEMPORARILY_UNAVAILABLE');
+    return this.file(id) + '.' + key;
+  }
   async checkDirectory(directory) {
     const actual = comparisonPath(await realpath(directory));
     const publicRoot = comparisonPath(await realpath(path.resolve('public')).catch(e => {if(e.code==='ENOENT')return path.resolve('public');throw e;}));
     if (actual === publicRoot || actual.startsWith(publicRoot + path.sep) || (await lstat(directory)).isSymbolicLink()) fail(503, 'PHOTO_STORAGE_NOT_PRIVATE');
   }
-  async put(id, bytes) {
+  async prepare(id) {
+    const key = randomUUID(), directory = this.directory(id, key), shard = path.dirname(directory);
+    await mkdir(shard, {recursive: true, mode: 0o700});
+    await this.checkDirectory(this.root);
+    await this.checkDirectory(shard);
+    await mkdir(directory, {mode: 0o700});
+    return key;
+  }
+  async put(id, bytes, key = null) {
     if (bytes.length > PHOTO_LIMITS.maxBytes) fail(400, 'INVALID_PHOTO');
-    const target = this.file(id); await mkdir(path.dirname(target), {recursive: true, mode: 0o700});
-    await this.checkDirectory(this.root); await this.checkDirectory(path.dirname(target));
-    const temp = target + '.' + randomUUID() + '.tmp';
+    const target = this.file(id), shard = path.dirname(target), directory = key ? this.directory(id, key) : shard;
+    if (!key) await mkdir(shard, {recursive: true, mode: 0o700});
+    await this.checkDirectory(this.root);
+    await this.checkDirectory(shard);
+    if (key) await this.checkDirectory(directory);
+    const temp = path.join(directory, path.basename(target) + '.' + randomUUID() + '.tmp');
+    // Keep the installed filename compatible with existing photos and servers.
+    // A late rename cannot publish after deletion removes its source directory.
     try { await writeFile(temp, bytes, {flag: 'wx', mode: 0o600}); await rename(temp, target); }
     finally { await unlink(temp).catch(e => { if (e.code !== 'ENOENT') throw e; }); }
   }
   async read(id, expectedHash) {
-    const filename = this.file(id), stat = await lstat(filename);
-    await this.checkDirectory(this.root); await this.checkDirectory(path.dirname(filename));
+    const filename = this.file(id), shard = path.dirname(filename);
+    const stat = await lstat(filename);
+    await this.checkDirectory(this.root);
+    await this.checkDirectory(shard);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > PHOTO_LIMITS.maxBytes) fail(404, 'PHOTO_UNAVAILABLE');
     const bytes = await readFile(filename);
     if (photoHash(bytes) !== expectedHash) fail(404, 'PHOTO_UNAVAILABLE');
     return bytes;
   }
-  async remove(id) {
+  async discard(id, key) {
+    const directory = this.directory(id, key);
+    try {
+      await this.checkDirectory(this.root);
+      await this.checkDirectory(path.dirname(directory));
+      await this.checkDirectory(directory);
+      const prefix = id + '.jpg.';
+      for (const name of await readdir(directory)) {
+        if (!name.startsWith(prefix) || !name.endsWith('.tmp') || !UUID.test(name.slice(prefix.length, -4)))
+          fail(503, 'PHOTO_STORAGE_NOT_PRIVATE');
+        await unlink(path.join(directory, name)).catch(e => { if (e.code !== 'ENOENT') throw e; });
+      }
+      // Writers never create a missing admitted directory. Successful removal
+      // therefore fences even a delayed writer on another process.
+      await rmdir(directory);
+    } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  }
+  async remove(id, key = null) {
+    if (key) await this.discard(id, key);
     const file=this.file(id);
     try { await this.checkDirectory(this.root); await this.checkDirectory(path.dirname(file)); await unlink(file); }
     catch (e) { if (e.code !== 'ENOENT') throw e; }
