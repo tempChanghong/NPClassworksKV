@@ -902,6 +902,7 @@ model ClassroomScreenBinding {
   createdBy              Account                      @relation("ClassroomScreenCreator", fields: [createdByAccountId], references: [id], onDelete: Restrict)
   latestPublications     Publication[]
   publicationRevisions   PublicationRevision[]
+  publicationRejections  ClassroomScreenPublicationRejection[]
   notificationDeliveries NotificationScreenDelivery[]
   attendanceDaysUpdated  ClassAttendanceDay[]         @relation("ClassAttendanceScreenUpdater")
   auditLogs              AuditLog[]                    @relation("AuditLogScreenActor")
@@ -911,6 +912,23 @@ model ClassroomScreenBinding {
   @@unique([schoolId, loginCode])
   @@index([administrativeClassId, isActive])
   @@index([createdByAccountId])
+}
+
+/// 能按原编号查回的作业重复拒绝，不存储作业原文。
+model ClassroomScreenPublicationRejection {
+  screenBindingId       String   @db.VarChar(191)
+  clientRequestId       String   @db.VarChar(100)
+  requestHash           String   @db.VarChar(64)
+  schoolId              String   @db.VarChar(191)
+  termId                String   @db.VarChar(191)
+  administrativeClassId String   @db.VarChar(191)
+  subjectId             String   @db.VarChar(191)
+  targetWorkspaceId     String   @db.VarChar(191)
+  boardDate             DateTime @db.Date
+
+  screenBinding ClassroomScreenBinding @relation(fields: [screenBindingId], references: [id], onDelete: Cascade)
+
+  @@id([screenBindingId, clientRequestId], map: "ClassroomScreenPublicationRejection_pkey")
 }
 
 // NPEP authorization is deliberately separate from school business export and

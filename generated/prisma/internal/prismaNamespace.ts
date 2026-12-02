@@ -433,6 +433,7 @@ export const ModelName = {
   Publication: 'Publication',
   PublicationTarget: 'PublicationTarget',
   ClassroomScreenBinding: 'ClassroomScreenBinding',
+  ClassroomScreenPublicationRejection: 'ClassroomScreenPublicationRejection',
   NpepNoiseDevice: 'NpepNoiseDevice',
   NpepNoiseScheduleDevice: 'NpepNoiseScheduleDevice',
   NpepExamPlanDevice: 'NpepExamPlanDevice',
@@ -493,7 +494,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "account" | "accountPreference" | "accountSession" | "appInstall" | "autoAuth" | "device" | "kVStore" | "school" | "npepWebsitePolicyState" | "npepClassroomActionState" | "schoolProfileReceipt" | "schoolStaffPolicyReceipt" | "classSubjectRuleReceipt" | "schoolHomeworkSettingsReceipt" | "instanceSetup" | "instanceSchoolTransfer" | "schoolMember" | "schoolManagementAuthority" | "schoolManagementLogin" | "schoolManagementAccountReceipt" | "academicTerm" | "administrativeClassCreation" | "administrativeClassBatchCreation" | "currentGradeCreation" | "schoolTeacherAccountReceipt" | "termPreparationReceipt" | "termDetailsReceipt" | "termActivationReceipt" | "gradeTeachingPlanReceipt" | "staffConfigurationReceipt" | "schoolTeacherAllocationReceipt" | "schoolOrganizationImportReceipt" | "termScreenPlacement" | "schoolTermActivation" | "currentCourseGroupReceipt" | "grade" | "schoolSubjectCreation" | "subject" | "workspace" | "workspaceSourceClass" | "administrativeClassSubject" | "workspaceMember" | "teachingAssignment" | "gradeLeadership" | "administrativeClassLeadership" | "workspaceMemberInvite" | "publication" | "publicationTarget" | "classroomScreenBinding" | "npepNoiseDevice" | "npepNoiseScheduleDevice" | "npepExamPlanDevice" | "npepExamPlan" | "npepRuntimePolicy" | "npepRuntimeOperation" | "npepDeployment" | "npepPairing" | "npepScreenPairingTicket" | "npepDevice" | "npepManagedUninstallGrant" | "npepStudyDevice" | "npepFieldActionReceipt" | "npepSessionReceipt" | "npepAudit" | "npepNoiseSchedulePolicy" | "npepNoiseScheduleRequest" | "npepNoiseDisplaySetting" | "npepNoiseDisplayReturn" | "npepNoiseDisplaySettingRequest" | "npepNoiseDisplayPresence" | "npepNoiseManagementDevice" | "npepStudySetting" | "npepStudySettingRequest" | "npepRateLimit" | "auditLog" | "classroomScreenCommand" | "classroomScreenManagementReceipt" | "notificationScreenDelivery" | "administrativeClassStudent" | "classAttendanceDay" | "publicationRevision" | "npepNotificationSnapshot" | "npepNotificationExposure" | "npepNotificationReceipt" | "npepSeatingVersion" | "npepSeatingReceipt" | "npepStudyExitEvent" | "npepPhotoLease" | "npepStudyPhoto" | "npepClassManagement" | "npepManagementRequest" | "npepEquipmentPolicy" | "npepSoftwareUpdate" | "npepEquipmentInventory"
+    modelProps: "account" | "accountPreference" | "accountSession" | "appInstall" | "autoAuth" | "device" | "kVStore" | "school" | "npepWebsitePolicyState" | "npepClassroomActionState" | "schoolProfileReceipt" | "schoolStaffPolicyReceipt" | "classSubjectRuleReceipt" | "schoolHomeworkSettingsReceipt" | "instanceSetup" | "instanceSchoolTransfer" | "schoolMember" | "schoolManagementAuthority" | "schoolManagementLogin" | "schoolManagementAccountReceipt" | "academicTerm" | "administrativeClassCreation" | "administrativeClassBatchCreation" | "currentGradeCreation" | "schoolTeacherAccountReceipt" | "termPreparationReceipt" | "termDetailsReceipt" | "termActivationReceipt" | "gradeTeachingPlanReceipt" | "staffConfigurationReceipt" | "schoolTeacherAllocationReceipt" | "schoolOrganizationImportReceipt" | "termScreenPlacement" | "schoolTermActivation" | "currentCourseGroupReceipt" | "grade" | "schoolSubjectCreation" | "subject" | "workspace" | "workspaceSourceClass" | "administrativeClassSubject" | "workspaceMember" | "teachingAssignment" | "gradeLeadership" | "administrativeClassLeadership" | "workspaceMemberInvite" | "publication" | "publicationTarget" | "classroomScreenBinding" | "classroomScreenPublicationRejection" | "npepNoiseDevice" | "npepNoiseScheduleDevice" | "npepExamPlanDevice" | "npepExamPlan" | "npepRuntimePolicy" | "npepRuntimeOperation" | "npepDeployment" | "npepPairing" | "npepScreenPairingTicket" | "npepDevice" | "npepManagedUninstallGrant" | "npepStudyDevice" | "npepFieldActionReceipt" | "npepSessionReceipt" | "npepAudit" | "npepNoiseSchedulePolicy" | "npepNoiseScheduleRequest" | "npepNoiseDisplaySetting" | "npepNoiseDisplayReturn" | "npepNoiseDisplaySettingRequest" | "npepNoiseDisplayPresence" | "npepNoiseManagementDevice" | "npepStudySetting" | "npepStudySettingRequest" | "npepRateLimit" | "auditLog" | "classroomScreenCommand" | "classroomScreenManagementReceipt" | "notificationScreenDelivery" | "administrativeClassStudent" | "classAttendanceDay" | "publicationRevision" | "npepNotificationSnapshot" | "npepNotificationExposure" | "npepNotificationReceipt" | "npepSeatingVersion" | "npepSeatingReceipt" | "npepStudyExitEvent" | "npepPhotoLease" | "npepStudyPhoto" | "npepClassManagement" | "npepManagementRequest" | "npepEquipmentPolicy" | "npepSoftwareUpdate" | "npepEquipmentInventory"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -4120,6 +4121,80 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         count: {
           args: Prisma.ClassroomScreenBindingCountArgs<ExtArgs>
           result: runtime.Types.Utils.Optional<Prisma.ClassroomScreenBindingCountAggregateOutputType> | number
+        }
+      }
+    }
+    ClassroomScreenPublicationRejection: {
+      payload: Prisma.$ClassroomScreenPublicationRejectionPayload<ExtArgs>
+      fields: Prisma.ClassroomScreenPublicationRejectionFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.ClassroomScreenPublicationRejectionFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassroomScreenPublicationRejectionPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.ClassroomScreenPublicationRejectionFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassroomScreenPublicationRejectionPayload>
+        }
+        findFirst: {
+          args: Prisma.ClassroomScreenPublicationRejectionFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassroomScreenPublicationRejectionPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.ClassroomScreenPublicationRejectionFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassroomScreenPublicationRejectionPayload>
+        }
+        findMany: {
+          args: Prisma.ClassroomScreenPublicationRejectionFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassroomScreenPublicationRejectionPayload>[]
+        }
+        create: {
+          args: Prisma.ClassroomScreenPublicationRejectionCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassroomScreenPublicationRejectionPayload>
+        }
+        createMany: {
+          args: Prisma.ClassroomScreenPublicationRejectionCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.ClassroomScreenPublicationRejectionCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassroomScreenPublicationRejectionPayload>[]
+        }
+        delete: {
+          args: Prisma.ClassroomScreenPublicationRejectionDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassroomScreenPublicationRejectionPayload>
+        }
+        update: {
+          args: Prisma.ClassroomScreenPublicationRejectionUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassroomScreenPublicationRejectionPayload>
+        }
+        deleteMany: {
+          args: Prisma.ClassroomScreenPublicationRejectionDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.ClassroomScreenPublicationRejectionUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.ClassroomScreenPublicationRejectionUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassroomScreenPublicationRejectionPayload>[]
+        }
+        upsert: {
+          args: Prisma.ClassroomScreenPublicationRejectionUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$ClassroomScreenPublicationRejectionPayload>
+        }
+        aggregate: {
+          args: Prisma.ClassroomScreenPublicationRejectionAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateClassroomScreenPublicationRejection>
+        }
+        groupBy: {
+          args: Prisma.ClassroomScreenPublicationRejectionGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.ClassroomScreenPublicationRejectionGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.ClassroomScreenPublicationRejectionCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.ClassroomScreenPublicationRejectionCountAggregateOutputType> | number
         }
       }
     }
@@ -8152,6 +8227,21 @@ export const ClassroomScreenBindingScalarFieldEnum = {
 export type ClassroomScreenBindingScalarFieldEnum = (typeof ClassroomScreenBindingScalarFieldEnum)[keyof typeof ClassroomScreenBindingScalarFieldEnum]
 
 
+export const ClassroomScreenPublicationRejectionScalarFieldEnum = {
+  screenBindingId: 'screenBindingId',
+  clientRequestId: 'clientRequestId',
+  requestHash: 'requestHash',
+  schoolId: 'schoolId',
+  termId: 'termId',
+  administrativeClassId: 'administrativeClassId',
+  subjectId: 'subjectId',
+  targetWorkspaceId: 'targetWorkspaceId',
+  boardDate: 'boardDate'
+} as const
+
+export type ClassroomScreenPublicationRejectionScalarFieldEnum = (typeof ClassroomScreenPublicationRejectionScalarFieldEnum)[keyof typeof ClassroomScreenPublicationRejectionScalarFieldEnum]
+
+
 export const NpepNoiseDeviceScalarFieldEnum = {
   deviceId: 'deviceId',
   data: 'data'
@@ -9273,6 +9363,7 @@ export type GlobalOmitConfig = {
   publication?: Prisma.PublicationOmit
   publicationTarget?: Prisma.PublicationTargetOmit
   classroomScreenBinding?: Prisma.ClassroomScreenBindingOmit
+  classroomScreenPublicationRejection?: Prisma.ClassroomScreenPublicationRejectionOmit
   npepNoiseDevice?: Prisma.NpepNoiseDeviceOmit
   npepNoiseScheduleDevice?: Prisma.NpepNoiseScheduleDeviceOmit
   npepExamPlanDevice?: Prisma.NpepExamPlanDeviceOmit

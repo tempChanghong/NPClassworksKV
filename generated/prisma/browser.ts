@@ -267,6 +267,11 @@ export type PublicationTarget = Prisma.PublicationTargetModel
  */
 export type ClassroomScreenBinding = Prisma.ClassroomScreenBindingModel
 /**
+ * Model ClassroomScreenPublicationRejection
+ * 能按原编号查回的作业重复拒绝，不存储作业原文。
+ */
+export type ClassroomScreenPublicationRejection = Prisma.ClassroomScreenPublicationRejectionModel
+/**
  * Model NpepNoiseDevice
  * 
  */

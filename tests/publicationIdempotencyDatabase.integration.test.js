@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
-import {randomUUID} from "node:crypto";
+import {createHash, randomUUID} from "node:crypto";
+import {once} from "node:events";
 import test from "node:test";
+
+import express from "express";
 
 test("screen creation is idempotent across concurrent requests and later retries", {
     skip: process.env.RUN_DATABASE_TESTS !== "true",
@@ -8,6 +11,8 @@ test("screen creation is idempotent across concurrent requests and later retries
     const {prisma} = await import("../utils/prisma.js");
     const {createScreenPublication, getScreenPublicationReceipt} = await import("../services/publicationService.js");
     const suffix = randomUUID();
+    const tokenHash = (token) => createHash("sha256").update(token).digest("hex");
+    const foreignToken = randomUUID();
     let school;
     let account;
     try {
@@ -23,7 +28,7 @@ test("screen creation is idempotent across concurrent requests and later retries
         }});
         const screen = await prisma.classroomScreenBinding.create({data: {
             schoolId: school.id, administrativeClassId: workspace.id,
-            name: "测试大屏", tokenHash: suffix.replaceAll("-", "").padEnd(64, "0"), createdByAccountId: account.id,
+            name: "测试大屏", tokenHash: tokenHash(suffix), createdByAccountId: account.id, lastUsedAt: new Date(),
         }});
         const screenBinding = {...screen, administrativeClass: {...workspace, subjectRules: [
             {subjectId: subject.id, deliveryMode: "ADMIN_CLASS"},
@@ -60,7 +65,7 @@ test("screen creation is idempotent across concurrent requests and later retries
         assert.deepEqual(await lookup(), receipt);
 
         const secondScreen = await prisma.classroomScreenBinding.create({data: {
-            schoolId: school.id, administrativeClassId: workspace.id, name: "另一大屏", tokenHash: "b".repeat(64), createdByAccountId: account.id,
+            schoolId: school.id, administrativeClassId: workspace.id, name: "另一大屏", tokenHash: tokenHash(foreignToken), createdByAccountId: account.id,
         }});
         const secondBinding = {...secondScreen, administrativeClass: screenBinding.administrativeClass};
         await assert.rejects(lookup(secondBinding), {code: "SCREEN_PUBLICATION_RECEIPT_NOT_FOUND"});
@@ -81,8 +86,88 @@ test("screen creation is idempotent across concurrent requests and later retries
         // A failed transaction does not reserve the key: explicit duplicate confirmation can retry it.
         const retryInput = {...input, clientRequestId: randomUUID(), allowDuplicate: false};
         await assert.rejects(createScreenPublication({screenBinding, input: retryInput}), {code: "DUPLICATE_ASSIGNMENT_SUSPECTED"});
+        await assert.rejects(lookup(screenBinding, retryInput.clientRequestId), {code: "SCREEN_PUBLICATION_RECEIPT_NOT_FOUND"});
         const confirmed = await createScreenPublication({screenBinding, input: {...retryInput, allowDuplicate: true}});
         assert.ok(confirmed.id);
+
+        // Hold an older request outside KV until the retry commits its terminal refusal and the competing work disappears.
+        const {default: router} = await import("../routes/v2/classroom-screens.js");
+        const {default: errorHandler} = await import("../middleware/errorHandler.js");
+        const app = express();
+        app.use(express.json(), router, errorHandler);
+        const server = app.listen(0, "127.0.0.1");
+        await once(server, "listening");
+        const base = `http://127.0.0.1:${server.address().port}`;
+        const http = async (path, options = {}) => {
+            const {body, terminal = false, token = suffix} = options;
+            const response = await fetch(base + path, {
+                method: body ? "POST" : "GET",
+                headers: {"X-Classworks-Screen-Token": token,
+                    ...(body ? {"Content-Type": "application/json"} : {}),
+                    ...(terminal ? {"X-Classworks-Publication-Terminality": "1"} : {})},
+                body: body ? JSON.stringify(body) : undefined,
+            });
+            return {status: response.status, cache: response.headers.get("cache-control"), ...(await response.json())};
+        };
+        const raceInput = {...input, clientRequestId: randomUUID(), boardDate: "2099-01-02", allowDuplicate: false,
+            contentJson: {optionalContent: "选做第 8 题"}};
+        const receiptPath = `/publication-requests/${raceInput.clientRequestId}`;
+        const post = (body, terminal = true) => http("/publications", {body, terminal});
+        let releaseFirst;
+        const waiting = new Promise(resolve => { releaseFirst = resolve; });
+        const delayedOriginal = waiting.then(() => post(raceInput));
+        try {
+            assert.equal((await http(receiptPath)).status, 404);
+            const competing = await post({...raceInput, clientRequestId: randomUUID()});
+            assert.equal(competing.status, 201);
+            const terminal = await post(raceInput);
+            assert.equal(terminal.status, 409);
+            assert.equal(terminal.code, "SCREEN_PUBLICATION_DUPLICATE_FINAL");
+            const terminalReceipt = await http(receiptPath);
+            assert.equal(terminalReceipt.status, 200);
+            assert.equal(terminalReceipt.cache, "no-store");
+            assert.deepEqual(terminalReceipt.data, {clientRequestId: raceInput.clientRequestId,
+                bindingId: screen.id, schoolId: school.id, termId: term.id, administrativeClassId: workspace.id,
+                boardDate: raceInput.boardDate, subjectId: subject.id, targetWorkspaceId: workspace.id,
+                rejectionCode: "DUPLICATE_ASSIGNMENT_SUSPECTED"});
+            const session = await http("/session");
+            assert.equal(session.data.publicationReceiptLookup, true);
+            assert.equal(session.data.publicationTerminalRejection, true);
+            assert.equal((await http(receiptPath, {token: foreignToken})).status, 404);
+            assert.equal((await post({...raceInput, contentJson: {optionalContent: "选做第 9 题"}})).code,
+                "PUBLICATION_REQUEST_CONFLICT");
+
+            await prisma.publication.update({where: {id: competing.data.id}, data: {status: "WITHDRAWN"}});
+            releaseFirst();
+            assert.equal((await delayedOriginal).code, "SCREEN_PUBLICATION_DUPLICATE_FINAL");
+            assert.equal((await post({...raceInput, allowDuplicate: true}, false)).code, "SCREEN_PUBLICATION_DUPLICATE_FINAL");
+            assert.deepEqual(await http(receiptPath), terminalReceipt);
+            // An older KV writer can miss the receipt lookup during a rolling restart.
+            await assert.rejects(prisma.$executeRaw`INSERT INTO "Publication" (id, "creationScreenBindingId", "creationRequestId",
+                type, content) VALUES (${randomUUID()}, ${screen.id}, ${raceInput.clientRequestId}, 'ASSIGNMENT', ${raceInput.content})`,
+            {code: "P2010", message: /Code: `23514`\. Message: `Classroom publication request already refused`/});
+            assert.equal(await prisma.publication.count({where: {creationScreenBindingId: screen.id,
+                creationRequestId: raceInput.clientRequestId}}), 0);
+
+            // Intentional new work remains possible under a fresh ID and the response is still the accepted contract.
+            const newInput = {...raceInput, clientRequestId: randomUUID()};
+            const accepted = await post(newInput);
+            assert.equal(accepted.status, 201);
+            assert.equal((await http(`/publication-requests/${newInput.clientRequestId}`)).data.publicationId, accepted.data.id);
+            const subjectRule = {administrativeClassId_subjectId: {administrativeClassId: workspace.id, subjectId: subject.id}};
+            await prisma.administrativeClassSubject.update({where: subjectRule, data: {deliveryMode: "COURSE_GROUP"}});
+            assert.equal((await http(receiptPath)).status, 404);
+            await prisma.administrativeClassSubject.update({where: subjectRule, data: {deliveryMode: "ADMIN_CLASS"}});
+            await prisma.classroomScreenBinding.update({where: {id: screen.id}, data: {administrativeClassId: roomTwo.id}});
+            assert.equal((await http(receiptPath)).status, 404);
+            await prisma.classroomScreenBinding.update({where: {id: screen.id},
+                data: {administrativeClassId: workspace.id, isActive: false}});
+            assert.equal((await http(receiptPath)).status, 401);
+        } finally {
+            releaseFirst();
+            await delayedOriginal.catch(() => {});
+            await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+        }
     } finally {
         if (school) {
             const subjects = await prisma.subject.findMany({where: {schoolId: school.id}, select: {id: true}});
