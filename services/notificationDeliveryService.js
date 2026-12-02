@@ -4,6 +4,7 @@ import {assertCanReadPublication} from "./publicationAuthorizationService.js";
 import {publicationInclude} from "./publicationService.js";
 import {resolveClassroomScreenWorkspaces} from "./classroomScreenService.js";
 import {normalizeNotificationDeliveryItems} from "../domain/notificationDelivery.js";
+import {nativeNoticeDelivery} from "../domain/publication.js";
 
 function deliveryError(message, code, statusCode = 400) {
     return authorizationError(message, code, statusCode);
@@ -99,9 +100,11 @@ export async function listNotificationScreenDeliveries({accountId, publicationId
     const stages = await prisma.npepNotificationReceipt.groupBy({by: ['deviceId', 'stage'],
         where: {publicationId, revision: publication.revision, deviceId: {in: npepDevices.map(device => device.id)}},
         _min: {receivedAt: true}});
+    const compatibility = nativeNoticeDelivery(publication);
     return {
         publicationId,
         revision: publication.revision,
+        ...(compatibility ? {nativeNoticeDelivery: compatibility} : {}),
         npepDevices: npepDevices.map(device => ({deviceId: device.id, name: device.deviceName, state: device.state,
             lastSeenAt: device.lastSeenAt, className: bindings.find(binding => binding.id === device.screenBindingId)?.administrativeClass.name || '',
             receivedAt: stages.find(row => row.deviceId === device.id && row.stage === 'RECEIVED')?._min.receivedAt || null,

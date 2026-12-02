@@ -494,7 +494,7 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
         (req.query.cursor !== undefined && (typeof req.query.cursor !== 'string' || !notificationCursor.test(req.query.cursor)))) fail(400, 'INVALID_REQUEST');
     await deviceRate(auth, req.query.cursor ? 'notification-pages' : 'notifications', req.query.cursor ? 180 : 12, 60);
     await service.me(auth);
-    return notifications.snapshot(auth, req.query.cursor);
+    return notifications.snapshot(auth, req.query.cursor, () => { req.npepLegacyNoticeOmitted = true; });
   }));
   router.post('/device/notification-receipts', send(async req => {
     if (!validateNotification('receiptRequest', req.body)) fail(400, 'INVALID_REQUEST');

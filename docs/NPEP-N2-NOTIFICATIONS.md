@@ -11,11 +11,11 @@ N1 的设备注册、配对、状态及 `device.status` 能力保持 0.1。不�
 
 完整数据结构见 `domain/npep/notifications.schema.json`。外层保留 `protocolVersion/requestId/serverTime/data`，错误使用原错误 envelope。GET 必须携带 UUID v4 `X-Request-Id`；POST 使用 body.requestId。
 
-正文长度额外按 **UTF-16 code units** 检查，与 JS `.length` / .NET `string.Length` 一致：title≤160、content≤8000、source≤120。JSON Schema 的 maxLength 仅为基础约束，不替代此限制。超长标题或正文拒绝整个快照，不截断正文；source 展示名可安全缩短且不切开代理对。
+标题与正文按 **UTF-16 code units** 校验，与 JS `.length` / .NET `string.Length` 一致。title≤160、content≤8000、source≤120。JSON Schema 的 maxLength 仅为基础约束。旧版本保存的超长通知保留完整原文，暂不进入原生设备快照，也不为该版本写入新的投递证据。其余合规通知正常投递。作者可在网页编辑并缩短通知，以新修订恢复大屏投递。source 展示名可安全缩短且不切开代理对。
 
 ## 快照边界
 
-每页 20 条，每设备一个物化快照，有效期 120 秒。最多 500 条且完整 items JSON 不超过 2 MiB；超限返回 503 `SNAPSHOT_LIMIT_EXCEEDED`，不得当作空收件箱。
+每页 20 条，每设备一个物化快照，有效期 120 秒。按合规通知计算最多 500 条且完整 items JSON 不超过 2 MiB。服务端另限制每轮核对 1,000 条候选。任一总量超限均返回 503 `SNAPSHOT_LIMIT_EXCEEDED`，客户端应保留上次完成的收件箱。
 
 每页重新核验外部门闩、数据库实例、凭据状态、绑定修订、班级与学期。仅包含已发布、已到发布时间、尚未到期且属于设备空间的 NOTICE。继续分页时当前可见集合或内容改变返回 409 `SNAPSHOT_INVALIDATED`；快照被另一个首请求替换、失效或过期返回 410 `SNAPSHOT_EXPIRED`。客户端应丢弃未完成轮次并重新读取，只有完整成功后才替换收件箱。
 

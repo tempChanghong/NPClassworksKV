@@ -1,5 +1,6 @@
 import {validatePreparation} from "./homeworkPreparation.js";
 import {validateSubmission, withoutCorrection} from "./homeworkInstructions.js";
+import {nativeNoticeLimitViolations, NOTICE_CONTENT_LIMIT, NOTICE_TITLE_LIMIT} from "./npep/notificationLimits.js";
 import {
     SUBJECT_DELIVERY_MODES,
     WORKSPACE_TYPES,
@@ -80,6 +81,19 @@ function workspaceSchoolId(workspace) {
     return workspace.schoolId || workspace.term?.schoolId || workspace.term?.school?.id;
 }
 
+function targetsNativeNotice(workspace) {
+    return workspace.type === WORKSPACE_TYPES.ADMIN_CLASS || workspace.type === WORKSPACE_TYPES.COURSE_GROUP;
+}
+
+export function nativeNoticeDelivery(publication) {
+    if (publication.type !== PUBLICATION_TYPES.NOTICE || !EDITABLE_STATUSES.has(publication.status) ||
+        !publication.targets?.some(({workspace}) => workspace && targetsNativeNotice(workspace))) return null;
+    const limits = nativeNoticeLimitViolations(publication.title, publication.content);
+    return limits.title || limits.content
+        ? {status: "UNAVAILABLE", reason: "NOTICE_ITEM_LIMIT_EXCEEDED", titleLimit: NOTICE_TITLE_LIMIT, contentLimit: NOTICE_CONTENT_LIMIT}
+        : null;
+}
+
 /**
  * Validate one create/update snapshot after target workspaces have been loaded.
  * The function is database-free so the routing rules remain directly testable.
@@ -121,8 +135,17 @@ export function validatePublicationSnapshot({input, workspaces}) {
     if (status === PUBLICATION_STATUSES.PUBLISHED && !content && !title) {
         errors.push({path: "content", code: "PUBLICATION_CONTENT_REQUIRED", message: "正式发布时标题和正文不能同时为空"});
     }
-    if (title && title.length > 191) {
+    const nativeLimits = type === PUBLICATION_TYPES.NOTICE && status === PUBLICATION_STATUSES.PUBLISHED &&
+        workspaces.some(targetsNativeNotice) ? nativeNoticeLimitViolations(title, content) : null;
+    if (nativeLimits?.title) {
+        errors.push({path: "title", code: "NATIVE_NOTICE_TITLE_TOO_LONG",
+            message: `大屏通知标题最多 ${NOTICE_TITLE_LIMIT} 个字符，部分表情按 2 个字符计。`});
+    } else if (title && title.length > 191) {
         errors.push({path: "title", code: "PUBLICATION_TITLE_TOO_LONG", message: "标题不能超过191个字符"});
+    }
+    if (nativeLimits?.content) {
+        errors.push({path: "content", code: "NATIVE_NOTICE_CONTENT_TOO_LONG",
+            message: `大屏通知正文最多 ${NOTICE_CONTENT_LIMIT} 个字符，部分表情按 2 个字符计。`});
     }
 
     if (type === PUBLICATION_TYPES.ASSIGNMENT && !subjectId) {

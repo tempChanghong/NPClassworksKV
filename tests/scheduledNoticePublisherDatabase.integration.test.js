@@ -86,6 +86,99 @@ test("scheduled notice publisher follows successful pre-release saves in Postgre
         assert.equal(clone.priority, "MINOR");
         assert.equal(clone.contentJson.popupEnabled, false);
     });
+    await t.test("teacher HTTP preserves the original of a legacy native notice and validates every route back to publication", async t => {
+        const [{default: express}, {default: publicationsRouter}, {default: errorHandler}, {generateTokenPair}] = await Promise.all([
+            import("express"), import("../routes/v2/publications.js"), import("../middleware/errorHandler.js"), import("../utils/tokenManager.js"),
+        ]);
+        const token = (await generateTokenPair(a)).accessToken;
+        const app = express();
+        app.use(express.json());
+        app.use("/api/v2/publications", publicationsRouter);
+        app.use(errorHandler);
+        const server = await new Promise(resolve => {
+            const listener = app.listen(0, "127.0.0.1", () => resolve(listener));
+        });
+        t.after(async () => {
+            server.closeAllConnections();
+            await new Promise(resolve => server.close(resolve));
+        });
+        const origin = `http://127.0.0.1:${server.address().port}/api/v2/publications`;
+        async function call(path, {method = "GET", body, revision, authenticated = true} = {}) {
+            const response = await fetch(origin + path, {
+                method, signal: AbortSignal.timeout(5000), body: body === undefined ? undefined : JSON.stringify(body),
+                headers: {
+                    "Content-Type": "application/json",
+                    ...(authenticated ? {Authorization: `Bearer ${token}`} : {}),
+                    ...(revision === undefined ? {} : {"If-Match": `"${revision}"`}),
+                },
+            });
+            return {status: response.status, body: await response.json()};
+        }
+        const long = {title: "校".repeat(159) + "🎒", content: "课".repeat(7999) + "🎒"};
+        const available = {title: "校".repeat(158) + "🎒", content: "课".repeat(7998) + "🎒"};
+        const notice = {type: "NOTICE", status: "PUBLISHED", targetWorkspaceIds: [workspace.id]};
+        const compatibility = {status: "UNAVAILABLE", reason: "NOTICE_ITEM_LIMIT_EXCEEDED", titleLimit: 160, contentLimit: 8000};
+        function rejectsLength(response) {
+            assert.equal(response.status, 422);
+            assert.equal(response.body.code, "PUBLICATION_VALIDATION_FAILED");
+            assert.deepEqual(response.body.details.errors.map(({path, code}) => [path, code]), [
+                ["title", "NATIVE_NOTICE_TITLE_TOO_LONG"], ["content", "NATIVE_NOTICE_CONTENT_TOO_LONG"],
+            ]);
+        }
+
+        rejectsLength(await call("", {method: "POST", body: {...notice, ...long}}));
+        rejectsLength(await call("", {method: "POST", body: {...notice, ...long, publishAt: future()}}));
+        const draftResponse = await call("", {method: "POST", body: {...notice, ...long, status: "DRAFT"}});
+        assert.equal(draftResponse.status, 201);
+        const draft = draftResponse.body.data;
+        publicationIds.push(draft.id);
+        assert.equal(draft.content, long.content);
+        assert.deepEqual(draft.nativeNoticeDelivery, compatibility);
+        rejectsLength(await call("/" + draft.id, {method: "PATCH", body: {status: "PUBLISHED"}, revision: draft.revision}));
+        assert.equal((await prisma.publication.findUnique({where: {id: draft.id}})).revision, 1);
+
+        const legacy = await create({publishAt: new Date(Date.now() - 1000)});
+        const originalRevision = await prisma.publicationRevision.findUnique({
+            where: {publicationId_revision: {publicationId: legacy.id, revision: 1}},
+        });
+        await prisma.$transaction([
+            prisma.publication.update({where: {id: legacy.id}, data: long}),
+            prisma.publicationRevision.update({
+                where: {publicationId_revision: {publicationId: legacy.id, revision: 1}},
+                data: {snapshot: {...originalRevision.snapshot, ...long}},
+            }),
+        ]);
+        const list = await call(`?type=NOTICE&workspaceId=${encodeURIComponent(workspace.id)}`);
+        assert.equal(list.status, 200);
+        assert.deepEqual(list.body.data.items.find(item => item.id === legacy.id).nativeNoticeDelivery, compatibility);
+        const detail = await call("/" + legacy.id);
+        assert.equal(detail.body.data.content, long.content);
+        assert.deepEqual(detail.body.data.nativeNoticeDelivery, compatibility);
+        const delivery = await call(`/${legacy.id}/screen-deliveries`);
+        assert.equal(delivery.status, 200);
+        assert.deepEqual(delivery.body.data.nativeNoticeDelivery, compatibility);
+        const webFeed = await call(`/feed?workspaceId=${encodeURIComponent(workspace.id)}`, {authenticated: false});
+        const webNotice = webFeed.body.data.items.find(item => item.id === legacy.id);
+        assert.equal(webNotice.content, long.content);
+        assert.equal(webNotice.nativeNoticeDelivery, undefined);
+
+        const shortened = await call("/" + legacy.id, {method: "PATCH", revision: 1, body: available});
+        assert.equal(shortened.status, 200);
+        assert.equal(shortened.body.data.id, legacy.id);
+        assert.equal(shortened.body.data.revision, 2);
+        assert.equal(shortened.body.data.nativeNoticeDelivery, undefined);
+        rejectsLength(await call(`/${legacy.id}/restore`, {method: "POST", revision: 2, body: {sourceRevision: 1}}));
+        const stored = await prisma.publication.findUnique({where: {id: legacy.id}, include: {revisions: true}});
+        assert.equal(stored.revision, 2);
+        assert.equal(stored.revisions.find(history => history.revision === 1).snapshot.content, long.content);
+
+        const toWithdraw = await create({publishAt: new Date(Date.now() - 1000)});
+        await prisma.publication.update({where: {id: toWithdraw.id}, data: long});
+        const withdrawn = await call(`/${toWithdraw.id}/withdraw`, {method: "POST", revision: 1});
+        assert.equal(withdrawn.status, 200);
+        assert.equal(withdrawn.body.data.status, "WITHDRAWN");
+        assert.equal(withdrawn.body.data.nativeNoticeDelivery, undefined);
+    });
     await t.test("copying an expired notice starts a fresh lifetime and preserves explicit expiry overrides", async () => {
         const now = Date.now();
         const original = await create({publishAt: new Date(now - 2 * 86400000), expiresAt: new Date(now - 86400000),
