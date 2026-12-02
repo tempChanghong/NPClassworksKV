@@ -103,6 +103,35 @@ export function createReplacementReview({transaction, schoolLock, administrator,
       if (!pair) fail(404, 'NOT_FOUND');
       return detail(pair);
     }),
+    replacementReceipt: (claims, schoolId, bindingId, id, requestId) => transaction(async (tx, config) => {
+      await schoolLock(tx, schoolId);
+      await administrator(tx, claims, schoolId);
+      const [screen, pair] = await Promise.all([
+        tx.classroomScreenBinding.findUnique({where: {id: bindingId}, select: {schoolId: true}}),
+        tx.npepPairing.findFirst({where: {id, schoolId, screenBindingId: bindingId, approvalSource: source, ...config}}),
+      ]);
+      if (screen?.schoolId !== schoolId || !pair?.approvalSnapshot) fail(404, 'REPLACEMENT_REVIEW_RECEIPT_NOT_FOUND');
+      const {expectedDeviceId, bindingRevision: expectedBindingRevision} = pair.approvalSnapshot;
+      const review = {requestId, expectedDeviceId, expectedBindingRevision};
+      const scope = {schoolId, bindingId, pairingId: id, ...review};
+      // The pairing may have been activated or cancelled since the review. Only the recorded digest proves the original decision.
+      if (pair.approvalRequestId === requestId && pair.approverId === claims.accountId) {
+        const decision = ['APPROVED', 'CANCELLED'].find(decision => pair.approvalDigest === digest({...review, decision}));
+        if (decision) return {...scope, state: 'ACCEPTED', decision};
+      }
+      if (pair.state !== 'PENDING' || pair.expiresAt <= new Date() ||
+          pair.approvalRequestId != null || pair.approvalDigest != null || pair.approverId != null)
+        fail(404, 'REPLACEMENT_REVIEW_RECEIPT_NOT_FOUND');
+      try {
+        const current = await binding(tx, bindingId, schoolId);
+        await checkReplacement(tx, config, current, pair);
+        pairValid(pair, config);
+      } catch (error) {
+        if (!(error instanceof NpepError)) throw error;
+        fail(404, 'REPLACEMENT_REVIEW_RECEIPT_NOT_FOUND');
+      }
+      return {...scope, state: 'MISSING', decision: null};
+    }),
     reviewReplacement: (claims, schoolId, bindingId, id, body, approve) => transaction(async (tx, config) => {
       await schoolLock(tx, schoolId);
       await administrator(tx, claims, schoolId);

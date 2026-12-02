@@ -36,6 +36,7 @@ import {createClassroomActionPolicyService} from '../../services/npepClassroomAc
 import {createManagedUninstallService} from '../../services/npepManagedUninstallService.js';
 import {createWebsitePolicyService} from '../../services/npepWebsitePolicyService.js';
 import {createSoftwareUpdateService} from '../../services/npepSoftwareUpdateService.js';
+import {readSoftwareUpdateReceiptQuery} from '../../domain/npep/softwareUpdate.js';
 import {connectionDiagnostics} from '../../domain/npep/connectionDiagnostics.js';
 import {createNpepFieldActionService} from '../../services/npepFieldActionService.js';
 import {fieldActionBodyValid, fieldActionQueryValid} from '../../domain/npep/deviceFieldActions.js';
@@ -89,8 +90,8 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
       }
       if (/^\/(?:admission\/catalog(?:\/lookup)?|device\/school-management(?:\/receipt)?|schools\/[^/]+\/(?:class-management\/[^/]+|classroom-credential-progress\/[^/]+|devices\/[^/]+\/equipment|classes\/[^/]+\/first-screen))\/?$/i.test(req.path)) req.npepVersion = '0.16';
       if (/^\/schools\/[^/]+\/(?:classroom-action-policy|website-policy)(?:\/(?:scope\/[^/]+\/[^/]+\/[^/]+|history-usb|preview|receipts\/[^/]+))?\/?$/i.test(req.path)) req.npepVersion = '0.16';
-      if (/^\/(?:pairings\/replacement|schools\/[^/]+\/screen-bindings\/[^/]+\/replacements(?:\/[^/]+(?:\/(?:approve|reject))?)?)\/?$/i.test(req.path)) req.npepVersion = '0.16';
-      if (/^\/(?:device\/software-update\/exchange|schools\/[^/]+\/devices\/[^/]+\/software-update)\/?$/i.test(req.path)) req.npepVersion = '0.18';
+      if (/^\/(?:pairings\/replacement|schools\/[^/]+\/screen-bindings\/[^/]+\/replacements(?:\/[^/]+(?:\/(?:approve|reject|receipts\/[^/]+))?)?)\/?$/i.test(req.path)) req.npepVersion = '0.16';
+      if (/^\/(?:device\/software-update\/exchange|schools\/[^/]+\/devices\/[^/]+\/software-update(?:\/receipts\/[^/]+)?)\/?$/i.test(req.path)) req.npepVersion = '0.18';
       if (/^\/schools\/[^/]+\/devices\/[^/]+\/field-actions(?:\/requests\/[^/]+)?\/?$/i.test(req.path)) req.npepVersion = '0.19';
       if (/^\/device\/managed-uninstall(?:\/(?:issue|redeem))?\/?$/i.test(req.path)) req.npepVersion = '0.20';
       if (req.get('X-NPEP-Version') !== req.npepVersion) fail(426, 'PROTOCOL_UNSUPPORTED');
@@ -169,6 +170,8 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
     service.replacements(req.npepClaims, req.params.schoolId, req.params.bindingId)));
   router.get(`${replacements}/:id`, admin, noQuery, send(req =>
     service.replacementDetail(req.npepClaims, req.params.schoolId, req.params.bindingId, req.params.id)));
+  router.get(`${replacements}/:id/receipts/:receiptId`, admin, noQuery, send(req =>
+    service.replacementReceipt(req.npepClaims, req.params.schoolId, req.params.bindingId, req.params.id, req.params.receiptId)));
   for (const decision of ['approve', 'reject']) {
     router.post(`${replacements}/:id/${decision}`, admin, noQuery, body('reviewReplacement'), send(req =>
       service.reviewReplacement(req.npepClaims, req.params.schoolId, req.params.bindingId, req.params.id, req.body, decision === 'approve')));
@@ -214,6 +217,11 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   router.post('/schools/:schoolId/devices/:deviceId/equipment',admin,noQuery,send(req=>schoolManagement.setEquipment(req.npepClaims,req.params.schoolId,req.params.deviceId,req.body)));
   router.get('/schools/:schoolId/devices/:deviceId/software-update',admin,noQuery,
     send(req=>softwareUpdate.read(req.npepClaims,req.params.schoolId,req.params.deviceId)));
+  router.get('/schools/:schoolId/devices/:deviceId/software-update/receipts/:receiptId',admin,send(req=>{
+    const scope=readSoftwareUpdateReceiptQuery(req.query);
+    if (!scope) fail(400,'INVALID_REQUEST');
+    return softwareUpdate.receipt(req.npepClaims,req.params.schoolId,req.params.deviceId,req.params.receiptId,scope);
+  }));
   router.post('/schools/:schoolId/devices/:deviceId/software-update',admin,noQuery,
     send(req=>softwareUpdate.write(req.npepClaims,req.params.schoolId,req.params.deviceId,req.body)));
   router.post('/device/software-update/exchange',noQuery,send(async req=>{

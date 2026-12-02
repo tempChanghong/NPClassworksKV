@@ -60,6 +60,8 @@ export async function verifyReplacementPairingDatabase(t, {fixture, request, pri
   const detail = (f, p, auth = f.admin) => v16(`${replacementPath(f)}/${p.id}`, {auth});
   const review = (f, p, action, body, auth = f.admin, bindingId = f.binding.id) =>
     v16(`${replacementPath(f, bindingId)}/${p.id}/${action}`, {auth, body});
+  const receipt = (f, p, requestId, auth = f.admin, bindingId = f.binding.id) =>
+    v16(`${replacementPath(f, bindingId)}/${p.id}/receipts/${requestId}`, {auth});
   const reviewBody = old => req({expectedDeviceId: old.deviceId, expectedBindingRevision: old.bindingRevision});
   const liveDevices = f => prisma.npepDevice.findMany({where: {screenBindingId: f.binding.id, state: 'ACTIVE'}, select: {id: true}});
 
@@ -165,6 +167,43 @@ export async function verifyReplacementPairingDatabase(t, {fixture, request, pri
     assert.equal(approval.screenBindingId, f.binding.id);
     assert.equal(approval.administrativeClassId, f.workspace.id);
     await rejected(request('/device/me', {auth: deviceAuth(confirmationBody(approval.approvalId))}), 401, 'AUTH_INVALID');
+  });
+
+  await t.test('Replacement review receipt proves the original decision independently of later pairing and binding state', async () => {
+    const f = await configured(), old = await activate(f);
+    const p = await create(f, '核对同意回执终端'), denial = await create(f, '核对拒绝回执终端');
+    const expired = await create(f, '不再可审终端');
+    const decision = reviewBody(old), rejecting = reviewBody(old), unaccepted = reviewBody(old);
+    const check = (pair, body, state, action) => ({schoolId: f.school.id, bindingId: f.binding.id,
+      pairingId: pair.id, ...body, state, decision: action});
+    const notFound = 'REPLACEMENT_REVIEW_RECEIPT_NOT_FOUND';
+    assert.deepEqual(await checked(receipt(f, p, decision.requestId), 200), check(p, decision, 'MISSING', null));
+    await prisma.npepPairing.update({where: {id: expired.id}, data: {expiresAt: new Date(Date.now() - 60000)}});
+    await rejected(receipt(f, expired, unaccepted.requestId), 404, notFound);
+    await rejected(receipt(f, p, 'not-a-request-id'), 400, 'INVALID_REQUEST');
+    await rejected(receipt(f, p, decision.requestId, old.auth), 401, 'AUTH_INVALID');
+    await checked(review(f, denial, 'reject', rejecting), 200);
+    assert.deepEqual(await checked(receipt(f, denial, rejecting.requestId), 200), check(denial, rejecting, 'ACCEPTED', 'CANCELLED'));
+    await rejected(receipt(f, denial, rejecting.requestId, f.admin, 'other-screen'), 404, notFound);
+    await rejected(receipt(f, denial, unaccepted.requestId), 404, notFound);
+
+    const another = await fixture();
+    await rejected(receipt(f, p, decision.requestId, another.admin), 403, 'SCHOOL_ADMIN_REQUIRED');
+    await prisma.schoolMember.create({data: {schoolId: f.school.id, accountId: another.account.id, role: 'ADMIN'}});
+    await checked(review(f, p, 'approve', decision, another.admin), 200); // The original write committed even if its reply was lost.
+    await rejected(receipt(f, p, decision.requestId), 404, notFound);
+    assert.deepEqual(await checked(receipt(f, p, decision.requestId, another.admin), 200), check(p, decision, 'ACCEPTED', 'APPROVED'));
+    const approval = await checked(poll(p), 200);
+    await checked(confirm(p, confirmationBody(approval.approvalId)), 201);
+    assert.equal((await checked(detail(f, p), 200)).state, 'ACTIVATED');
+    await prisma.classroomScreenBinding.update({where: {id: f.binding.id}, data: {npepBindingRevision: {increment: 1}}});
+    assert.deepEqual(await checked(receipt(f, p, decision.requestId, another.admin), 200), check(p, decision, 'ACCEPTED', 'APPROVED'));
+    assert.deepEqual(await checked(receipt(f, denial, rejecting.requestId), 200), check(denial, rejecting, 'ACCEPTED', 'CANCELLED'));
+    await rejected(receipt(f, p, unaccepted.requestId, another.admin), 404, notFound);
+    assert.equal(await prisma.npepAudit.count({where: {objectId: p.id, action: 'REPLACEMENT_APPROVED'}}), 1);
+    assert.equal(await prisma.npepAudit.count({where: {objectId: denial.id, action: 'REPLACEMENT_REJECTED'}}), 1);
+    await prisma.schoolMember.delete({where: {schoolId_accountId: {schoolId: f.school.id, accountId: another.account.id}}});
+    await rejected(receipt(f, p, decision.requestId, another.admin), 403, 'SCHOOL_ADMIN_REQUIRED');
   });
 
   await t.test('Replacement activation is atomic and duplicate confirm returns one registration', async () => {

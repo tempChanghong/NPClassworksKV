@@ -1,6 +1,6 @@
 import {open} from 'node:fs/promises';
 import {isAbsolute} from 'node:path';
-import {UUID} from './wire.js';
+import {OPAQUE_ID, UUID} from './wire.js';
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const exact = (value, keys) => object(value) && Object.keys(value).length === keys.length && keys.every(k => Object.hasOwn(value,k));
@@ -27,6 +27,11 @@ export function statusVersionMatches(label,runningVersion,{requireEvidence=false
 export function validAdminUpdate(body) {
   if (!object(body) || !uuid(body.requestId) || !uint(body.expectedRevision)) return false;
   const keys=['requestId','expectedRevision','action'];
+  if (Object.hasOwn(body,'bindingId') || Object.hasOwn(body,'bindingRevision')) {
+    if (typeof body.bindingId !== 'string' || !OPAQUE_ID.test(body.bindingId) ||
+        !uint(body.bindingRevision) || body.bindingRevision < 1) return false;
+    keys.push('bindingId','bindingRevision');
+  }
   switch (body.action) {
     case 'ENROLL':
     case 'CANCEL': return exact(body,keys);
@@ -34,6 +39,14 @@ export function validAdminUpdate(body) {
     case 'WITHDRAW_INVITATION': return exact(body,[...keys,'enrollmentId']) && uuid(body.enrollmentId);
     default: return false;
   }
+}
+
+export function readSoftwareUpdateReceiptQuery(query) {
+  if (!exact(query,['bindingId','bindingRevision','expectedRevision']) ||
+      typeof query.bindingId !== 'string' || !OPAQUE_ID.test(query.bindingId)) return null;
+  const readRevision = value => typeof value === 'string' && /^(?:0|[1-9][0-9]{0,15})$/.test(value) ? Number(value) : NaN;
+  const bindingRevision = readRevision(query.bindingRevision), expectedRevision = readRevision(query.expectedRevision);
+  return uint(bindingRevision) && bindingRevision > 0 && uint(expectedRevision) ? {bindingId:query.bindingId,bindingRevision,expectedRevision} : null;
 }
 
 export function validUpdateExchange(body) {
