@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
 import express from 'express';
 import {createNpepRouter} from '../../routes/v2/npep.js';
 import {defaultStudySettings} from '../../domain/npep/studySettings.js';
@@ -18,7 +19,7 @@ export async function verifyStudyHomeworkSnapshotDatabase(t, {fixture, request, 
       revision: 1, policy: {mode: 'Override', settings}, updatedBy: f.account.id, updatedAt: new Date(),
     }});
     const date = studyHomeworkDate();
-    const draft = '🙂第 82–83 页'.repeat(91000);
+    const draft = '🙂第 82–83 页'.repeat(110000);
     const subject = await prisma.subject.create({data: {schoolId: f.school.id, code: 'WORK', name: '物理'}});
     const assignment = await prisma.publication.create({data: {
       type: 'ASSIGNMENT', status: 'PUBLISHED', title: '讲义', content: draft, subjectId: subject.id,
@@ -27,14 +28,14 @@ export async function verifyStudyHomeworkSnapshotDatabase(t, {fixture, request, 
     }});
 
     const count = {full: 0, light: 0};
-    async function replica() {
+    async function replica(rateLimits = false, diagnosticLog = () => {}) {
       const client = prisma.$extends({query: {publication: {findMany({args, query}) {
         if (args.select?.content) count.full++;
         else count.light++;
         return query(args);
       }}}});
       const app = express();
-      app.use('/api/v2/npep', createNpepRouter({client, deployment, rateLimits: false}));
+      app.use('/api/v2/npep', createNpepRouter({client, deployment, rateLimits, diagnosticLog}));
       const server = await new Promise(resolve => {
         const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
       });
@@ -62,16 +63,16 @@ export async function verifyStudyHomeworkSnapshotDatabase(t, {fixture, request, 
     }
     const firstSession = await open(device), context = contextFor(firstSession);
     await applied(context, 1);
-    async function read(origin, index = 0, snapshotId = null, scope = context, manual = true) {
+    async function read(origin, index = 0, snapshotId = null, scope = context, manual = true, auth = device.auth) {
       const body = req({context: scope, version, date, ...(manual ? {purpose: 'Manual'} : {}), index, snapshotId});
       const response = await fetch(origin, {method: 'POST', signal: AbortSignal.timeout(5000), body: JSON.stringify(body),
-        headers: {Authorization: `Bearer ${device.auth}`, 'Content-Type': 'application/json',
+        headers: {Authorization: `Bearer ${auth}`, 'Content-Type': 'application/json',
           'X-NPEP-Version': '0.12', 'X-Request-Id': body.requestId}});
       const reply = await response.json();
       assert.equal(reply.protocolVersion, '0.12');
       assert.equal(reply.requestId, body.requestId);
       if (response.ok) assert.ok(validateStudyDevice('homeworkChunk', reply.data));
-      return {status: response.status, ...reply};
+      return {status: response.status, retryAfter: Number(response.headers.get('Retry-After')), ...reply};
     }
     const first = await read(firstReplica);
     assert.equal(first.status, 200, first.error?.code);
@@ -130,6 +131,64 @@ export async function verifyStudyHomeworkSnapshotDatabase(t, {fixture, request, 
     assert.equal(later.data.snapshotId, restored.data.snapshotId, 'unchanged bytes still have the same verified digest');
     assert.equal((await read(nextReplica, 1, restored.data.snapshotId)).error.code, 'SESSION_SUPERSEDED');
     assert.equal((await read(nextReplica, 1, later.data.snapshotId, laterContext)).status, 200);
+    await t.test('0.12 rate lanes fit two full refreshes and a late-edit restart across KV instances', async () => {
+      const diagnostics = [];
+      const limited = await replica(true, entry => diagnostics.push(entry));
+      const other = await replica(true, entry => diagnostics.push(entry));
+      const left = 60_000 - Date.now() % 60_000;
+      if (left < 25_000) await delay(left + 25);
+      const bucket = Math.floor(Date.now() / 60_000);
+      let sequence = 2;
+      async function cycle(round, start, finish, beforeLast) {
+        await applied(laterContext, sequence++);
+        const page = await read(start, 0, null, laterContext);
+        assert.equal(page.status, 200, `round ${round} first page: ${page.error?.code}`);
+        assert.equal(page.data.count, 128);
+        const parts = [Buffer.from(page.data.data, 'base64')];
+        for (let index = 1; index < page.data.count; index++) {
+          if (index % 20 === 0) await applied(laterContext, sequence++);
+          if (beforeLast && index === page.data.count - 1) {
+            await beforeLast();
+            const stale = await read(finish, index, page.data.snapshotId, laterContext);
+            assert.equal(stale.status, 409);
+            assert.equal(stale.error.code, 'HOMEWORK_CHANGED');
+            return page.data.snapshotId;
+          }
+          const next = await read(finish, index, page.data.snapshotId, laterContext);
+          assert.equal(next.status, 200, `round ${round} fragment ${index}: ${next.error?.code}`);
+          assert.equal(next.data.snapshotId, page.data.snapshotId);
+          parts.push(Buffer.from(next.data.data, 'base64'));
+        }
+        assert.equal(hash(Buffer.concat(parts)), page.data.snapshotId);
+        return page.data.snapshotId;
+      }
+      await cycle(1, limited, other);
+      await cycle(2, other, limited);
+      const obsolete = await cycle(3, limited, other, () => prisma.subject.update({where: {id: subject.id}, data: {name: '再次更正科目'}}));
+      const current = await cycle(4, other, limited);
+      assert.notEqual(current, obsolete);
+
+      await applied(laterContext, sequence++);
+      assert.equal((await read(limited, 1, null, laterContext)).status, 400);
+      const badAuth = `npep1.${device.body.credentialId}.${'A'.repeat(43)}`;
+      assert.equal((await read(other, 1, current, laterContext, true, badAuth)).status, 401);
+
+      function assertLimited(reply) {
+        assert.equal(reply.status, 429);
+        assert.equal(reply.error.code, 'RATE_LIMITED');
+        assert.ok(reply.retryAfter > 0 && reply.retryAfter <= 60);
+        assert.equal(reply.retryAfter, reply.error.retryAfterSeconds);
+      }
+      // Four attempts have consumed 508 continuation slots, including the stale last page.
+      for (let index = 1; index <= 4; index++) assert.equal((await read(limited, index, current, laterContext)).status, 200);
+      assertLimited(await read(other, 5, current, laterContext));
+      // Continuation exhaustion and switching instances leave the eight remaining starts available.
+      for (let index = 0; index < 8; index++) assert.equal((await read(other, 0, null, laterContext)).status, 200);
+      assertLimited(await read(limited, 0, null, laterContext));
+      assert.equal(Math.floor(Date.now() / 60_000), bucket, 'all requests used the same rate window');
+      assert.equal(diagnostics.filter(entry => entry.error === 'RATE_LIMITED').length, 2);
+      assert.equal(diagnostics.filter(entry => entry.error === 'HOMEWORK_CHANGED').length, 1);
+    });
     await prisma.classroomScreenBinding.update({where: {id: f.binding.id}, data: {npepBindingRevision: {increment: 1}}});
     assert.equal((await read(nextReplica, 1, later.data.snapshotId, laterContext)).status, 401);
     await prisma.$executeRaw`DELETE FROM "NpepStudyHomeworkSnapshot" WHERE "deviceId"=${device.deviceId}::uuid`;

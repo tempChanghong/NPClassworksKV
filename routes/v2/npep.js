@@ -30,6 +30,7 @@ import {authenticateClassroomScreen} from '../../services/classroomScreenService
 import {createNpepStudySettingsService} from '../../services/npepStudySettingsService.js';
 import {validateStudyWrite} from '../../domain/npep/studySettings.js';
 import {createNpepStudyDeviceService} from '../../services/npepStudyDeviceService.js';
+import {HOMEWORK_CHUNK_BYTES, HOMEWORK_MAX_BYTES} from '../../services/npepStudyHomework.js';
 import {validateStudyDevice} from '../../domain/npep/studyDevice.js';
 import {createSchoolManagementService, schoolManagementRepository} from '../../services/npepSchoolManagementService.js';
 import {createClassroomActionPolicyService} from '../../services/npepClassroomActionPolicyService.js';
@@ -40,6 +41,10 @@ import {readSoftwareUpdateReceiptQuery} from '../../domain/npep/softwareUpdate.j
 import {connectionDiagnostics} from '../../domain/npep/connectionDiagnostics.js';
 import {createNpepFieldActionService} from '../../services/npepFieldActionService.js';
 import {fieldActionBodyValid, fieldActionQueryValid} from '../../domain/npep/deviceFieldActions.js';
+
+const HOMEWORK_STARTS_PER_MINUTE = 12;
+// A Host refreshes every 30 seconds and can restart once if a teacher edits mid-read.
+const HOMEWORK_CHUNKS_PER_MINUTE = 4 * Math.ceil(HOMEWORK_MAX_BYTES / HOMEWORK_CHUNK_BYTES);
 
 export function createNpepRouter({client = prisma, deployment = readDeployment, authenticate = verifyAccessToken, rateLimits = true, diagnosticLog, diagnosticClock} = {}) {
   const router = express.Router();
@@ -339,7 +344,9 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
   router.post('/device/study-settings/homework', noQuery,
     (req, _res, next) => next(validateStudyDevice('homeworkRequest', req.body) ? undefined : new NpepError(400, 'INVALID_REQUEST')),
     send(async req => {
-      const auth = deviceAuth(req); await deviceRate(auth, 'study-homework', 180, 60);
+      const auth = deviceAuth(req);
+      if (req.body.index === 0) await deviceRate(auth, 'study-homework-start', HOMEWORK_STARTS_PER_MINUTE, 60);
+      else await deviceRate(auth, 'study-homework-chunks', HOMEWORK_CHUNKS_PER_MINUTE, 60);
       return studyDevice.homework(auth, req.body);
     }));
   router.post('/device/study-settings/presentation', noQuery,

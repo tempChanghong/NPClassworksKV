@@ -24,6 +24,7 @@ import {verifyNoiseDisplayPresenceDatabase} from './helpers/noiseDisplayPresence
 import {verifyDeviceOverviewDatabase} from './helpers/deviceOverviewDatabase.js';
 import {verifySoftwareUpdateDatabase} from './helpers/softwareUpdateDatabase.js';
 import {verifyStudyHomeworkSnapshotDatabase} from './helpers/studyHomeworkSnapshotDatabase.js';
+import {verifyNotificationSnapshotRetryDatabase} from './helpers/notificationSnapshotRetryDatabase.js';
 
 test('N1 real HTTP/PostgreSQL pairing, lifecycle fencing and recovery gate', {skip: process.env.RUN_DATABASE_TESTS !== 'true', timeout: 360000}, async t => {
   const url = new URL(process.env.DATABASE_URL);
@@ -322,6 +323,7 @@ test('N1 real HTTP/PostgreSQL pairing, lifecycle fencing and recovery gate', {sk
     await prisma.publication.update({where: {id: rows[0].id}, data: {expiresAt: new Date(0)}});
     assert.equal((await requestN2(`/device/notifications?cursor=${after.data.nextCursor}`, {auth: d.auth})).status, 409);
   });
+  await verifyNotificationSnapshotRetryDatabase(t, {fixture, activate, notification, prisma, deployment, requestN2, req});
   await t.test('N2 historical receipts never confirm the new version or bypass revocation', async () => {
     const f = await fixture(), d = await activate(f), row = await notification(f);
     await requestN2('/device/notifications', {auth: d.auth});
@@ -721,6 +723,40 @@ test('N1 real HTTP/PostgreSQL pairing, lifecycle fencing and recovery gate', {sk
       SET "expiresAt"=clock_timestamp()-interval '2 days' WHERE id=${p.pairingId}::uuid`, 1);
     await cleanupNpep(prisma);
     assert.equal(await prisma.npepPairing.findUnique({where: {id: p.pairingId}}), null);
+  });
+  await t.test('notification maintenance preserves a snapshot refreshed while its expired row is locked', async () => {
+    const {cleanupNpep} = await import('../services/npepMaintenanceService.js');
+    const refreshed = await activate(await fixture()), abandoned = await activate(await fixture());
+    for (const registration of [refreshed, abandoned]) {
+      await prisma.$executeRaw`INSERT INTO "NpepNotificationSnapshot" ("deviceId","snapshotId",fingerprint,items,"expiresAt")
+        VALUES (${registration.deviceId}::uuid,${randomUUID()}::uuid,${hash('test snapshot')},'[]'::jsonb,clock_timestamp()-interval '1 second')`;
+    }
+    const writer = new Client({connectionString: process.env.DATABASE_URL});
+    await writer.connect();
+    let finished = false, lockWaitObserved = false, failure, cleaning;
+    const snapshotId = randomUUID();
+    try {
+      await writer.query('BEGIN');
+      await writer.query(`UPDATE "NpepNotificationSnapshot" SET "snapshotId"=$2,
+        "expiresAt"=clock_timestamp()+interval '2 minutes' WHERE "deviceId"=$1`, [refreshed.deviceId, snapshotId]);
+      cleaning = cleanupNpep(prisma).then(() => { finished = true; }, error => { finished = true; failure = error; });
+      for (let attempt = 0; attempt < 80 && !finished; attempt++) {
+        const {rows: [activity]} = await observer.query(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+          WHERE datname=current_database() AND pid<>pg_backend_pid() AND wait_event_type='Lock'
+            AND query LIKE 'DELETE FROM "NpepNotificationSnapshot"%') AS blocked`);
+        if (activity.blocked) { lockWaitObserved = true; break; }
+        await delay(25);
+      }
+      await writer.query('COMMIT');
+    } finally {
+      await writer.end();
+      await cleaning;
+    }
+    if (failure) throw failure;
+    assert.equal((await prisma.npepNotificationSnapshot.findUnique({where: {deviceId: refreshed.deviceId}}))?.snapshotId,
+      snapshotId, 'maintenance must retain the newly issued cursor');
+    assert.equal(await prisma.npepNotificationSnapshot.findUnique({where: {deviceId: abandoned.deviceId}}), null);
+    assert.equal(lockWaitObserved, false, 'maintenance must skip a busy snapshot row');
   });
   await verifyNoiseScheduleDatabase(t, {fixture, request, prisma, req, activate});
   await verifyScreenPairingDatabase(t, {fixture, request, prisma, req, identity, activate, directory, origin});

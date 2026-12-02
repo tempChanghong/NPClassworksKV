@@ -76,3 +76,29 @@ test('notification omissions stay throttled and leave the two snapshot failure c
   assert.equal(entries.at(-1).error, 'NOTICE_ITEM_LIMIT_EXCEEDED');
   assert.doesNotMatch(JSON.stringify(entries), /PRIVATE/);
 });
+
+test('snapshot diagnostics distinguish restart, expiry, and content problems without retaining request data', () => {
+  const entries = [];
+  const middleware = connectionDiagnostics({write: entry => entries.push(entry)});
+  const homework = '/device/study-settings/homework';
+  const notifications = '/device/notifications';
+  const cases = [
+    [homework, 409, 'HOMEWORK_CHANGED', 'StudySettings'],
+    [homework, 429, 'RATE_LIMITED', 'StudySettings'],
+    [homework, 503, 'HOMEWORK_LIMIT_EXCEEDED', 'StudySettings'],
+    [homework, 503, 'INVALID_HOMEWORK_CONTENT', 'StudySettings'],
+    [notifications, 410, 'SNAPSHOT_EXPIRED', 'Notifications'],
+    [notifications, 409, 'SNAPSHOT_INVALIDATED', 'Notifications'],
+  ];
+  for (const [path, statusCode, code] of cases) {
+    const res = new EventEmitter();
+    res.statusCode = statusCode;
+    res.writableFinished = true;
+    middleware({path, npepDiagnosticError: code, get: () => null,
+      body: {content: 'PRIVATE'}, query: {cursor: 'PRIVATE'}}, res, () => {});
+    res.emit('finish');
+  }
+  assert.deepEqual(entries.map(({endpoint, httpStatus, error}) => [endpoint, httpStatus, error]),
+    cases.map(([, statusCode, code, endpoint]) => [endpoint, statusCode, code]));
+  assert.doesNotMatch(JSON.stringify(entries), /PRIVATE|cursor|content/);
+});

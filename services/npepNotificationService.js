@@ -63,19 +63,23 @@ export function createNpepNotificationService(identity) {
     snapshot: (auth, cursor, onLegacyOmission) => identity.withDevice(auth, async (tx, device) => {
       const now = new Date();
       const {items, legacyOmitted} = await visible(tx, device, now), fingerprint = digest(items);
-      let snapshot, offset = 0;
+      const key = {deviceId: device.id};
+      let snapshot = await tx.npepNotificationSnapshot.findUnique({where: key,
+        select: {snapshotId: true, fingerprint: true, expiresAt: true, items: Boolean(cursor)}});
+      let offset = 0;
       if (cursor) {
         const [id, index] = cursor.split(':'); offset = Number(index);
-        snapshot = await tx.npepNotificationSnapshot.findUnique({where: {deviceId: device.id}});
         if (!snapshot || snapshot.snapshotId !== id || snapshot.expiresAt <= now) fail(410, 'SNAPSHOT_EXPIRED');
         if (offset % PAGE || offset <= 0 || offset >= snapshot.items.length) fail(400, 'INVALID_REQUEST');
         if (snapshot.fingerprint !== fingerprint) fail(409, 'SNAPSHOT_INVALIDATED');
-      } else {
-        snapshot = await tx.npepNotificationSnapshot.upsert({where: {deviceId: device.id},
-          create: {deviceId: device.id, snapshotId: randomUUID(), fingerprint, items, expiresAt: new Date(now.getTime() + 120000)},
-          update: {snapshotId: randomUUID(), fingerprint, items, expiresAt: new Date(now.getTime() + 120000)}});
+      } else if (!snapshot || snapshot.expiresAt <= now || snapshot.fingerprint !== fingerprint) {
+        const next = {snapshotId: randomUUID(), fingerprint, items, expiresAt: new Date(now.getTime() + 120000)};
+        snapshot = await tx.npepNotificationSnapshot.upsert({where: key, create: {...key, ...next}, update: next,
+          select: {snapshotId: true}});
       }
-      const page = snapshot.items.slice(offset, offset + PAGE);
+      // An unchanged first-page retry keeps the existing cursor and original expiry.
+      const currentItems = cursor ? snapshot.items : items;
+      const page = currentItems.slice(offset, offset + PAGE);
       // Evidence of authorized delivery, not a fabricated RECEIVED/displayed receipt.
       if (page.length) {
         const keys = page.map(({publicationId, revision}) => ({publicationId, revision}));
@@ -94,7 +98,7 @@ export function createNpepNotificationService(identity) {
       }
       if (legacyOmitted && !cursor) onLegacyOmission?.();
       return {serverTime: now.toISOString(), pollAfterSeconds: 10, snapshotId: snapshot.snapshotId, items: page,
-        nextCursor: offset + PAGE < snapshot.items.length ? `${snapshot.snapshotId}:${offset + PAGE}` : null};
+        nextCursor: offset + PAGE < currentItems.length ? `${snapshot.snapshotId}:${offset + PAGE}` : null};
     }),
     receipts: (auth, events) => identity.withDevice(auth, async (tx, device) => {
       const results = [];

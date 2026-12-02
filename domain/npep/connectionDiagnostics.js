@@ -3,7 +3,8 @@ import {UUID} from './wire.js';
 
 const codes = new Set([...schema.definitions.error.properties.error.properties.code.enum,
   'PHOTO_TEMPORARILY_UNAVAILABLE', 'PHOTO_LEASE_EXPIRED', 'PHOTO_POLICY_CHANGED', 'FIELD_ACTION_CHANGED', 'FIELD_ACTION_NOT_FOUND',
-  'SNAPSHOT_LIMIT_EXCEEDED', 'RECEIPT_CAPACITY_EXCEEDED', 'STUDY_REPORT_CAPACITY_EXCEEDED']);
+  'SNAPSHOT_LIMIT_EXCEEDED', 'RECEIPT_CAPACITY_EXCEEDED', 'SNAPSHOT_EXPIRED', 'SNAPSHOT_INVALIDATED',
+  'HOMEWORK_CHANGED', 'HOMEWORK_LIMIT_EXCEEDED', 'INVALID_HOMEWORK_CONTENT', 'STUDY_REPORT_CAPACITY_EXCEEDED']);
 function category(path) {
   if (path === '/info') return 'Info';
   if (path.startsWith('/pairings')) return 'Pairing';

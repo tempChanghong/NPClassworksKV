@@ -22,8 +22,9 @@ export async function cleanupNpep(client = prisma) {
     await tx.$executeRaw`DELETE FROM "NpepStudyReport" WHERE ("deviceId","sessionId") IN
       (SELECT "deviceId","sessionId" FROM "NpepStudyReport"
        WHERE "receivedAt"<=clock_timestamp()-interval '30 days' ORDER BY "receivedAt" LIMIT 5000)`;
-    await tx.$executeRaw`DELETE FROM "NpepNotificationSnapshot" WHERE "deviceId" IN
-      (SELECT "deviceId" FROM "NpepNotificationSnapshot" WHERE "expiresAt"<=clock_timestamp() ORDER BY "expiresAt" LIMIT 5000)`;
+    await tx.$executeRaw`DELETE FROM "NpepNotificationSnapshot" WHERE "expiresAt"<=clock_timestamp() AND "deviceId" IN
+      (SELECT "deviceId" FROM "NpepNotificationSnapshot" WHERE "expiresAt"<=clock_timestamp()
+        ORDER BY "expiresAt" LIMIT 5000 FOR UPDATE SKIP LOCKED)`;
     await tx.$executeRaw`DELETE FROM "NpepStudyHomeworkSnapshot" WHERE "expiresAt"<=clock_timestamp() AND ("deviceId", "purpose") IN
       (SELECT "deviceId", "purpose" FROM "NpepStudyHomeworkSnapshot" WHERE "expiresAt"<=clock_timestamp()
         ORDER BY "expiresAt" LIMIT 5000 FOR UPDATE SKIP LOCKED)`;
