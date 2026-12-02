@@ -100,7 +100,9 @@ export const ModelName = {
   Publication: 'Publication',
   PublicationTarget: 'PublicationTarget',
   ClassroomScreenBinding: 'ClassroomScreenBinding',
+  ClassroomScreenPublicationRejection: 'ClassroomScreenPublicationRejection',
   NpepNoiseDevice: 'NpepNoiseDevice',
+  NpepStudyReport: 'NpepStudyReport',
   NpepNoiseScheduleDevice: 'NpepNoiseScheduleDevice',
   NpepExamPlanDevice: 'NpepExamPlanDevice',
   NpepExamPlan: 'NpepExamPlan',
@@ -112,6 +114,7 @@ export const ModelName = {
   NpepDevice: 'NpepDevice',
   NpepManagedUninstallGrant: 'NpepManagedUninstallGrant',
   NpepStudyDevice: 'NpepStudyDevice',
+  NpepStudyHomeworkSnapshot: 'NpepStudyHomeworkSnapshot',
   NpepFieldActionReceipt: 'NpepFieldActionReceipt',
   NpepSessionReceipt: 'NpepSessionReceipt',
   NpepAudit: 'NpepAudit',
@@ -823,12 +826,40 @@ export const ClassroomScreenBindingScalarFieldEnum = {
 export type ClassroomScreenBindingScalarFieldEnum = (typeof ClassroomScreenBindingScalarFieldEnum)[keyof typeof ClassroomScreenBindingScalarFieldEnum]
 
 
+export const ClassroomScreenPublicationRejectionScalarFieldEnum = {
+  screenBindingId: 'screenBindingId',
+  clientRequestId: 'clientRequestId',
+  requestHash: 'requestHash',
+  schoolId: 'schoolId',
+  termId: 'termId',
+  administrativeClassId: 'administrativeClassId',
+  subjectId: 'subjectId',
+  targetWorkspaceId: 'targetWorkspaceId',
+  boardDate: 'boardDate'
+} as const
+
+export type ClassroomScreenPublicationRejectionScalarFieldEnum = (typeof ClassroomScreenPublicationRejectionScalarFieldEnum)[keyof typeof ClassroomScreenPublicationRejectionScalarFieldEnum]
+
+
 export const NpepNoiseDeviceScalarFieldEnum = {
   deviceId: 'deviceId',
   data: 'data'
 } as const
 
 export type NpepNoiseDeviceScalarFieldEnum = (typeof NpepNoiseDeviceScalarFieldEnum)[keyof typeof NpepNoiseDeviceScalarFieldEnum]
+
+
+export const NpepStudyReportScalarFieldEnum = {
+  deviceId: 'deviceId',
+  sessionId: 'sessionId',
+  schoolId: 'schoolId',
+  termId: 'termId',
+  classId: 'classId',
+  receivedAt: 'receivedAt',
+  data: 'data'
+} as const
+
+export type NpepStudyReportScalarFieldEnum = (typeof NpepStudyReportScalarFieldEnum)[keyof typeof NpepStudyReportScalarFieldEnum]
 
 
 export const NpepNoiseScheduleDeviceScalarFieldEnum = {
@@ -987,6 +1018,19 @@ export const NpepStudyDeviceScalarFieldEnum = {
 } as const
 
 export type NpepStudyDeviceScalarFieldEnum = (typeof NpepStudyDeviceScalarFieldEnum)[keyof typeof NpepStudyDeviceScalarFieldEnum]
+
+
+export const NpepStudyHomeworkSnapshotScalarFieldEnum = {
+  deviceId: 'deviceId',
+  purpose: 'purpose',
+  scopeKey: 'scopeKey',
+  revisionKey: 'revisionKey',
+  snapshotId: 'snapshotId',
+  payload: 'payload',
+  expiresAt: 'expiresAt'
+} as const
+
+export type NpepStudyHomeworkSnapshotScalarFieldEnum = (typeof NpepStudyHomeworkSnapshotScalarFieldEnum)[keyof typeof NpepStudyHomeworkSnapshotScalarFieldEnum]
 
 
 export const NpepFieldActionReceiptScalarFieldEnum = {

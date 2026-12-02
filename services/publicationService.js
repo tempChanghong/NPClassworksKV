@@ -37,7 +37,7 @@ import {
     isPublicationWithinActionScope,
 } from "../domain/publicationActionCenter.js";
 import {assignmentDuplicateKey, findDuplicateAssignmentCandidates} from "../domain/publicationDuplicate.js";
-import {screenPublicationRequest} from "../domain/publicationRequest.js";
+import {requireScreenPublicationRequestId, screenPublicationRequest} from "../domain/publicationRequest.js";
 
 const MAX_BOARD_COPY_DELIVERIES = 100;
 
@@ -818,15 +818,78 @@ function currentPublicationInput(publication, targetWorkspaceIds) {
     };
 }
 
-export async function createScreenPublication({screenBinding, input}) {
+function screenReceiptScope(binding) {
+    return {
+        schoolId: binding.schoolId,
+        administrativeClassId: binding.administrativeClassId,
+        termId: binding.administrativeClass.termId,
+    };
+}
+
+function matchesScreenReceiptScope(scope, stored) {
+    return stored?.schoolId === scope.schoolId && stored?.termId === scope.termId
+        && stored?.administrativeClassId === scope.administrativeClassId;
+}
+
+function findScreenPublicationRejection(client, screenBindingId, clientRequestId) {
+    return client.classroomScreenPublicationRejection.findUnique({
+        where: {screenBindingId_clientRequestId: {screenBindingId, clientRequestId}},
+    });
+}
+
+export async function getScreenPublicationReceipt({screenBinding, clientRequestId}) {
+    const requestId = requireScreenPublicationRequestId(clientRequestId);
+    const found = await prisma.publication.findFirst({
+        where: {creationScreenBindingId: screenBinding.id, creationRequestId: requestId},
+        select: {id: true, revisions: {
+            where: {action: "CREATED", screenBindingId: screenBinding.id},
+            orderBy: {revision: "asc"}, take: 1, select: {revision: true, snapshot: true},
+        }},
+    });
+    const original = found?.revisions[0];
+    const snapshot = original?.snapshot;
+    const scope = screenReceiptScope(screenBinding);
+    const targetIds = snapshot?.targetWorkspaceIds;
+    const rejected = found ? null : await findScreenPublicationRejection(prisma, screenBinding.id, requestId);
+    const recorded = rejected || (snapshot?.type === PUBLICATION_TYPES.ASSIGNMENT && Array.isArray(targetIds) && targetIds.length === 1
+        ? {...snapshot.creationScreenScope, boardDate: snapshot.boardDate, subjectId: snapshot.subjectId,
+            targetWorkspaceId: targetIds[0]}
+        : null);
+    if (matchesScreenReceiptScope(scope, recorded) && recorded.subjectId && recorded.boardDate) {
+        const targets = await resolveClassroomScreenWorkspaces(screenBinding);
+        const eligible = targets.some(workspace => workspace.id === recorded.targetWorkspaceId && (
+            workspace.type === "COURSE_GROUP" ? workspace.subjectId === recorded.subjectId
+                : workspace.subjectRules?.some(rule =>
+                    rule.subjectId === recorded.subjectId && rule.deliveryMode === "ADMIN_CLASS")
+        ));
+        if (eligible) {
+            return {clientRequestId: requestId, bindingId: screenBinding.id, ...scope,
+                boardDate: rejected ? rejected.boardDate.toISOString().slice(0, 10) : recorded.boardDate,
+                subjectId: recorded.subjectId, targetWorkspaceId: recorded.targetWorkspaceId,
+                ...(rejected ? {rejectionCode: "DUPLICATE_ASSIGNMENT_SUSPECTED"}
+                    : {publicationId: found.id, acceptedRevision: original.revision})};
+        }
+    }
+    throw publicationError("未查到本大屏的原提交", "SCREEN_PUBLICATION_RECEIPT_NOT_FOUND", 404);
+}
+
+function assertScreenPublicationRequestHash(storedHash, requestHash) {
+    if (storedHash !== requestHash) {
+        throw publicationError("同一提交标识不能用于不同作业内容", "PUBLICATION_REQUEST_CONFLICT", 409);
+    }
+}
+
+export async function createScreenPublication({screenBinding, input, terminalDuplicateRejection = false}) {
     const request = screenPublicationRequest(input);
+    if (!request && terminalDuplicateRejection) requireScreenPublicationRequestId(input?.clientRequestId);
     const targetIds = Array.isArray(input?.targetWorkspaceIds) ? input.targetWorkspaceIds : [];
     const workspaces = await loadPublicationWorkspaces(targetIds);
     const normalized = validateScreenAssignment(screenBinding, input, workspaces);
     await assertSubjectMatchesTargets(normalized.subjectId, workspaces);
-    const {publication, replayed} = await prisma.$transaction(async (tx) => {
+    const scope = screenReceiptScope(screenBinding);
+    const {publication, replayed, rejected} = await prisma.$transaction(async (tx) => {
         if (request) {
-            // Cross-process serialization; the lock and publication/revision commit are atomic.
+            // Serialize accepted and refused outcomes for the original ID across processes.
             const lockKey = JSON.stringify([screenBinding.id, request.id]);
             await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
         }
@@ -837,19 +900,37 @@ export async function createScreenPublication({screenBinding, input}) {
                 include: publicationInclude,
             });
             if (existing) {
-                if (existing.creationRequestHash !== request.hash) {
-                    throw publicationError("同一提交标识不能用于不同作业内容", "PUBLICATION_REQUEST_CONFLICT", 409);
-                }
+                assertScreenPublicationRequestHash(existing.creationRequestHash, request.hash);
                 assertScreenCanAccessPublication(screenBinding, existing);
                 return {publication: existing, replayed: true};
+            }
+            const refused = await findScreenPublicationRejection(tx, screenBinding.id, request.id);
+            if (refused) {
+                if (!matchesScreenReceiptScope(scope, refused)) {
+                    throw publicationError("原提交不属于本大屏当前班级", "SCREEN_TARGET_FORBIDDEN", 403);
+                }
+                assertScreenPublicationRequestHash(refused.requestHash, request.hash);
+                return {rejected: true};
             }
         }
         await lockReviewedCourseGroups(tx, workspaces);
         await lockAssignmentDestinations(tx, normalized.boardDate, normalized.targetWorkspaceIds);
-        await assertNoDuplicateAssignment({normalized, input, client: tx});
+        try {
+            await assertNoDuplicateAssignment({normalized, input, client: tx});
+        } catch (error) {
+            if (!terminalDuplicateRejection || error?.code !== "DUPLICATE_ASSIGNMENT_SUSPECTED") throw error;
+            await tx.classroomScreenPublicationRejection.create({data: {
+                screenBindingId: screenBinding.id, clientRequestId: request.id, requestHash: request.hash,
+                ...scope, boardDate: normalized.boardDate, subjectId: normalized.subjectId,
+                targetWorkspaceId: normalized.targetWorkspaceIds[0],
+            }});
+            return {rejected: true};
+        }
         const created = await insertScreenAssignment(tx, screenBinding, normalized, request);
         return {publication: await tx.publication.findUnique({where: {id: created.id}, include: publicationInclude}), replayed: false};
     });
+    // Respond with the terminal code only after the refusal is durably committed.
+    if (rejected) throw publicationError("已拒绝重复作业，本次提交已结束", "SCREEN_PUBLICATION_DUPLICATE_FINAL", 409);
     if (!replayed) emitPublicationEvent("publication.created", publication, normalized.targetWorkspaceIds);
     return publication;
 }
