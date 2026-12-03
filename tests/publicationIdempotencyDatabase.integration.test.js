@@ -186,7 +186,7 @@ test("screen creation is idempotent across concurrent requests and later retries
             assert.equal((await http(`/publication-requests/${newInput.clientRequestId}`)).data.publicationId, accepted.data.id);
             const subjectRule = {administrativeClassId_subjectId: {administrativeClassId: workspace.id, subjectId: subject.id}};
             await prisma.administrativeClassSubject.update({where: subjectRule, data: {deliveryMode: "COURSE_GROUP"}});
-            assert.equal((await http(receiptPath)).status, 404);
+            assert.deepEqual(await http(receiptPath), terminalReceipt);
             await prisma.administrativeClassSubject.update({where: subjectRule, data: {deliveryMode: "ADMIN_CLASS"}});
             await prisma.classroomScreenBinding.update({where: {id: screen.id}, data: {administrativeClassId: roomTwo.id}});
             assert.equal((await http(receiptPath)).status, 404);
@@ -337,8 +337,9 @@ test("screen creation and concurrent changes to class subject rules serialize in
         assert.equal(await prisma.publication.count({where: {...publicationFilter, creationRequestId: earlierInput.clientRequestId}}), 1);
         assert.equal(await prisma.publicationRevision.count({where: {publicationId: earlier.id}}), 1);
         const restoredBinding = await authenticateClassroomScreen(token);
-        await assert.rejects(getScreenPublicationReceipt({screenBinding: restoredBinding, clientRequestId: earlierInput.clientRequestId}),
-            {code: "SCREEN_PUBLICATION_RECEIPT_NOT_FOUND"});
+        assert.deepEqual(await getScreenPublicationReceipt({screenBinding: restoredBinding, clientRequestId: earlierInput.clientRequestId}), {
+            ...receipt, clientRequestId: earlierInput.clientRequestId, publicationId: earlier.id, boardDate: earlierInput.boardDate,
+        });
     } finally {
         await lock.end();
         await Promise.allSettled(pending);

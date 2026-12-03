@@ -15,7 +15,7 @@ import {
     createScreenPublication,
     getScreenPublication,
     getScreenPublicationReceipt,
-    listPublishedFeed,
+    listScreenPublishedFeed,
     listScreenPublicationRevisions,
     restoreScreenPublicationRevision,
     updateScreenPublication,
@@ -108,9 +108,8 @@ router.get("/session", errors.catchAsync(async (req, res) => {
 }));
 
 router.get("/feed", errors.catchAsync(async (req, res) => {
-    const workspaces = await resolveClassroomScreenWorkspaces(res.locals.classroomScreen);
-    const result = await listPublishedFeed({
-        workspaceIds: workspaces.map((workspace) => workspace.id),
+    const result = await listScreenPublishedFeed({
+        screenBinding: res.locals.classroomScreen,
         boardDate: req.query.boardDate,
         includePreparations: req.query.includePreparations === "true",
         weekStart: req.query.weekStart,

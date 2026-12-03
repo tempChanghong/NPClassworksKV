@@ -404,35 +404,43 @@ export function isClassroomScreenWorkspaceAllowed(binding, workspace) {
     );
 }
 
-export async function resolveClassroomScreenWorkspaces(binding, client = prisma) {
+function loadClassroomScreenCourseGroups(binding, client, projection) {
     const walkingSubjectIds = binding.administrativeClass.subjectRules
         .filter((rule) => rule.deliveryMode === "COURSE_GROUP")
         .map((rule) => rule.subjectId);
-    const courseGroups = walkingSubjectIds.length > 0
-        ? await client.workspace.findMany({
-            where: {
-                termId: binding.administrativeClass.termId,
-                gradeId: binding.administrativeClass.gradeId,
-                type: "COURSE_GROUP",
-                subjectId: {in: walkingSubjectIds},
-                isActive: true,
-                sourceClasses: {
-                    some: {administrativeClassId: binding.administrativeClassId},
-                },
+    if (!walkingSubjectIds.length) return [];
+    return client.workspace.findMany({
+        where: {
+            termId: binding.administrativeClass.termId,
+            gradeId: binding.administrativeClass.gradeId,
+            type: "COURSE_GROUP",
+            subjectId: {in: walkingSubjectIds},
+            isActive: true,
+            sourceClasses: {
+                some: {administrativeClassId: binding.administrativeClassId},
             },
-            include: {
-                term: {include: {school: {select: {id: true, code: true, name: true}}}},
-                grade: {select: {id: true, code: true, name: true}},
-                subject: {select: {id: true, code: true, name: true, category: true}},
-                sourceClasses: {
-                    include: {administrativeClass: {select: {id: true, code: true, name: true}}},
-                },
-                subjectRules: true,
-            },
-            orderBy: [{subject: {sortOrder: "asc"}}, {code: "asc"}],
-        })
-        : [];
+        },
+        ...projection,
+        orderBy: [{subject: {sortOrder: "asc"}}, {code: "asc"}],
+    });
+}
+
+export async function resolveClassroomScreenWorkspaces(binding, client = prisma) {
+    const courseGroups = await loadClassroomScreenCourseGroups(binding, client, {include: {
+        term: {include: {school: {select: {id: true, code: true, name: true}}}},
+        grade: {select: {id: true, code: true, name: true}},
+        subject: {select: {id: true, code: true, name: true, category: true}},
+        sourceClasses: {
+            include: {administrativeClass: {select: {id: true, code: true, name: true}}},
+        },
+        subjectRules: true,
+    }});
     return [binding.administrativeClass, ...courseGroups];
+}
+
+export async function resolveClassroomScreenWorkspaceIds(binding, client = prisma) {
+    const courseGroups = await loadClassroomScreenCourseGroups(binding, client, {select: {id: true}});
+    return [binding.administrativeClassId, ...courseGroups.map(group => group.id)];
 }
 
 export async function listClassroomScreenTargets(binding) {

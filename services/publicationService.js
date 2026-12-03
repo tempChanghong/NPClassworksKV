@@ -30,6 +30,7 @@ import {authorizationError} from "./academicAuthorizationService.js";
 import {broadcastWorkspaceEvent} from "../utils/socket.js";
 import {
     isClassroomScreenWorkspaceAllowed,
+    resolveClassroomScreenWorkspaceIds,
     resolveClassroomScreenWorkspaces,
 } from "./classroomScreenService.js";
 import {
@@ -37,7 +38,7 @@ import {
     isPublicationWithinActionScope,
 } from "../domain/publicationActionCenter.js";
 import {assignmentDuplicateKey, findDuplicateAssignmentCandidates} from "../domain/publicationDuplicate.js";
-import {requireScreenPublicationRequestId, screenPublicationRequest} from "../domain/publicationRequest.js";
+import {readScreenPublicationReceiptSnapshot, requireScreenPublicationRequestId, screenPublicationRequest} from "../domain/publicationRequest.js";
 
 const MAX_BOARD_COPY_DELIVERIES = 100;
 
@@ -495,12 +496,15 @@ function normalizeBoardDate(value, {defaultToday = false} = {}) {
     return parsed;
 }
 
-export async function listPublishedFeed({workspaceIds, boardDate, weekStart, weekView, includePreparations = false, limit = 50, skip = 0, afterId, now = new Date()}) {
-    const week = publicationWeekWindow(weekStart, weekView);
-    const cursorPage = afterId !== undefined;
-    if (cursorPage && (week || typeof afterId !== "string" || afterId.length > 191)) {
-        throw publicationError("无效的作业板分页参数", "INVALID_FEED_CURSOR", 400);
-    }
+export function listPublishedFeed({workspaceIds, ...filters}) {
+    return readPublishedFeed(filters, () => resolvePublicFeedTargets(workspaceIds));
+}
+
+export function listScreenPublishedFeed({screenBinding, ...filters}) {
+    return readPublishedFeed(filters, () => resolveClassroomScreenWorkspaceIds(screenBinding));
+}
+
+async function resolvePublicFeedTargets(workspaceIds) {
     const targetIds = [...new Set((workspaceIds || []).filter(Boolean))];
     if (targetIds.length === 0) {
         throw publicationError("至少需要选择一个教学空间", "PUBLICATION_TARGET_REQUIRED", 400);
@@ -522,7 +526,17 @@ export async function listPublishedFeed({workspaceIds, boardDate, weekStart, wee
     if (termIds.size !== 1) {
         throw publicationError("一次只能读取同一学期的教学空间", "CROSS_TERM_TARGETS", 422);
     }
+    return targetIds;
+}
 
+async function readPublishedFeed({boardDate, weekStart, weekView, includePreparations = false, limit = 50, skip = 0,
+    afterId, now = new Date()}, resolveTargets) {
+    const week = publicationWeekWindow(weekStart, weekView);
+    const cursorPage = afterId !== undefined;
+    if (cursorPage && (week || typeof afterId !== "string" || afterId.length > 191)) {
+        throw publicationError("无效的作业板分页参数", "INVALID_FEED_CURSOR", 400);
+    }
+    const targetIds = await resolveTargets();
     const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
     const safeSkip = Math.max(Number(skip) || 0, 0);
     const selectedBoardDate = normalizeBoardDate(boardDate, {defaultToday: true});
@@ -839,38 +853,39 @@ function findScreenPublicationRejection(client, screenBindingId, clientRequestId
 
 export async function getScreenPublicationReceipt({screenBinding, clientRequestId}) {
     const requestId = requireScreenPublicationRequestId(clientRequestId);
-    const found = await prisma.publication.findFirst({
-        where: {creationScreenBindingId: screenBinding.id, creationRequestId: requestId},
-        select: {id: true, revisions: {
-            where: {action: "CREATED", screenBindingId: screenBinding.id},
-            orderBy: {revision: "asc"}, take: 1, select: {revision: true, snapshot: true},
-        }},
-    });
-    const original = found?.revisions[0];
-    const snapshot = original?.snapshot;
-    const scope = screenReceiptScope(screenBinding);
-    const targetIds = snapshot?.targetWorkspaceIds;
-    const rejected = found ? null : await findScreenPublicationRejection(prisma, screenBinding.id, requestId);
-    const recorded = rejected || (snapshot?.type === PUBLICATION_TYPES.ASSIGNMENT && Array.isArray(targetIds) && targetIds.length === 1
-        ? {...snapshot.creationScreenScope, boardDate: snapshot.boardDate, subjectId: snapshot.subjectId,
-            targetWorkspaceId: targetIds[0]}
-        : null);
-    if (matchesScreenReceiptScope(scope, recorded) && recorded.subjectId && recorded.boardDate) {
-        const targets = await resolveClassroomScreenWorkspaces(screenBinding);
-        const eligible = targets.some(workspace => workspace.id === recorded.targetWorkspaceId && (
-            workspace.type === "COURSE_GROUP" ? workspace.subjectId === recorded.subjectId
-                : workspace.subjectRules?.some(rule =>
-                    rule.subjectId === recorded.subjectId && rule.deliveryMode === "ADMIN_CLASS")
-        ));
-        if (eligible) {
-            return {clientRequestId: requestId, bindingId: screenBinding.id, ...scope,
-                boardDate: rejected ? rejected.boardDate.toISOString().slice(0, 10) : recorded.boardDate,
-                subjectId: recorded.subjectId, targetWorkspaceId: recorded.targetWorkspaceId,
-                ...(rejected ? {rejectionCode: "DUPLICATE_ASSIGNMENT_SUSPECTED"}
-                    : {publicationId: found.id, acceptedRevision: original.revision})};
+    return prisma.$transaction(async tx => {
+        // A placement change or credential rotation may have committed after HTTP authentication.
+        await tx.$queryRaw`SELECT id FROM "School" WHERE id = ${screenBinding.schoolId} FOR SHARE`;
+        await lockClassroomScreenWrite(tx, screenBinding);
+        const classroom = await tx.workspace.findFirst({
+            where: {id: screenBinding.administrativeClassId, type: "ADMIN_CLASS", isActive: true,
+                term: {schoolId: screenBinding.schoolId, status: "ACTIVE"}},
+            select: {termId: true},
+        });
+        if (!classroom) throw publicationError("大屏绑定的班级或学期已停用", "SCREEN_BINDING_INACTIVE", 409);
+
+        const scope = {...screenReceiptScope(screenBinding), termId: classroom.termId};
+        const found = await tx.publication.findFirst({
+            where: {creationScreenBindingId: screenBinding.id, creationRequestId: requestId},
+            select: {id: true, revisions: {
+                where: {action: "CREATED", actorType: "CLASSROOM_SCREEN", screenBindingId: screenBinding.id},
+                orderBy: {revision: "asc"}, take: 1, select: {revision: true, snapshot: true},
+            }},
+        });
+        const original = found?.revisions[0];
+        const rejected = found ? null : await findScreenPublicationRejection(tx, screenBinding.id, requestId);
+        const recorded = rejected ?? readScreenPublicationReceiptSnapshot(original?.snapshot);
+
+        // Historical proof grants only this original result. Current teaching rules still govern new writes.
+        if (!matchesScreenReceiptScope(scope, recorded)) {
+            throw publicationError("未查到本大屏的原提交", "SCREEN_PUBLICATION_RECEIPT_NOT_FOUND", 404);
         }
-    }
-    throw publicationError("未查到本大屏的原提交", "SCREEN_PUBLICATION_RECEIPT_NOT_FOUND", 404);
+        return {clientRequestId: requestId, bindingId: screenBinding.id, ...scope,
+            boardDate: rejected ? rejected.boardDate.toISOString().slice(0, 10) : recorded.boardDate,
+            subjectId: recorded.subjectId, targetWorkspaceId: recorded.targetWorkspaceId,
+            ...(rejected ? {rejectionCode: "DUPLICATE_ASSIGNMENT_SUSPECTED"}
+                : {publicationId: found.id, acceptedRevision: original.revision})};
+    }, {isolationLevel: "ReadCommitted"});
 }
 
 function assertScreenPublicationRequestHash(storedHash, requestHash) {
