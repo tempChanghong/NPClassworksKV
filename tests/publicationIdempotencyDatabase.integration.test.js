@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import {createHash, randomUUID} from "node:crypto";
 import {once} from "node:events";
 import test from "node:test";
+import {setTimeout as delay} from "node:timers/promises";
 import {verifyScreenBoardCopy} from "./helpers/screenBoardCopyDatabase.js";
 
 import express from "express";
+import {Client} from "pg";
 
 test("screen creation is idempotent across concurrent requests and later retries", {
     skip: process.env.RUN_DATABASE_TESTS !== "true",
@@ -211,6 +213,137 @@ test("screen creation is idempotent across concurrent requests and later retries
             await prisma.academicTerm.deleteMany({where: {schoolId: school.id}});
             await prisma.school.delete({where: {id: school.id}});
         }
+        if (account) await prisma.account.delete({where: {id: account.id}});
+        await prisma.$disconnect();
+    }
+});
+
+async function waitForLockWaiter(prisma, blockerPid) {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+        const [waiter] = await prisma.$queryRaw`SELECT pid FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'
+                AND ${blockerPid}::int = ANY(pg_blocking_pids(pid))`;
+        if (waiter) return waiter.pid;
+        await delay(25);
+    }
+    return null;
+}
+
+test("screen creation and concurrent changes to class subject rules serialize in both orders", {
+    skip: process.env.RUN_DATABASE_TESTS !== "true",
+}, async () => {
+    const {prisma} = await import("../utils/prisma.js");
+    const {authenticateClassroomScreen} = await import("../services/classroomScreenService.js");
+    const {getClassSubjectRules, previewClassSubjectRules, saveClassSubjectRules} =
+        await import("../services/classSubjectRulesService.js");
+    const {createScreenPublication, getScreenPublicationReceipt} = await import("../services/publicationService.js");
+
+    const token = randomUUID();
+    const lock = new Client({connectionString: process.env.DATABASE_URL});
+    const pending = [];
+    const start = operation => {
+        pending.push(operation);
+        operation.catch(() => {});
+        return operation;
+    };
+    let school;
+    let account;
+    let screen;
+    try {
+        account = await prisma.account.create({data: {provider: "integration-test", providerId: token}});
+        school = await prisma.school.create({data: {code: `DESTINATION-${token}`, name: "作业去向回归学校"}});
+        await prisma.schoolMember.create({data: {schoolId: school.id, accountId: account.id, role: "OWNER"}});
+        const term = await prisma.academicTerm.create({data: {
+            schoolId: school.id, name: "测试学期", academicYear: 2099, semester: 1, status: "ACTIVE",
+        }});
+        const grade = await prisma.grade.create({data: {termId: term.id, code: "G1", name: "高一"}});
+        const subject = await prisma.subject.create({data: {schoolId: school.id, code: "physics", name: "物理"}});
+        const room = await prisma.workspace.create({data: {
+            termId: term.id, gradeId: grade.id, code: "C1", name: "测试行政班", type: "ADMIN_CLASS",
+            subjectRules: {create: {subjectId: subject.id, deliveryMode: "ADMIN_CLASS"}},
+        }});
+        const group = await prisma.workspace.create({data: {
+            termId: term.id, gradeId: grade.id, subjectId: subject.id, code: "P1", name: "物理走班 A 组",
+            type: "COURSE_GROUP", sourceClasses: {create: {administrativeClassId: room.id}},
+        }});
+        screen = await prisma.classroomScreenBinding.create({data: {
+            schoolId: school.id, administrativeClassId: room.id, name: "测试大屏",
+            tokenHash: createHash("sha256").update(token).digest("hex"), createdByAccountId: account.id, lastUsedAt: new Date(),
+        }});
+        const screenBinding = await authenticateClassroomScreen(token);
+        const input = {
+            clientRequestId: randomUUID(), targetWorkspaceIds: [room.id], subjectId: subject.id,
+            content: "请按新的物理走班安排提交。", boardDate: "2099-01-01", publishAt: "2099-01-01T08:00:00.000Z",
+        };
+        const management = {managerAccountId: account.id, schoolId: school.id, classId: room.id, termId: term.id};
+        const current = await getClassSubjectRules(management);
+        const draft = {termId: term.id, baselineVersion: current.version, editArchived: false,
+            rows: [{subjectId: subject.id, mode: "COURSE_GROUP", compulsory: false}]};
+        const preview = await previewClassSubjectRules({...management, input: draft});
+        assert.equal(preview.canApply, true);
+
+        await lock.connect();
+        await lock.query("BEGIN");
+        const lockKey = JSON.stringify([screen.id, input.clientRequestId]);
+        const {rows: [{pid: lockerPid}]} = await lock.query(
+            "SELECT pg_backend_pid() AS pid, pg_advisory_xact_lock(hashtextextended($1, 0))", [lockKey]);
+        const oldPublication = start(createScreenPublication({screenBinding, input, terminalDuplicateRejection: true}));
+        assert.ok(await waitForLockWaiter(prisma, lockerPid), "原作业请求应当等待所持有的请求锁");
+
+        const saved = await saveClassSubjectRules({...management, input: {...draft, requestId: randomUUID(),
+            previewVersion: preview.version, confirmedSourceIds: [], confirmClear: false}});
+        assert.equal(saved.state, "APPLIED");
+        await lock.query("COMMIT");
+
+        await assert.rejects(oldPublication, error => error.code === "PUBLICATION_VALIDATION_FAILED" &&
+            error.details?.errors.some(item => item.code === "COURSE_GROUP_TARGET_REQUIRED"));
+        const publicationFilter = {creationScreenBindingId: screen.id};
+        assert.equal(await prisma.publication.count({where: publicationFilter}), 0);
+        assert.equal(await prisma.publicationRevision.count({where: {screenBindingId: screen.id}}), 0);
+
+        const updatedBinding = await authenticateClassroomScreen(token);
+        await assert.rejects(getScreenPublicationReceipt({screenBinding: updatedBinding, clientRequestId: input.clientRequestId}),
+            {code: "SCREEN_PUBLICATION_RECEIPT_NOT_FOUND"});
+        const groupInput = {...input, clientRequestId: randomUUID(), targetWorkspaceIds: [group.id]};
+        const created = await createScreenPublication({screenBinding: updatedBinding, input: groupInput});
+        assert.deepEqual(created.targets.map(target => target.workspaceId), [group.id]);
+        assert.equal((await createScreenPublication({screenBinding: updatedBinding, input: groupInput})).id, created.id);
+        const receipt = await getScreenPublicationReceipt({screenBinding: updatedBinding, clientRequestId: groupInput.clientRequestId});
+        assert.equal(receipt.publicationId, created.id);
+        assert.equal(receipt.targetWorkspaceId, group.id);
+        assert.equal(await prisma.publication.count({where: publicationFilter}), 1);
+        assert.equal(await prisma.publicationRevision.count({where: {screenBindingId: screen.id}}), 1);
+
+        const restoreDraft = {...draft, baselineVersion: saved.current.version,
+            rows: [{subjectId: subject.id, mode: "ADMIN_CLASS", compulsory: false}]};
+        const restorePreview = await previewClassSubjectRules({...management, input: restoreDraft});
+        assert.equal(restorePreview.canApply, true);
+        const earlierInput = {...groupInput, clientRequestId: randomUUID(), boardDate: "2099-01-02"};
+        await lock.query("BEGIN");
+        const boardLockKey = JSON.stringify(["assignment-board", group.id, new Date(earlierInput.boardDate).toISOString()]);
+        await lock.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [boardLockKey]);
+        const earlierPublication = start(createScreenPublication({screenBinding: updatedBinding, input: earlierInput}));
+        const publisherPid = await waitForLockWaiter(prisma, lockerPid);
+        assert.ok(publisherPid, "走班作业应当先取得学校锁，再等待当天板面锁");
+
+        const ruleRestore = start(saveClassSubjectRules({...management, input: {...restoreDraft, requestId: randomUUID(),
+            previewVersion: restorePreview.version, confirmedSourceIds: [group.id], confirmClear: false}}));
+        assert.ok(await waitForLockWaiter(prisma, publisherPid), "规则变更应等待先取得学校锁的作业发布");
+        await lock.query("COMMIT");
+
+        const earlier = await earlierPublication;
+        assert.deepEqual(earlier.targets.map(target => target.workspaceId), [group.id]);
+        assert.equal((await ruleRestore).state, "APPLIED");
+        assert.equal(await prisma.publication.count({where: {...publicationFilter, creationRequestId: earlierInput.clientRequestId}}), 1);
+        assert.equal(await prisma.publicationRevision.count({where: {publicationId: earlier.id}}), 1);
+        const restoredBinding = await authenticateClassroomScreen(token);
+        await assert.rejects(getScreenPublicationReceipt({screenBinding: restoredBinding, clientRequestId: earlierInput.clientRequestId}),
+            {code: "SCREEN_PUBLICATION_RECEIPT_NOT_FOUND"});
+    } finally {
+        await lock.end();
+        await Promise.allSettled(pending);
+        if (screen) await prisma.publication.deleteMany({where: {creationScreenBindingId: screen.id}});
+        if (school) await prisma.school.delete({where: {id: school.id}});
         if (account) await prisma.account.delete({where: {id: account.id}});
         await prisma.$disconnect();
     }

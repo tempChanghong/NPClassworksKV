@@ -882,18 +882,28 @@ function assertScreenPublicationRequestHash(storedHash, requestHash) {
 export async function createScreenPublication({screenBinding, input, terminalDuplicateRejection = false}) {
     const request = screenPublicationRequest(input);
     if (!request && terminalDuplicateRejection) requireScreenPublicationRequestId(input?.clientRequestId);
-    const targetIds = Array.isArray(input?.targetWorkspaceIds) ? input.targetWorkspaceIds : [];
-    const workspaces = await loadPublicationWorkspaces(targetIds);
-    const normalized = validateScreenAssignment(screenBinding, input, workspaces);
-    await assertSubjectMatchesTargets(normalized.subjectId, workspaces);
-    const scope = screenReceiptScope(screenBinding);
+    const targetIds = new Set(Array.isArray(input?.targetWorkspaceIds) ? input.targetWorkspaceIds : []);
     const {publication, replayed, rejected} = await prisma.$transaction(async (tx) => {
         if (request) {
             // Serialize accepted and refused outcomes for the original ID across processes.
             const lockKey = JSON.stringify([screenBinding.id, request.id]);
             await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
         }
+        // Course and class changes hold the same school lock exclusively.
+        // Read the current rules after waiting, and hold the shared lock through the write.
+        await tx.$queryRaw`SELECT id FROM "School" WHERE id = ${screenBinding.schoolId} FOR SHARE`;
         await lockClassroomScreenWrite(tx, screenBinding);
+        const candidates = await loadPublicationWorkspaces([screenBinding.administrativeClassId, ...targetIds], tx);
+        const administrativeClass = candidates.find(workspace => workspace.id === screenBinding.administrativeClassId);
+        if (administrativeClass?.type !== "ADMIN_CLASS" || administrativeClass.term.schoolId !== screenBinding.schoolId ||
+            administrativeClass.term.status !== "ACTIVE") {
+            throw publicationError("大屏绑定的班级或学期已停用", "SCREEN_BINDING_INACTIVE", 409);
+        }
+        const currentBinding = {...screenBinding, administrativeClass};
+        const workspaces = candidates.filter(workspace => targetIds.has(workspace.id));
+        const normalized = validateScreenAssignment(currentBinding, input, workspaces);
+        await assertSubjectMatchesTargets(normalized.subjectId, workspaces, tx);
+        const scope = screenReceiptScope(currentBinding);
         if (request) {
             const existing = await tx.publication.findFirst({
                 where: {creationScreenBindingId: screenBinding.id, creationRequestId: request.id},
@@ -901,7 +911,7 @@ export async function createScreenPublication({screenBinding, input, terminalDup
             });
             if (existing) {
                 assertScreenPublicationRequestHash(existing.creationRequestHash, request.hash);
-                assertScreenCanAccessPublication(screenBinding, existing);
+                assertScreenCanAccessPublication(currentBinding, existing);
                 return {publication: existing, replayed: true};
             }
             const refused = await findScreenPublicationRejection(tx, screenBinding.id, request.id);
@@ -926,12 +936,12 @@ export async function createScreenPublication({screenBinding, input, terminalDup
             }});
             return {rejected: true};
         }
-        const created = await insertScreenAssignment(tx, screenBinding, normalized, request);
+        const created = await insertScreenAssignment(tx, currentBinding, normalized, request);
         return {publication: await tx.publication.findUnique({where: {id: created.id}, include: publicationInclude}), replayed: false};
-    });
+    }, {isolationLevel: "ReadCommitted"});
     // Respond with the terminal code only after the refusal is durably committed.
     if (rejected) throw publicationError("已拒绝重复作业，本次提交已结束", "SCREEN_PUBLICATION_DUPLICATE_FINAL", 409);
-    if (!replayed) emitPublicationEvent("publication.created", publication, normalized.targetWorkspaceIds);
+    if (!replayed) emitPublicationEvent("publication.created", publication, publication.targets.map(target => target.workspaceId));
     return publication;
 }
 
