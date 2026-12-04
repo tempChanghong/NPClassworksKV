@@ -27,6 +27,13 @@ export function screenPublicationRequest(input) {
     return {id, hash: createHash("sha256").update(JSON.stringify(canonical(payload))).digest("hex")};
 }
 
+export function screenPublicationEditRequest(publicationId, expectedRevision, input) {
+    if (input?.clientRequestId === undefined) return null;
+    const {clientRequestId, ...payload} = input;
+    return {id: requireScreenPublicationRequestId(clientRequestId),
+        hash: createHash("sha256").update(JSON.stringify(canonical({publicationId, expectedRevision, payload}))).digest("hex")};
+}
+
 export function readScreenPublicationReceiptSnapshot(snapshot) {
     if (snapshot?.type !== PUBLICATION_TYPES.ASSIGNMENT || !Array.isArray(snapshot.targetWorkspaceIds) ||
         snapshot.targetWorkspaceIds.length !== 1) return null;

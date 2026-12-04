@@ -272,6 +272,11 @@ export type ClassroomScreenBinding = Prisma.ClassroomScreenBindingModel
  */
 export type ClassroomScreenPublicationRejection = Prisma.ClassroomScreenPublicationRejectionModel
 /**
+ * Model ClassroomScreenPublicationEditReceipt
+ * 原编号只保存教室作业修改的已提交证据，不复制正文或依赖作业仍可见。
+ */
+export type ClassroomScreenPublicationEditReceipt = Prisma.ClassroomScreenPublicationEditReceiptModel
+/**
  * Model NpepNoiseDevice
  * 
  */

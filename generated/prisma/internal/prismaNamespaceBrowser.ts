@@ -101,6 +101,7 @@ export const ModelName = {
   PublicationTarget: 'PublicationTarget',
   ClassroomScreenBinding: 'ClassroomScreenBinding',
   ClassroomScreenPublicationRejection: 'ClassroomScreenPublicationRejection',
+  ClassroomScreenPublicationEditReceipt: 'ClassroomScreenPublicationEditReceipt',
   NpepNoiseDevice: 'NpepNoiseDevice',
   NpepStudyReport: 'NpepStudyReport',
   NpepNoiseScheduleDevice: 'NpepNoiseScheduleDevice',
@@ -839,6 +840,25 @@ export const ClassroomScreenPublicationRejectionScalarFieldEnum = {
 } as const
 
 export type ClassroomScreenPublicationRejectionScalarFieldEnum = (typeof ClassroomScreenPublicationRejectionScalarFieldEnum)[keyof typeof ClassroomScreenPublicationRejectionScalarFieldEnum]
+
+
+export const ClassroomScreenPublicationEditReceiptScalarFieldEnum = {
+  screenBindingId: 'screenBindingId',
+  clientRequestId: 'clientRequestId',
+  requestHash: 'requestHash',
+  schoolId: 'schoolId',
+  termId: 'termId',
+  administrativeClassId: 'administrativeClassId',
+  subjectId: 'subjectId',
+  targetWorkspaceId: 'targetWorkspaceId',
+  boardDate: 'boardDate',
+  originalPublicationId: 'originalPublicationId',
+  publicationId: 'publicationId',
+  baseRevision: 'baseRevision',
+  acceptedRevision: 'acceptedRevision'
+} as const
+
+export type ClassroomScreenPublicationEditReceiptScalarFieldEnum = (typeof ClassroomScreenPublicationEditReceiptScalarFieldEnum)[keyof typeof ClassroomScreenPublicationEditReceiptScalarFieldEnum]
 
 
 export const NpepNoiseDeviceScalarFieldEnum = {

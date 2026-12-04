@@ -22,6 +22,14 @@ function match(item, where) {
     return true;
 }
 before(async () => {
+    const tokenHash = createHash("sha256").update("screen-token").digest("hex");
+    stub(prisma, "$transaction", async operation => operation(prisma));
+    stub(prisma, "$queryRaw", async ([query]) => {
+        if (query.includes('FROM "ClassroomScreenBinding"'))
+            return [{id: "screen-a", isActive: true, tokenHash, credentialVersion: 1, administrativeClassId: "class-a"}];
+        if (query.includes('FROM "School"')) return [{id: "school-a"}];
+        throw new Error("Unexpected SQL in publication authorization fixture");
+    });
     stub(prisma.account, "findUnique", async () => ({id: "teacher", provider, tokenVersion: 1}));
     stub(prisma.workspaceMember, "findMany", async () => teacherMembership ? [{workspaceId: "group", role: "TEACHER"}] : []);
     stub(prisma.schoolMember, "findMany", async () => []);
@@ -36,9 +44,9 @@ before(async () => {
     stub(prisma.publication, "updateMany", async () => { writes++; return {count: 1}; });
     stub(prisma.auditLog, "create", async () => ({}));
     stub(prisma.classroomScreenBinding, "findUnique", async ({where}) =>
-        where.tokenHash === createHash("sha256").update("screen-token").digest("hex") ? {
+        where.tokenHash === tokenHash ? {
             id: "screen-a", schoolId: "school-a", administrativeClassId: "class-a", isActive: true, lastUsedAt: new Date(),
-            administrativeClass: workspaces[0],
+            tokenHash, credentialVersion: 1, administrativeClass: workspaces[0],
         } : null);
     const app = express(); app.use(express.json());
     app.use("/api/v2/publications", publicationsRouter);
