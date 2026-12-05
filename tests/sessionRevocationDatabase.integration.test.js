@@ -5,6 +5,15 @@ import {setTimeout as delay} from "node:timers/promises";
 
 const enabled = process.env.RUN_DATABASE_TESTS === "true";
 const hash = value => createHash("sha256").update(value).digest("hex");
+const schoolReadLock = /FROM "School".*FOR SHARE/s;
+const schoolWriteLock = /FROM "School".*FOR UPDATE/s;
+const bindingUpdate = /UPDATE.*"ClassroomScreenBinding"/s;
+
+function trackRequest(promise) {
+    // The HTTP request can fail while the test is still observing PostgreSQL.
+    promise.catch(() => {});
+    return promise;
+}
 
 async function eventually(check, message) {
     const deadline = Date.now() + 3500;
@@ -113,11 +122,30 @@ test("persisted revocation and concurrent queued uploads use real HTTP and Postg
         }};
     }
 
-    async function waitBlockedBy(pid, pattern) {
+    async function waitBlockedBy(pattern, ...pids) {
         return eventually(async () => {
-            const result = await observer.query("SELECT pid, query FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))", [pid]);
+            const result = await observer.query("SELECT pid, query FROM pg_stat_activity WHERE pg_blocking_pids(pid) && $1::int[]", [pids]);
             return result.rows.find(row => pattern.test(row.query));
-        }, `expected a database query blocked by ${pid}: ${pattern}`);
+        }, `expected a database query blocked by ${pids.join(" or ")}: ${pattern}`);
+    }
+
+    async function revokeAheadOfSchoolScopedWrite(f, operation, send) {
+        const blocker = await gate('SELECT id FROM "School" WHERE id = $1 FOR UPDATE', [f.school.id]);
+        let revocation, write;
+        try {
+            // Queue revocation first. The writer still authenticates over HTTP and
+            // reaches its transaction before revocation can change the binding.
+            revocation = trackRequest(f.revoke(operation));
+            const revoker = await waitBlockedBy(schoolWriteLock, blocker.pid);
+            write = trackRequest(send());
+            await waitBlockedBy(schoolReadLock, blocker.pid, revoker.pid);
+            await blocker.release();
+            assert.equal((await revocation).status, 200);
+            return await write;
+        } finally {
+            await blocker.release();
+            await Promise.allSettled([revocation, write].filter(Boolean));
+        }
     }
 
     for (const operation of ["disable", "reset"]) {
@@ -154,8 +182,8 @@ test("persisted revocation and concurrent queued uploads use real HTTP and Postg
             const blocker = await gate("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [lockKey]);
             let upload;
             try {
-                upload = f.upload();
-                await waitBlockedBy(blocker.pid, /pg_advisory_xact_lock/);
+                upload = trackRequest(f.upload());
+                await waitBlockedBy(/pg_advisory_xact_lock/, blocker.pid);
                 assert.equal((await f.revoke(operation)).status, 200);
                 await blocker.release();
                 const result = await upload;
@@ -172,24 +200,14 @@ test("persisted revocation and concurrent queued uploads use real HTTP and Postg
 
         await t.test(`${operation} also rejects a stale upload without a client request ID`, async () => {
             const f = await fixture();
-            const blocker = await gate('LOCK TABLE "Subject" IN ACCESS EXCLUSIVE MODE');
-            let upload;
             try {
                 const {clientRequestId: _requestId, ...input} = f.input;
-                upload = f.upload(input);
-                await waitBlockedBy(blocker.pid, /FROM.*"Subject"/s);
-                assert.equal((await f.revoke(operation)).status, 200);
-                await blocker.release();
-                const result = await upload;
+                const result = await revokeAheadOfSchoolScopedWrite(f, operation, () => f.upload(input));
                 assert.equal(result.status, 401, JSON.stringify(result));
                 assert.equal(result.body.code, "SCREEN_TOKEN_INVALID");
                 assert.equal(await prisma.publication.count({where: {latestScreenBindingId: f.binding.id}}), 0);
                 assert.equal(await prisma.publicationRevision.count({where: {screenBindingId: f.binding.id}}), 0);
-            } finally {
-                await blocker.release();
-                if (upload) await upload.catch(() => {});
-                await f.cleanup();
-            }
+            } finally { await f.cleanup(); }
         });
 
         await t.test(`an upload already holding its authorization lock commits once before ${operation}`, async () => {
@@ -197,10 +215,10 @@ test("persisted revocation and concurrent queued uploads use real HTTP and Postg
             const blocker = await gate('LOCK TABLE "Publication" IN SHARE MODE');
             let upload, revocation;
             try {
-                upload = f.upload();
-                const writer = await waitBlockedBy(blocker.pid, /INSERT INTO.*"Publication"/s);
-                revocation = f.revoke(operation);
-                await waitBlockedBy(writer.pid, /UPDATE.*"ClassroomScreenBinding"/s);
+                upload = trackRequest(f.upload());
+                const writer = await waitBlockedBy(/INSERT INTO.*"Publication"/s, blocker.pid);
+                revocation = trackRequest(f.revoke(operation));
+                await waitBlockedBy(schoolWriteLock, writer.pid);
                 await blocker.release();
                 assert.equal((await upload).status, 201);
                 assert.equal((await revocation).status, 200);
@@ -227,6 +245,7 @@ test("persisted revocation and concurrent queued uploads use real HTTP and Postg
                 snapshot: () => prisma.classAttendanceDay.findMany({where: {administrativeClassId: f.workspace.id}}),
                 beforeGate: 'LOCK TABLE "AdministrativeClassStudent" IN ACCESS EXCLUSIVE MODE',
                 beforeQuery: /FROM.*"AdministrativeClassStudent"/s,
+                revocationQuery: bindingUpdate,
                 writeGate: 'LOCK TABLE "ClassAttendanceDay" IN SHARE MODE',
                 writeQuery: /(?:INSERT INTO|UPDATE).*"ClassAttendanceDay"/s,
                 assertSuccess: async () => {
@@ -253,8 +272,9 @@ test("persisted revocation and concurrent queued uploads use real HTTP and Postg
                 : request(endpoint, {...f.screenHeaders, "If-Match": '"1"'}, "PATCH", {content: "修改后", targetWorkspaceIds: [f.workspace.id]}),
             snapshot: () => prisma.publication.findMany({where: {subjectId: f.subject.id}, orderBy: {id: "asc"},
                 include: {targets: {orderBy: {workspaceId: "asc"}}, revisions: {orderBy: {revision: "asc"}}}}),
-            beforeGate: kind === "restore" ? 'LOCK TABLE "PublicationRevision" IN ACCESS EXCLUSIVE MODE' : 'LOCK TABLE "Subject" IN ACCESS EXCLUSIVE MODE',
-            beforeQuery: kind === "restore" ? /FROM.*"PublicationRevision"/s : /FROM.*"Subject"/s,
+            beforeGate: kind === "restore" ? 'LOCK TABLE "PublicationRevision" IN ACCESS EXCLUSIVE MODE' : null,
+            beforeQuery: /FROM.*"PublicationRevision"/s,
+            revocationQuery: kind === "restore" ? bindingUpdate : schoolWriteLock,
             writeGate: 'LOCK TABLE "Publication" IN SHARE MODE',
             writeQuery: /UPDATE.*"Publication"/s,
             assertSuccess: async () => {
@@ -274,11 +294,15 @@ test("persisted revocation and concurrent queued uploads use real HTTP and Postg
                 try {
                     const action = await prepareWrite(f, kind);
                     const before = await action.snapshot();
-                    blocker = await gate(action.beforeGate);
-                    write = action.send();
-                    await waitBlockedBy(blocker.pid, action.beforeQuery);
-                    assert.equal((await f.revoke(operation)).status, 200);
-                    await blocker.release();
+                    if (action.beforeGate) {
+                        blocker = await gate(action.beforeGate);
+                        write = trackRequest(action.send());
+                        await waitBlockedBy(action.beforeQuery, blocker.pid);
+                        assert.equal((await f.revoke(operation)).status, 200);
+                        await blocker.release();
+                    } else {
+                        write = revokeAheadOfSchoolScopedWrite(f, operation, action.send);
+                    }
                     const response = await write;
                     assert.equal(response.status, 401, `stale ${kind}: ${JSON.stringify(response)}`);
                     assert.equal(response.body.code, "SCREEN_TOKEN_INVALID");
@@ -295,10 +319,10 @@ test("persisted revocation and concurrent queued uploads use real HTTP and Postg
                 try {
                     const action = await prepareWrite(f, kind);
                     blocker = await gate(action.writeGate);
-                    write = action.send();
-                    const writer = await waitBlockedBy(blocker.pid, action.writeQuery);
-                    revoke = f.revoke(operation);
-                    await waitBlockedBy(writer.pid, /UPDATE.*"ClassroomScreenBinding"/s);
+                    write = trackRequest(action.send());
+                    const writer = await waitBlockedBy(action.writeQuery, blocker.pid);
+                    revoke = trackRequest(f.revoke(operation));
+                    await waitBlockedBy(action.revocationQuery, writer.pid);
                     await blocker.release();
                     assert.equal((await write).status, 200);
                     assert.equal((await revoke).status, 200);
