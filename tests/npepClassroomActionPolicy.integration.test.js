@@ -196,6 +196,18 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
       assert.deepEqual(view.screens[0].observed, ack(password));
       assert.equal((await adminCall(roomPath, undefined, 6)).data.screens[0].observed, null);
 
+      // A Console can retain an older draft across a server upgrade.
+      const olderClassEdit = {...draft('CLASS', first.id), classActionOverrides: {
+        ...unset, exitBackground: {rule: choice('DENY')},
+      }};
+      const olderClassReset = draft('CLASS', first.id);
+      for (const change of [olderClassEdit, olderClassReset]) {
+        const result = await preview(change, 7);
+        assert.equal(result.status, 409, 'an omitted Banjian override cannot clear the class rule');
+        assert.equal(result.error.code, 'ACTION_POLICY_CLIENT_UPGRADE_REQUIRED');
+      }
+      assert.deepEqual((await readDevice()).actions.openStudyBanjian, choice('VERIFY', 'CLASS_PASSWORD'));
+
       await publish(classDraft(null), 1);
       assert.deepEqual((await readDevice()).actions.openStudyBanjian, choice('ALLOW'));
       await publish(gradeDraft(choice('DENY')), 2);

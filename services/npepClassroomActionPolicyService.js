@@ -413,6 +413,11 @@ async function prepare(tx, config, schoolId, change, schemaVersion) {
         scopes.some(row => row?.actions?.[action] || row?.classActionOverrides?.[action])))
       fail(409, 'ACTION_POLICY_CLIENT_UPGRADE_REQUIRED');
   }
+  // A draft assembled with the old catalog cannot explicitly restore the Banjian override.
+  if (schemaVersion >= 7 && change.operation === 'SET_POLICY' && change.scopeKind === 'CLASS' &&
+      ruleAt(state, change)?.classActionOverrides?.[STUDY_BANJIAN] &&
+      !Object.hasOwn(change.classActionOverrides ?? {}, STUDY_BANJIAN))
+    fail(409, 'ACTION_POLICY_CLIENT_UPGRADE_REQUIRED');
   const classroom = change.scopeKind === 'CLASS' ? selection.rooms[0] : null;
   const inheritedModeSwitch = classroom ? ruleAt(state, gradeScope(classroom))?.actions?.[MODE_SWITCH] : null;
   const after = historicalAfter ?? changeState(state, change, schemaVersion, inheritedModeSwitch);
