@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {randomBytes, randomUUID} from 'node:crypto';
+import {writeFile} from 'node:fs/promises';
 import express from 'express';
 import {createNpepRouter} from '../routes/v2/npep.js';
 import {generateAccessToken} from '../utils/tokenManager.js';
@@ -35,6 +36,7 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
           ...(actionSchema >= 4 ? {'X-NPEP-Manual-Study-Policy': '1'} : {}),
           ...(actionSchema >= 5 ? {'X-NPEP-Manual-Recording-Policy': '1'} : {}),
           ...(actionSchema >= 6 ? {'X-NPEP-Managed-Uninstall-Policy': '1'} : {}),
+          ...(actionSchema >= 7 ? {'X-NPEP-Study-Banjian-Policy': '1'} : {}),
           ...(website ? {'X-NPEP-Website-Policy': '1'} : {}),
           ...(website >= 2 ? {'X-NPEP-Website-Policy-Automation': '1'} : {}),
           ...(website === 3 ? {'X-NPEP-Website-Policy-Timing': '1'} : {})},
@@ -101,6 +103,139 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
       {requestId: randomUUID(), context: device.context, sequence, microphones: [], cameras: [], unlocked: false,
         appliedRevision: 0, credentialRevision: 0, selectedMicrophoneId: null, selectedCameraId: null, error: null,
         ...(actionPolicyReceipt === undefined ? {} : {actionPolicyReceipt})});
+    await t.test('study Banjian rules apply independently, with scoped v7 receipts and legacy readers unchanged', async () => {
+      const school = await makeSchool('自习班笺专项学校');
+      const owner = await session(school.id, 'OWNER');
+      const term = await prisma.academicTerm.create({data: {schoolId: school.id, name: '专项学期',
+        academicYear: 2099, semester: 1, status: 'ACTIVE'}});
+      const grade = await prisma.grade.create({data: {termId: term.id, name: '专项年级', code: 'BANJIAN'}});
+      const room = (name, code) => prisma.workspace.create({data: {termId: term.id, gradeId: grade.id,
+        type: 'ADMIN_CLASS', name, code}});
+      const first = await room('专项一班', '01'), second = await room('专项二班', '02');
+      const front = await device(first, '专项前屏', {school, owner});
+      const neighbor = await device(second, '隔壁前屏', {school, owner});
+      const schoolPath = `/schools/${school.id}`;
+      const policyPath = `${schoolPath}/${schoolPolicy}`;
+      const roomPath = `${policyPath}/scope/${term.id}/CLASS/${first.id}`;
+      const devicePath = '/device/school-management';
+      const adminCall = (route, body, schema = 7) => request(route, owner.token, body, '0.16', schema);
+      const unset = {stopScheduledMonitoring: null, exitBackground: null, switchClassroomMode: null,
+        startManualStudy: null, startManualRecording: null, uninstallTools: null};
+      const draft = (scopeKind, scopeId) => ({termId: term.id, scopeKind, scopeId, operation: 'SET_POLICY',
+        actions: null, usbKey: null, keyId: null});
+      const gradeDraft = rule => ({...draft('GRADE', grade.id), actions: rule && {...unset, openStudyBanjian: rule}});
+      const classDraft = override => ({...draft('CLASS', first.id), classActionOverrides: {...unset, openStudyBanjian: override}});
+      const preview = (change, schema) => adminCall(`${policyPath}/preview`, {requestId: randomUUID(), change}, schema);
+      async function publish(change, expectedClasses) {
+        const previewed = await preview(change);
+        assert.equal(previewed.status, 200, JSON.stringify(previewed.error));
+        assert.equal(previewed.data.canApply, true, JSON.stringify(previewed.data.issues));
+        const command = {requestId: randomUUID(), change, expectedVersion: previewed.data.version};
+        const saved = await adminCall(policyPath, command);
+        assert.equal(saved.status, 200, JSON.stringify(saved.error));
+        assert.equal(saved.data.changedClasses, expectedClasses);
+        assert.deepEqual((await adminCall(policyPath, command)).data, saved.data);
+        return saved.data;
+      }
+      const ack = ({schemaVersion, revision, policyId}) => ({schemaVersion, revision, policyId, error: null});
+      const readFrame = async (target = front, schema = 7) => {
+        const reply = await request(devicePath, target.bearer, undefined, '0.16', schema);
+        assert.equal(reply.status, 200, JSON.stringify(reply.error));
+        return reply.data;
+      };
+      const readDevice = async (target = front, schema = 7) => (await readFrame(target, schema)).actionPolicy;
+
+      assert.equal((await adminCall(policyPath)).data.supportsStudyBanjianPolicy, true);
+      const passwordDraft = classDraft({rule: choice('VERIFY', 'CLASS_PASSWORD')});
+      const invalid = await preview(passwordDraft);
+      assert.equal(invalid.data.canApply, false);
+      assert.deepEqual(invalid.data.issues.map(issue => issue.action), ['openStudyBanjian']);
+      const management = `${schoolPath}/class-management/${front.binding.id}`;
+      const credential = (await adminCall(management)).data;
+      const fixturePassword = randomBytes(24).toString('base64url');
+      assert.equal((await adminCall(management, {requestId: randomUUID(), expectedRevision: credential.revision,
+        enabled: false, secret: fixturePassword})).status, 200);
+      const legacy = await readDevice(front, 5), defaultFrame = await readFrame();
+      const defaultPolicy = defaultFrame.actionPolicy;
+      assert.equal(defaultPolicy.schemaVersion, 7);
+      assert.equal(defaultPolicy.actions.openStudyBanjian, null);
+      assert.equal(Object.hasOwn(defaultPolicy.actions, 'uninstallTools'), false);
+      assert.equal(defaultPolicy.policyId, legacy.policyId);
+      assert.deepEqual(defaultPolicy.usbKeys, []);
+      assert.equal((await observe(front, 1, ack(defaultPolicy))).status, 200);
+      assert.deepEqual((await adminCall(roomPath, undefined, 6)).data.screens[0].observed, ack(legacy));
+      assert.equal((await preview(gradeDraft(choice('VERIFY', 'USB')))).error.code, 'INVALID_REQUEST');
+
+      await publish(gradeDraft(choice('ALLOW')), 2);
+      const allowFrame = await readFrame();
+      const explicit = allowFrame.actionPolicy;
+      assert.deepEqual(explicit.actions.openStudyBanjian, choice('ALLOW'));
+      assert.equal(explicit.source, 'GRADE');
+      assert.notEqual(explicit.policyId, defaultPolicy.policyId);
+      assert.equal((await adminCall(roomPath)).data.rooms[0].before.minimumReceiptSchema, 7);
+      const gradeReset = gradeDraft(null);
+      assert.equal((await preview(gradeReset, 6)).error.code, 'ACTION_POLICY_CLIENT_UPGRADE_REQUIRED');
+      const old = (await adminCall(roomPath, undefined, 6)).data;
+      assert.equal(old.inheritedGradeActions, null);
+      assert.equal(old.rooms[0].before.requiredRevision, 0);
+      assert.equal((await readDevice(front, 5)).policyId, legacy.policyId);
+      assert.equal((await readDevice(front, 5)).source, 'LEGACY');
+
+      const verified = await publish(passwordDraft, 1);
+      const passwordFrame = await readFrame();
+      const password = passwordFrame.actionPolicy;
+      assert.deepEqual(password.actions.openStudyBanjian, choice('VERIFY', 'CLASS_PASSWORD'));
+      assert.deepEqual((await readDevice(neighbor)).actions.openStudyBanjian, choice('ALLOW'));
+      assert.equal((await observe(front, 2, ack(await readDevice(front, 5)))).status, 200);
+      let view = (await adminCall(roomPath)).data;
+      assert.equal(view.rooms[0].before.requiredRevision, verified.revision);
+      assert.equal(view.rooms[0].before.actionOrigins.openStudyBanjian, 'CLASS');
+      assert.notEqual(view.screens[0].observed.policyId, password.policyId);
+      assert.equal((await observe(front, 3, ack(password))).status, 200);
+      view = (await adminCall(roomPath)).data;
+      assert.deepEqual(view.screens[0].observed, ack(password));
+      assert.equal((await adminCall(roomPath, undefined, 6)).data.screens[0].observed, null);
+
+      await publish(classDraft(null), 1);
+      assert.deepEqual((await readDevice()).actions.openStudyBanjian, choice('ALLOW'));
+      await publish(gradeDraft(choice('DENY')), 2);
+      const denyFrame = await readFrame();
+      assert.deepEqual(denyFrame.actionPolicy.actions.openStudyBanjian, choice('DENY'));
+      await publish(classDraft({rule: null}), 1);
+      const reset = await readDevice();
+      assert.equal(reset.source, 'CLASS');
+      assert.equal(reset.actions.openStudyBanjian, null);
+      assert.equal((await adminCall(roomPath)).data.rooms[0].before.minimumReceiptSchema, 7);
+      assert.deepEqual((await readDevice(neighbor)).actions.openStudyBanjian, choice('DENY'));
+      await publish(classDraft(null), 1);
+      await publish(gradeReset, 2);
+      assert.equal((await readDevice()).policyId, defaultPolicy.policyId);
+
+      const partial = gradeDraft(choice('DENY'));
+      partial.actions.exitBackground = choice('DENY');
+      await publish(partial, 2);
+      const oldPartial = await readDevice(front, 5);
+      assert.equal(oldPartial.actions.stopScheduledMonitoring, null);
+      assert.deepEqual(oldPartial.actions.exitBackground, choice('DENY'));
+      assert.equal(Object.hasOwn(oldPartial.actions, 'openStudyBanjian'), false);
+      assert.deepEqual((await readDevice()).actions.openStudyBanjian, choice('DENY'));
+      await publish({...partial, actions: {...partial.actions, openStudyBanjian: null}}, 2);
+      const legacyGradePath = `${policyPath}/scope/${term.id}/GRADE/${grade.id}`;
+      for (const scope of [legacyGradePath, roomPath]) {
+        const legacyScope = await adminCall(scope, undefined, 6);
+        assert.equal(legacyScope.status, 409);
+        assert.equal(legacyScope.error.code, 'ACTION_POLICY_CLIENT_UPGRADE_REQUIRED');
+        assert.equal((await adminCall(scope)).status, 200);
+      }
+      assert.equal((await preview(gradeReset, 6)).error.code, 'ACTION_POLICY_CLIENT_UPGRADE_REQUIRED');
+      await publish(gradeReset, 2);
+      // The Win10 acceptance runner replays actual responses, scoped to this synthetic device.
+      const fixtureFile = process.env.NPEP_STUDY_BANJIAN_FIXTURE;
+      if (fixtureFile) await writeFile(fixtureFile, JSON.stringify({isolated: true, password: fixturePassword,
+        scope: {schoolId: school.id, termId: term.id, classId: first.id, gradeId: grade.id},
+        policies: {default: defaultFrame, allow: allowFrame, password: passwordFrame, deny: denyFrame}}, null, 2), {mode: 0o600});
+    });
+
     await t.test('managed background evidence remains specific to the current screen and session', async () => {
       const school = await makeSchool('受管回执专项学校');
       const owner = await session(school.id, 'OWNER');
