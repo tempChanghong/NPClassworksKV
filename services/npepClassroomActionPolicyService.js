@@ -295,13 +295,21 @@ async function screenEvidence(tx, config, schoolId, rooms, schemaVersion, state)
   const byDevice = new Map(inventory.map(row => [row.deviceId, row.data]));
   // Schema 6 is an admin projection only. Its Console accepts device receipts through schema 5.
   const deviceSchema = schemaVersion === 6 ? 5 : schemaVersion;
-  const unsupported = new Set(deviceSchema < 7 ? rooms.filter(room => {
-    const required = minimumReceiptSchema(resolvePolicy(state, room), 7);
-    return required >= 4 && required > deviceSchema;
-  }).map(room => room.id) : []);
+  const legacyPolicies = new Map();
+  if (deviceSchema < 7) {
+    for (const room of rooms) {
+      const resolved = resolvePolicy(state, room);
+      const required = minimumReceiptSchema(resolved, 7);
+      legacyPolicies.set(room.id, {policyId: policyId(room, resolved), unsupported: required >= 4 && required > deviceSchema});
+    }
+  }
   const receiptForClient = (receipt, roomId) => {
-    if (!receipt || receipt.schemaVersion > deviceSchema && unsupported.has(roomId)) return null;
-    return receipt.schemaVersion > deviceSchema ? {...receipt, schemaVersion: deviceSchema} : receipt;
+    if (!receipt) return null;
+    if (receipt.schemaVersion <= deviceSchema) return receipt;
+    const legacy = legacyPolicies.get(roomId);
+    // A v7 receipt may refer to a Banjian rule that has since been removed.
+    if (!legacy || legacy.unsupported || receipt.schemaVersion >= 7 && receipt.policyId !== legacy.policyId) return null;
+    return {...receipt, schemaVersion: deviceSchema};
   };
   const screenRows = [];
   for (const binding of bindings) {

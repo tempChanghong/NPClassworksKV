@@ -209,7 +209,22 @@ test('classroom policies through HTTP and PostgreSQL keep original scope, keys a
       assert.deepEqual((await readDevice(neighbor)).actions.openStudyBanjian, choice('DENY'));
       await publish(classDraft(null), 1);
       await publish(gradeReset, 2);
-      assert.equal((await readDevice()).policyId, defaultPolicy.policyId);
+      const restored = await readDevice();
+      assert.equal(restored.policyId, defaultPolicy.policyId);
+      const latest = (await adminCall(roomPath)).data;
+      assert.deepEqual(latest.screens[0].observed, ack(password));
+      assert.ok(latest.rooms[0].before.requiredRevision > password.revision);
+      for (const schema of [5, 6]) {
+        const older = (await adminCall(roomPath, undefined, schema)).data.screens[0];
+        assert.equal(older.observed, null, 'an outdated Banjian-only digest is not a legacy receipt');
+        assert.equal(older.lastApplied, null);
+        assert.equal(older.lastAppliedAt, null);
+      }
+      assert.equal((await observe(front, 4, ack(restored))).status, 200);
+      for (const schema of [5, 6]) {
+        const older = (await adminCall(roomPath, undefined, schema)).data.screens[0];
+        assert.deepEqual(older.observed, {...ack(restored), schemaVersion: 5});
+      }
 
       const partial = gradeDraft(choice('DENY'));
       partial.actions.exitBackground = choice('DENY');
