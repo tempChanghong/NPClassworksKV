@@ -1,5 +1,6 @@
 import {prisma} from "../utils/prisma.js";
 import {Prisma} from "../generated/prisma/client.ts";
+import {readScreenPublicationReceiptSnapshot} from "../domain/publicationRequest.js";
 
 const DEFAULT_RETENTION_MS = 3 * 24 * 60 * 60 * 1000;
 
@@ -22,7 +23,8 @@ async function purgeCandidate(candidate, {now, cutoff}) {
         const [publication] = await tx.$queryRaw`SELECT "revision" FROM "Publication"
             WHERE "id" = ${candidate.publicationId} FOR SHARE`;
         if (!publication) return 0;
-        const [current] = await tx.$queryRaw`SELECT "id", "revision", "snapshot", "isCertified", "purgedAt", "createdAt"
+        const [current] = await tx.$queryRaw`SELECT "id", "revision", "snapshot", "isCertified", "purgedAt", "createdAt",
+            "action", "actorType", "screenBindingId"
             FROM "PublicationRevision" WHERE "id" = ${candidate.id}
             AND "publicationId" = ${candidate.publicationId} FOR UPDATE`;
         if (!current || current.isCertified || current.purgedAt || current.createdAt >= cutoff
@@ -32,6 +34,8 @@ async function purgeCandidate(candidate, {now, cutoff}) {
         const targets = await tx.$queryRaw(Prisma.sql`SELECT "id", "isActive" FROM "Workspace"
             WHERE "id" IN (${Prisma.join(ids)}) ORDER BY "id" FOR SHARE`);
         if (targets.length !== ids.length || targets.some(target => target.isActive)) return 0;
+        const receipt = current.action === "CREATED" && current.actorType === "CLASSROOM_SCREEN" && current.screenBindingId
+            ? readScreenPublicationReceiptSnapshot(current.snapshot) : null;
         await tx.publicationRevision.update({
             where: {id: current.id},
             data: {
@@ -42,6 +46,9 @@ async function purgeCandidate(candidate, {now, cutoff}) {
                     subjectId: current.snapshot.subjectId,
                     status: current.snapshot.status,
                     targetWorkspaceIds: ids,
+                    ...(receipt ? {boardDate: receipt.boardDate, creationScreenScope: {
+                        schoolId: receipt.schoolId, termId: receipt.termId, administrativeClassId: receipt.administrativeClassId,
+                    }} : {}),
                 },
             },
         });

@@ -20,6 +20,16 @@ const accounts = new Map(["owner", "admin", "teacher", "outsider"].map((id) =>
     [id, {id, name: id, provider: "school-local", providerId: "TEST:" + id, localPasswordHash: "original-hash", tokenVersion: 1}]));
 const token = (id) => generateAccessToken(accounts.get(id), `session:${id}`);
 const key = (schoolId, accountId) => schoolId + ":" + accountId;
+const screenTokenHash = createHash("sha256").update("screen-token").digest("hex");
+const classroom = id => ({
+    id, termId: "term", gradeId: "grade", type: "ADMIN_CLASS", code: "G1-C1",
+    isActive: true, subjectRules: [], term: {schoolId: "school-a", status: "ACTIVE"},
+});
+const screen = () => ({
+    id: "screen-a", administrativeClassId: "class-a", schoolId: "school-a", isActive: screenActive,
+    tokenHash: screenTokenHash, credentialVersion: 1, lastUsedAt: new Date(),
+    administrativeClass: classroom("class-a"),
+});
 
 before(async () => {
     stub(prisma.account, "findUnique", async ({where}) => where.id ? accounts.get(where.id) || null : [...accounts.values()].find((a) => a.providerId === where.provider_providerId?.providerId) || null);
@@ -59,15 +69,14 @@ before(async () => {
                 .map(m => ({accountId: m.accountId, role: m.role, hasCredentials: true,
                     localDisabled: false, verifiedAt: verifiedOwners.has(m.accountId) ? new Date() : null}));
         }
+        if (query.includes('FROM "ClassroomScreenBinding"') && schoolId === "screen-a") return [screen()];
         return [];
     });
     stub(prisma, "$executeRaw", async () => 1);
-    stub(prisma.classroomScreenBinding, "findUnique", async ({where}) => where.tokenHash === createHash("sha256").update("screen-token").digest("hex") ? {
-        id: "screen-a", administrativeClassId: "class-a", schoolId: "school-a", isActive: screenActive, lastUsedAt: new Date(),
-        administrativeClass: {id: "class-a", isActive: true, termId: "term", gradeId: "grade", subjectRules: [], term: {status: "ACTIVE"}},
-    } : null);
+    stub(prisma.classroomScreenBinding, "findUnique", async ({where}) => where.tokenHash === screenTokenHash ? screen() : null);
     stub(prisma.administrativeClassStudent, "findMany", async ({where}) => [{id: "student", administrativeClassId: where.administrativeClassId}]);
-    stub(prisma.workspace, "findMany", async () => [{id: "class-b", termId: "term", gradeId: "grade", type: "ADMIN_CLASS", code: "G1-C1", isActive: true}]);
+    stub(prisma.workspace, "findMany", async ({where}) =>
+        ["class-a", "class-b"].filter(id => !where?.id?.in || where.id.in.includes(id)).map(classroom));
     stub(prisma.academicTerm, "findFirst", async () => ({id: "term", name: "测试学期"}));
     stub(prisma.account, "upsert", async () => { writes++; return accounts.get("owner"); });
     const app = express();
@@ -169,6 +178,7 @@ test("valid screen reads only its bound roster and cannot publish to another cla
     assert.equal((await res.json()).data[0].administrativeClassId, "class-a");
     const denied = await request("/api/v2/classroom-screens/publications", {headers, method: "POST", body: {targetWorkspaceIds: ["class-b"], content: "forbidden"}});
     assert.equal(denied.status, 403);
+    assert.equal((await denied.json()).code, "SCREEN_TARGET_FORBIDDEN");
     assert.equal(writes, 0);
     screenActive = false;
     assert.equal((await request("/api/v2/classroom-screens/students", {headers})).status, 401);

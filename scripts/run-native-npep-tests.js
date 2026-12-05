@@ -94,14 +94,19 @@ try {
   await admin.connect();
   try { await admin.query('CREATE DATABASE npclassworks_test'); } finally { await admin.end(); }
   console.log(`Native isolated NPEP PostgreSQL ready on loopback port ${port}.`);
-  env.NPEP_PAIRING_UPGRADE_FIXTURE = await preparePairingUpgrade({root,directory,env,run});
-  env.NPEP_STUDY_UPGRADE_FIXTURE = await prepareStudyScheduleUpgrade({root,directory,env,run});
-  run(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy'], env);
-  run(process.execPath, ['--test', ...reporterArguments, 'tests/npepStudyScheduleUpgrade.integration.test.js'], env);
-  delete env.NPEP_STUDY_UPGRADE_FIXTURE;
-  run(process.execPath, ['--test', ...reporterArguments, 'tests/npepPairingUpgrade.integration.test.js'], env);
-  delete env.NPEP_PAIRING_UPGRADE_FIXTURE;
-  run(process.execPath, ['--test', ...reporterArguments, '--test-concurrency=1', 'tests/npepDatabase.integration.test.js'], env);
+  if (process.argv.includes('--screen-edit-receipt')) {
+    run(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy'], env);
+    run(process.execPath, ['--test', ...reporterArguments, 'tests/screenEditReceiptDatabase.integration.test.js'], env);
+  } else {
+    env.NPEP_PAIRING_UPGRADE_FIXTURE = await preparePairingUpgrade({root,directory,env,run});
+    env.NPEP_STUDY_UPGRADE_FIXTURE = await prepareStudyScheduleUpgrade({root,directory,env,run});
+    run(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy'], env);
+    run(process.execPath, ['--test', ...reporterArguments, 'tests/npepStudyScheduleUpgrade.integration.test.js'], env);
+    delete env.NPEP_STUDY_UPGRADE_FIXTURE;
+    run(process.execPath, ['--test', ...reporterArguments, 'tests/npepPairingUpgrade.integration.test.js'], env);
+    delete env.NPEP_PAIRING_UPGRADE_FIXTURE;
+    run(process.execPath, ['--test', ...reporterArguments, '--test-concurrency=1', 'tests/npepDatabase.integration.test.js'], env);
+  }
   passed = true;
 } finally {
   try {

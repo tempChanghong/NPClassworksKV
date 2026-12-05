@@ -82,7 +82,7 @@ GET `/history-usb` 按原学校列出仍有效、但原学期或范围已不能�
 
 `usbKeys` 最多 64 支，班级及年级登记范围各 32 支。下发仅含钥匙编号、实物标识摘要和随机凭证摘要。Console 物理介质根目录的 `NPEduTools.classroom-key.json` 含 `schemaVersion: 1`、`keyId` 及 32 字节随机值的无填充 base64url `secret`。数据接口仅接收摘要。撤销后原编号不可重新启用，找回时须用同校原盘凭证证明后显式换发。
 
-`/device/school-management/receipt` 可在原设备、原会话及递增的序号下附 `actionPolicyReceipt`，包含实际接收的策略 `schemaVersion`（1 至 5）、已应用的 `revision` 与 `policyId`、`error`。没有已应用版本时两个值均为 `null`。逐屏核对使用当前会话中的回执、该班最新生效修订及策略编号。明确配置的课堂模式至少需要 v2 回执，手动自习需要 v4，手动录课需要 v5。设备回执确认策略已应用，具体课堂动作由教室端判定。
+`/device/school-management/receipt` 可在原设备、原会话及递增的序号下附 `actionPolicyReceipt`，包含实际接收的策略 `schemaVersion`（1 至 5 或 7）、已应用的 `revision` 与 `policyId`、`error`。没有已应用版本时两个值均为 `null`。逐屏核对使用当前会话中的回执、该班最新生效修订及策略编号。明确配置的课堂模式至少需要 v2 回执，手动自习需要 v4，手动录课需要 v5，自习班笺需要 v7。设备回执确认策略已应用，具体课堂动作由教室端判定。
 
 学校管理员可用 GET `/schools/:schoolId/classroom-credential-progress/:requestId` 按原账号核对口令轮换和 U 盘挂失。绑定、设备或原范围变化返回 `REBOUND`。原绑定凭据到期时返回 0.16 的 `WAITING`，并附可选原因 `screens[].reason: CREDENTIAL_EXPIRED`。凭据到期前已确认应用的原回执可保留 `observedAt` 作为历史观测。设备有心跳史但现已失联，且没有新鲜回执时，返回 `WAITING` 和 `DEVICE_OFFLINE`。未升级的 Console 按原状态与观测时间显示。
 
@@ -93,3 +93,5 @@ GET `/history-usb` 按原学校列出仍有效、但原学期或范围已不能�
 在原 v3 请求头之外追加 `X-NPEP-Manual-Study-Policy: 1` 协商 v4，`actions` 新增 `startManualStudy`。这是发起手动自习的规则，支持原有验证因素。以前的班级记录保留已有三项，第四项跟随年级。第四项的本班自定同样可用 `{rule:null}` 沿用教室原行为。旧 Host 继续接收原三项的策略投影和适用钥匙。第四项实际需要 U 盘时，新 Host 使用同一适用范围，旧投影的编号和钥匙列表保持。第四项沿用原行为时，v4 保留旧版可表达的策略编号。
 
 在 v4 请求头之外追加 `X-NPEP-Manual-Recording-Policy: 1` 协商 v5，`actions` 新增 `startManualRecording`。发起手动录课使用已有的验证因素。原班级记录保留各项设置，新项默认跟随年级，也可用 `{rule:null}` 固定沿用教室端原行为。v1–v4 Host 继续按自身支持范围接收策略和适用钥匙。手动录课沿用原行为时，v5 保留 v4 可表达的策略编号。
+
+目录的 `supportsStudyBanjianPolicy` 表示支持自习内的「打开班笺」。在 v5 请求头之外追加 `X-NPEP-Study-Banjian-Policy: 1` 协商 v7。设备 `actions` 增加 `openStudyBanjian`，Console 范围同时保留 v6 的卸载设置。作业窗口默认免密，学校可在年级配置 `ALLOW`、`VERIFY` 配合现有 `CLASS_PASSWORD`，或 `DENY`。班级的 `null` 跟随年级，`{rule:null}` 将本班固定为默认免密。年级未配置的动作保持 `null`。具备班级规则或年级规则的屏幕须有对应的 v7 回执才能确认，旧投影保留其支持的原策略。该项沿用已有策略存储与发布流程。

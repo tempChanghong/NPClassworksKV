@@ -903,6 +903,7 @@ model ClassroomScreenBinding {
   latestPublications     Publication[]
   publicationRevisions   PublicationRevision[]
   publicationRejections  ClassroomScreenPublicationRejection[]
+  publicationEditReceipts ClassroomScreenPublicationEditReceipt[]
   notificationDeliveries NotificationScreenDelivery[]
   attendanceDaysUpdated  ClassAttendanceDay[]         @relation("ClassAttendanceScreenUpdater")
   auditLogs              AuditLog[]                    @relation("AuditLogScreenActor")
@@ -929,6 +930,27 @@ model ClassroomScreenPublicationRejection {
   screenBinding ClassroomScreenBinding @relation(fields: [screenBindingId], references: [id], onDelete: Cascade)
 
   @@id([screenBindingId, clientRequestId], map: "ClassroomScreenPublicationRejection_pkey")
+}
+
+/// 原编号只保存教室作业修改的已提交证据，不复制正文或依赖作业仍可见。
+model ClassroomScreenPublicationEditReceipt {
+  screenBindingId       String   @db.VarChar(191)
+  clientRequestId       String   @db.VarChar(100)
+  requestHash           String   @db.VarChar(64)
+  schoolId              String   @db.VarChar(191)
+  termId                String   @db.VarChar(191)
+  administrativeClassId String   @db.VarChar(191)
+  subjectId             String   @db.VarChar(191)
+  targetWorkspaceId     String   @db.VarChar(191)
+  boardDate             DateTime @db.Date
+  originalPublicationId String  @db.VarChar(191)
+  publicationId         String   @db.VarChar(191)
+  baseRevision          Int
+  acceptedRevision      Int
+
+  screenBinding ClassroomScreenBinding @relation(fields: [screenBindingId], references: [id], onDelete: Cascade)
+
+  @@id([screenBindingId, clientRequestId])
 }
 
 // NPEP authorization is deliberately separate from school business export and

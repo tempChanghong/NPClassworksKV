@@ -14,8 +14,9 @@ import {
     copyScreenBoardDate,
     createScreenPublication,
     getScreenPublication,
+    getScreenPublicationEditReceipt,
     getScreenPublicationReceipt,
-    listPublishedFeed,
+    listScreenPublishedFeed,
     listScreenPublicationRevisions,
     restoreScreenPublicationRevision,
     updateScreenPublication,
@@ -104,13 +105,14 @@ router.post("/unlock", screenLoginLimiter, errors.catchAsync(async (req, res) =>
 
 router.get("/session", errors.catchAsync(async (req, res) => {
     const result = await listClassroomScreenTargets(res.locals.classroomScreen);
-    return res.json(errors.createSuccessResponse({...result, publicationReceiptLookup: true, publicationTerminalRejection: true}));
+    return res.json(errors.createSuccessResponse({
+        ...result, publicationReceiptLookup: true, publicationTerminalRejection: true, publicationEditReceiptLookup: true,
+    }));
 }));
 
 router.get("/feed", errors.catchAsync(async (req, res) => {
-    const workspaces = await resolveClassroomScreenWorkspaces(res.locals.classroomScreen);
-    const result = await listPublishedFeed({
-        workspaceIds: workspaces.map((workspace) => workspace.id),
+    const result = await listScreenPublishedFeed({
+        screenBinding: res.locals.classroomScreen,
         boardDate: req.query.boardDate,
         includePreparations: req.query.includePreparations === "true",
         weekStart: req.query.weekStart,
@@ -177,6 +179,15 @@ router.get("/publication-requests/:requestId", errors.catchAsync(async (req, res
     return res.json(errors.createSuccessResponse(receipt));
 }));
 
+router.get("/publication-edit-requests/:requestId", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const receipt = await getScreenPublicationEditReceipt({
+        screenBinding: res.locals.classroomScreen,
+        clientRequestId: req.params.requestId,
+    });
+    return res.json(errors.createSuccessResponse(receipt));
+}));
+
 router.post("/publications", errors.catchAsync(async (req, res) => {
     const publication = await createScreenPublication({
         screenBinding: res.locals.classroomScreen,
@@ -203,7 +214,7 @@ router.patch("/publications/:id", errors.catchAsync(async (req, res) => {
         expectedRevision: parseExpectedRevision(req),
         input: req.body,
     });
-    res.set("ETag", `"${publication.revision}"`);
+    res.set("ETag", `"${publication.revision ?? publication.acceptedRevision}"`);
     return res.json(errors.createSuccessResponse(publication, "新版本已保存，原版本仍可恢复"));
 }));
 
