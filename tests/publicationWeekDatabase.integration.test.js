@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
-import {randomUUID} from "node:crypto";
+import {createHash, randomUUID} from "node:crypto";
+import {once} from "node:events";
 import test from "node:test";
+import express from "express";
 
-test("weekly feeds preserve scope and visibility, paginate ties, and include earlier board dates due this week", {skip: process.env.RUN_DATABASE_TESTS !== "true", timeout: 60000}, async t => {
+function assertIsolatedDatabase() {
     const url = new URL(process.env.DATABASE_URL);
     assert.ok(["127.0.0.1", "localhost", "[::1]"].includes(url.hostname));
     assert.match(url.pathname, /^\/npclassworks_test(?:_[a-z0-9_]+)?$/);
+}
+
+test("weekly feeds preserve scope and visibility, paginate ties, and include earlier board dates due this week", {skip: process.env.RUN_DATABASE_TESTS !== "true", timeout: 60000}, async t => {
+    assertIsolatedDatabase();
     const {prisma} = await import("../utils/prisma.js");
     const {listPublishedFeed} = await import("../services/publicationService.js");
     const suffix = randomUUID();
@@ -81,4 +87,112 @@ test("weekly feeds preserve scope and visibility, paginate ties, and include ear
     await prisma.workspace.update({where: {id: workspaces[0].id}, data: {isActive: true}});
     await prisma.academicTerm.update({where: {id: term.id}, data: {status: "ARCHIVED"}});
     await assert.rejects(listPublishedFeed(query), error => error.code === "TERM_NOT_ACTIVE");
+});
+
+test("the authenticated classroom feed includes every linked teaching group while the public feed keeps its limit", {
+    skip: process.env.RUN_DATABASE_TESTS !== "true", timeout: 60000,
+}, async t => {
+    assertIsolatedDatabase();
+    const {prisma} = await import("../utils/prisma.js");
+    const {default: classroomScreens} = await import("../routes/v2/classroom-screens.js");
+    const {default: publications} = await import("../routes/v2/publications.js");
+    const {default: errorHandler} = await import("../middleware/errorHandler.js");
+
+    const token = randomUUID();
+    const boardDate = "2099-09-07";
+    const publicationIds = [];
+    let school, account, server;
+    t.after(async () => {
+        if (server) await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+        await prisma.publication.deleteMany({where: {id: {in: publicationIds}}});
+        if (school) await prisma.school.delete({where: {id: school.id}});
+        if (account) await prisma.account.delete({where: {id: account.id}});
+        await prisma.$disconnect();
+    });
+
+    account = await prisma.account.create({data: {provider: "integration-test", providerId: token}});
+    school = await prisma.school.create({data: {code: `FEED-${token}`, name: "大屏作业板回归学校"}});
+    const term = await prisma.academicTerm.create({data: {
+        schoolId: school.id, name: "测试学期", academicYear: 2099, semester: 1, status: "ACTIVE",
+    }});
+    const grade = await prisma.grade.create({data: {termId: term.id, code: "G1", name: "高一"}});
+    const subject = await prisma.subject.create({data: {schoolId: school.id, code: "physics", name: "物理"}});
+    const room = await prisma.workspace.create({data: {
+        termId: term.id, gradeId: grade.id, code: "C1", name: "测试行政班", type: "ADMIN_CLASS",
+        subjectRules: {create: {subjectId: subject.id, deliveryMode: "COURSE_GROUP"}},
+    }});
+    const groups = await prisma.workspace.createManyAndReturn({data: Array.from({length: 37}, (_, index) => ({
+        termId: term.id, gradeId: grade.id, subjectId: subject.id, code: `P${index}`, name: `物理走班 ${index}`,
+        type: "COURSE_GROUP", isActive: false,
+    }))});
+    const unlinked = groups.pop();
+    await prisma.workspaceSourceClass.createMany({data: groups.map(group => ({workspaceId: group.id, administrativeClassId: room.id}))});
+    await prisma.workspace.update({where: {id: unlinked.id}, data: {isActive: true}});
+    await prisma.classroomScreenBinding.create({data: {
+        schoolId: school.id, administrativeClassId: room.id, name: "测试大屏", createdByAccountId: account.id,
+        tokenHash: createHash("sha256").update(token).digest("hex"), lastUsedAt: new Date(),
+    }});
+
+    async function seed(name, workspaceIds, fields = {}) {
+        const id = `${token}-${name}`;
+        await prisma.publication.create({data: {
+            id, type: "ASSIGNMENT", status: "PUBLISHED", subjectId: subject.id, content: `课后作业 ${name}`,
+            boardDate: new Date(boardDate), publishAt: new Date("2000-01-01T00:00:00Z"), ...fields,
+            targets: {create: workspaceIds.map(workspaceId => ({workspaceId}))},
+        }});
+        publicationIds.push(id);
+        return id;
+    }
+    const roomAssignment = await seed("room", [room.id]);
+    const groupAssignments = [];
+    for (const [index, group] of groups.entries()) groupAssignments.push(await seed(`group-${index}`, [group.id]));
+    const notice = await seed("notice", [room.id, groups[0].id], {type: "NOTICE", subjectId: null, boardDate: null});
+    await seed("unlinked", [unlinked.id]);
+    await seed("wrong-date", [room.id], {boardDate: new Date("2099-09-08")});
+    await seed("expired-notice", [room.id], {type: "NOTICE", subjectId: null, boardDate: null, expiresAt: new Date("2001-01-01")});
+
+    const app = express();
+    app.use("/classroom-screens", classroomScreens);
+    app.use("/publications", publications);
+    app.use(errorHandler);
+    server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const base = `http://127.0.0.1:${server.address().port}`;
+    async function feed(path, query, authenticated = false) {
+        const response = await fetch(`${base}/${path}/feed?${new URLSearchParams({boardDate, ...query})}`, {
+            headers: authenticated ? {"X-Classworks-Screen-Token": token} : {},
+        });
+        return {status: response.status, ...(await response.json())};
+    }
+
+    for (const count of [19, 20, 21, 22, 37]) {
+        const groupIds = groups.slice(0, count - 1).map(group => group.id);
+        await prisma.workspace.updateMany({where: {id: {in: groupIds}}, data: {isActive: true}});
+        const expectedIds = new Set([roomAssignment, notice, ...groupAssignments.slice(0, count - 1)]);
+        const targetIds = [room.id, ...groupIds];
+        const screen = await feed("classroom-screens", {}, true);
+        assert.equal(screen.status, 200, `${count} 个教学空间的大屏读取失败：${screen.code ?? ""}`);
+        assert.deepEqual(new Set(screen.data.workspaceIds), new Set(targetIds));
+        assert.equal(screen.data.total, expectedIds.size);
+        assert.deepEqual(new Set(screen.data.items.map(item => item.id)), expectedIds);
+        const publicFeed = await feed("publications", {workspaceIds: targetIds.join(",")});
+        assert.equal(publicFeed.status, count <= 20 ? 200 : 400);
+        if (count > 20) assert.equal(publicFeed.code, "TOO_MANY_WORKSPACES");
+    }
+
+    const extra = [];
+    for (let index = 0; index < 70; index++) {
+        extra.push(await seed(`extra-${index}`, [groups.at(-1).id]));
+    }
+    const expected = [roomAssignment, notice, ...groupAssignments, ...extra].sort();
+    const first = await feed("classroom-screens", {limit: 1000, afterId: ""}, true);
+    assert.equal(first.status, 200);
+    assert.equal(first.data.total, expected.length);
+    assert.equal(first.data.limit, 100);
+    assert.equal(first.data.items.length, 100);
+    assert.ok(first.data.nextAfterId);
+    const next = await feed("classroom-screens", {limit: 1000, afterId: first.data.nextAfterId}, true);
+    assert.equal(next.status, 200);
+    assert.equal(next.data.nextAfterId, null);
+    assert.deepEqual([...first.data.items, ...next.data.items].map(item => item.id), expected);
 });

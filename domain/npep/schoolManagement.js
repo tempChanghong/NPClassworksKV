@@ -45,7 +45,7 @@ export function actionPolicyReceiptValid(row) {
   if (!row || typeof row !== 'object' || Array.isArray(row) ||
       !['schemaVersion', 'revision', 'policyId', 'error'].every(key => Object.hasOwn(row, key)) ||
       Object.keys(row).some(key => !['schemaVersion', 'revision', 'policyId', 'error', 'managedBackground'].includes(key)) ||
-      ![1, 2, 3, 4, 5].includes(row.schemaVersion)) return false;
+      ![1, 2, 3, 4, 5, 7].includes(row.schemaVersion)) return false;
   if (Object.hasOwn(row, 'managedBackground')) {
     const managed = row.managedBackground;
     if (!managed || typeof managed !== 'object' || Array.isArray(managed) || Object.keys(managed).length !== 3 ||

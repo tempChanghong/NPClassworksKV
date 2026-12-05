@@ -190,6 +190,7 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
     if (schema === '3' || schema === '2' && req.get('X-NPEP-Classroom-Action-Inheritance') === '1') {
       if (req.get('X-NPEP-Manual-Study-Policy') !== '1') return 3;
       if (req.get('X-NPEP-Manual-Recording-Policy') !== '1') return 4;
+      if (req.get('X-NPEP-Study-Banjian-Policy') === '1') return 7;
       return req.get('X-NPEP-Managed-Uninstall-Policy') === '1' ? 6 : 5;
     }
     return schema === '2' ? 2 : 1;
@@ -239,7 +240,8 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
     await deviceRate(auth,'school-management',30,60);
     const website = req.get('X-NPEP-Website-Policy') === '1';
     const automation = req.get('X-NPEP-Website-Policy-Automation') === '1';
-    return schoolManagement.devicePolicy(auth, Math.min(5, actionPolicySchema(req)), website ? automation ? websiteTiming(req) ? 3 : 2 : 1 : 0);
+    const schema = actionPolicySchema(req);
+    return schoolManagement.devicePolicy(auth, schema === 7 ? schema : Math.min(5, schema), website ? automation ? websiteTiming(req) ? 3 : 2 : 1 : 0);
   }));
   router.post('/device/school-management/receipt',noQuery,send(async req=>{const auth=deviceAuth(req);await deviceRate(auth,'school-management-receipts',30,60);return schoolManagement.observe(auth,req.body);}));
   router.get('/device/managed-uninstall', noQuery, send(async req => {
