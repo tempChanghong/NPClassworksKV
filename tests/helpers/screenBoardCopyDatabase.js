@@ -47,10 +47,10 @@ export async function verifyScreenBoardCopy(t, {prisma, account, school, term, s
         await t.test("a normalized middle duplicate is skipped and all other assignments commit with their original count shape", async () => {
             await seed("2026-04-01", [
                 {title: "01 代数", content: "代数练习第一页。", contentJson: {preparation: {date: "2026-04-01", text: "直尺"}}},
-                {title: "02 竞赛", content: "完成竞赛作业。Ａ"},
+                {title: "02 竞赛", content: "完成 竞赛作业。Ａ"},
                 {title: "03 几何", content: "用直尺画三角形。"},
             ]);
-            await seed("2026-04-02", [{title: "当天的竞赛", content: "完成竞赛作业！a"}]);
+            await seed("2026-04-02", [{title: "02  竞赛", content: "完成  竞赛作业。a"}]);
             const result = await copy(front, "2026-04-01", "2026-04-02");
             assert.deepEqual(counts(result), [201, 2, 1]);
             assert.deepEqual(result.body.data.created.map(({title}) => title), ["01 代数", "03 几何"]);
@@ -116,7 +116,7 @@ export async function verifyScreenBoardCopy(t, {prisma, account, school, term, s
             assert.equal((await targetRows("2026-04-05")).length, 3);
 
             await prisma.schoolMember.create({data: {schoolId: school.id, accountId: account.id, role: "OWNER"}});
-            const directInput = {type: "ASSIGNMENT", status: "PUBLISHED", subjectId: subject.id, content: "代数练习第一页！",
+            const directInput = {type: "ASSIGNMENT", status: "PUBLISHED", subjectId: subject.id, title: "01 代数", content: "代数练习第一页。",
                 boardDate: "2026-04-06", targetWorkspaceIds: [workspace.id]};
             const [batch, teacher] = await Promise.allSettled([copy(rear, "2026-04-01", "2026-04-06"),
                 createPublication({accountId: account.id, input: directInput})]);
@@ -179,6 +179,28 @@ export async function verifyScreenBoardCopy(t, {prisma, account, school, term, s
             assert.equal(changed.body.code, "BOARD_DATE_COPY_SOURCE_CHANGED");
             assert.deepEqual(await targetRows("2026-04-16"), []);
             assert.deepEqual(counts(await copy(front, "2026-04-15", "2026-04-16")), [201, 2, 0]);
+        });
+
+        await t.test("distinct math operators, ranges, and optional content all copy while repeated copy tracks source provenance", async () => {
+            await seed("2026-04-17", [
+                {title: "计算A", content: "计算 2+3"},
+                {title: "计算B", content: "计算 2−3"},
+                {title: "练习A", content: "完成练习 1-3"},
+                {title: "练习B", content: "完成练习 13"},
+                {title: "选做同题", content: "完成第 5 题", contentJson: {optionalContent: "选做 A"}},
+                {title: "选做同题", content: "完成第 5 题", contentJson: {optionalContent: "选做 B"}},
+            ]);
+            const first = await copy(front, "2026-04-17", "2026-04-18");
+            assert.deepEqual(counts(first), [201, 6, 0]);
+            const targetBeforeEdit = await targetRows("2026-04-18");
+            assert.equal(targetBeforeEdit.length, 6);
+            // Editing a copied item on the target date must not cause the same source item to be copied a second time.
+            await prisma.publication.update({
+                where: {id: targetBeforeEdit[0].id},
+                data: {content: "计算 2+3（已加订正）"},
+            });
+            assert.deepEqual(counts(await copy(front, "2026-04-17", "2026-04-18")), [201, 0, 6]);
+            assert.equal((await targetRows("2026-04-18")).length, 6);
         });
     } finally {
         server.closeAllConnections();

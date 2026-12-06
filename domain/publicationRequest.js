@@ -16,6 +16,26 @@ export function requireScreenPublicationRequestId(id) {
     return id;
 }
 
+export function requireTeacherPublicationRequestId(id) {
+    if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) {
+        throw Object.assign(new Error("无效的发布提交标识"), {code: "INVALID_PUBLICATION_REQUEST_ID", statusCode: 422});
+    }
+    return id;
+}
+
+export function teacherPublicationRequest(input) {
+    const id = input?.clientRequestId;
+    if (id === undefined) return null; // Existing clients remain supported.
+    requireTeacherPublicationRequestId(id);
+    const {clientRequestId, allowDuplicate, ...payload} = input;
+    void clientRequestId;
+    void allowDuplicate;
+    if (Array.isArray(payload.targetWorkspaceIds) && payload.targetWorkspaceIds.every((item) => typeof item === "string")) {
+        payload.targetWorkspaceIds = [...new Set(payload.targetWorkspaceIds)].sort();
+    }
+    return {id, hash: createHash("sha256").update(JSON.stringify(canonical(payload))).digest("hex")};
+}
+
 export function screenPublicationRequest(input) {
     const id = input?.clientRequestId;
     if (id === undefined) return null; // Existing clients remain supported.

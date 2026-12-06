@@ -37,12 +37,14 @@ import {
     classifyActionRequiredPublication,
     isPublicationWithinActionScope,
 } from "../domain/publicationActionCenter.js";
-import {assignmentDuplicateKey, findDuplicateAssignmentCandidates} from "../domain/publicationDuplicate.js";
+import {assignmentCopyKey, findDuplicateAssignmentCandidates} from "../domain/publicationDuplicate.js";
 import {
     readScreenPublicationReceiptSnapshot,
     requireScreenPublicationRequestId,
+    requireTeacherPublicationRequestId,
     screenPublicationEditRequest,
     screenPublicationRequest,
+    teacherPublicationRequest,
 } from "../domain/publicationRequest.js";
 
 const MAX_BOARD_COPY_DELIVERIES = 100;
@@ -283,6 +285,7 @@ function scheduledNoticeAuthorData(existing, accountId) {
 }
 
 export async function createPublication({accountId, input}) {
+    const request = teacherPublicationRequest(input);
     const targetIds = Array.isArray(input?.targetWorkspaceIds) ? input.targetWorkspaceIds : [];
     const workspaces = await loadPublicationWorkspaces(targetIds);
     await assertCanWriteWorkspaces(accountId, workspaces);
@@ -291,7 +294,21 @@ export async function createPublication({accountId, input}) {
 
     const normalized = validation.normalized;
     await assertSubjectMatchesTargets(normalized.subjectId, workspaces);
-    const publication = await prisma.$transaction(async (tx) => {
+    const {publication, replayed} = await prisma.$transaction(async (tx) => {
+        if (request) {
+            const lockKey = JSON.stringify(["account-publication", accountId, request.id]);
+            await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+            const existing = await tx.publication.findFirst({
+                where: {creationAccountId: accountId, creationRequestId: request.id},
+                include: publicationInclude,
+            });
+            if (existing) {
+                if (existing.creationRequestHash !== request.hash) {
+                    throw publicationError("同一提交标识不能用于不同发布内容", "PUBLICATION_REQUEST_CONFLICT", 409);
+                }
+                return {publication: existing, replayed: true};
+            }
+        }
         await lockReviewedCourseGroups(tx, workspaces);
         if (normalized.type === PUBLICATION_TYPES.ASSIGNMENT && normalized.status === PUBLICATION_STATUSES.PUBLISHED) {
             await lockAssignmentDestinations(tx, normalized.boardDate, normalized.targetWorkspaceIds);
@@ -301,6 +318,11 @@ export async function createPublication({accountId, input}) {
         const created = await tx.publication.create({
             data: {
                 authorAccountId: accountId,
+                ...(request ? {
+                    creationAccountId: accountId,
+                    creationRequestId: request.id,
+                    creationRequestHash: request.hash,
+                } : {}),
                 ...toPublicationData(normalized),
                 ...certification,
                 latestActorType: "ACCOUNT",
@@ -320,10 +342,30 @@ export async function createPublication({accountId, input}) {
                 ...certification,
             }),
         });
-        return tx.publication.findUnique({where: {id: created.id}, include: publicationInclude});
-    });
-    emitPublicationEvent("publication.created", publication, normalized.targetWorkspaceIds);
+        return {
+            publication: await tx.publication.findUnique({where: {id: created.id}, include: publicationInclude}),
+            replayed: false,
+        };
+    }, {isolationLevel: "ReadCommitted"});
+    if (!replayed) emitPublicationEvent("publication.created", publication, normalized.targetWorkspaceIds);
     return publication;
+}
+
+export async function getPublicationReceipt({accountId, clientRequestId}) {
+    const requestId = requireTeacherPublicationRequestId(clientRequestId);
+    const found = await prisma.publication.findFirst({
+        where: {creationAccountId: accountId, creationRequestId: requestId},
+        include: publicationInclude,
+    });
+    if (!found) {
+        throw publicationError("未查到该原提交回执", "PUBLICATION_RECEIPT_NOT_FOUND", 404);
+    }
+    return {
+        clientRequestId: requestId,
+        publicationId: found.id,
+        requestHash: found.creationRequestHash,
+        publication: found,
+    };
 }
 
 export async function getPublication({accountId, publicationId}) {
@@ -1026,7 +1068,7 @@ async function lockAssignmentDestinations(tx, date, workspaceIds) {
     }
 }
 
-async function insertScreenAssignment(tx, screenBinding, normalized, request = null) {
+async function insertScreenAssignment(tx, screenBinding, normalized, request = null, copiedFromPublicationId = null) {
     const created = await tx.publication.create({
         select: {id: true, revision: true},
         data: {
@@ -1036,6 +1078,7 @@ async function insertScreenAssignment(tx, screenBinding, normalized, request = n
                 creationRequestId: request.id,
                 creationRequestHash: request.hash,
             } : {}),
+            ...(copiedFromPublicationId ? {copiedFromPublicationId} : {}),
             ...toPublicationData(normalized),
             isCertified: false,
             certifiedByAccountId: null,
@@ -1053,10 +1096,8 @@ async function insertScreenAssignment(tx, screenBinding, normalized, request = n
 }
 
 function copyDeliveryKey(item, workspaceId) {
-    // Preserve exact retry behavior for legacy rows without a subject or normalized key.
     const subjectId = item.subjectId?.trim() || null;
-    const key = (subjectId && assignmentDuplicateKey(item)) ?? [item.title?.trim() || "", item.content?.trim() || ""];
-    return JSON.stringify([workspaceId, subjectId, key]);
+    return JSON.stringify([workspaceId, subjectId, assignmentCopyKey(item)]);
 }
 
 function checkBoardCopyLimit(minimumCount) {
@@ -1121,17 +1162,31 @@ export async function copyScreenBoardDate({screenBinding, sourceBoardDate, targe
         const subjectIds = [...new Set(sourceItems.map(item => item.subjectId?.trim() || null))];
         const existing = await tx.publication.findMany({
             where: {...assignments, boardDate: target, targets: {some: matchingTargets},
-                OR: [{subjectId: {in: subjectIds.filter(Boolean)}}, ...(subjectIds.includes(null) ? [{subjectId: null}] : [])]},
-            select: {subjectId: true, title: true, content: true,
-                targets: {where: matchingTargets, select: {workspaceId: true}}},
+                OR: [
+                    {copiedFromPublicationId: {in: sourceIds}},
+                    {subjectId: {in: subjectIds.filter(Boolean)}},
+                    ...(subjectIds.includes(null) ? [{subjectId: null}] : []),
+                ]},
+            select: {id: true, subjectId: true, title: true, content: true, contentJson: true, priority: true,
+                copiedFromPublicationId: true, targets: {where: matchingTargets, select: {workspaceId: true}}},
         });
-        const seen = new Set(existing.flatMap(item => item.targets.map(({workspaceId}) => copyDeliveryKey(item, workspaceId))));
+        const seenSources = new Set();
+        const seenContent = new Set();
+        for (const row of existing) {
+            for (const {workspaceId} of row.targets) {
+                if (row.copiedFromPublicationId) {
+                    seenSources.add(JSON.stringify([workspaceId, row.copiedFromPublicationId]));
+                }
+                seenContent.add(copyDeliveryKey(row, workspaceId));
+            }
+        }
         const normalizedItems = [];
         const checkedSubjects = new Set();
         const publishAt = new Date();
         for (const {item, workspaceId} of deliveries) {
-            const key = copyDeliveryKey(item, workspaceId);
-            if (seen.has(key)) continue;
+            const sourceKey = JSON.stringify([workspaceId, item.id]);
+            const contentKey = copyDeliveryKey(item, workspaceId);
+            if (seenSources.has(sourceKey) || seenContent.has(contentKey)) continue;
             const targets = [byWorkspace.get(workspaceId)];
             const normalized = validateScreenAssignment(binding, {subjectId: item.subjectId, title: item.title,
                 content: item.content, contentJson: withoutPreparation(item.contentJson), priority: item.priority,
@@ -1140,12 +1195,13 @@ export async function copyScreenBoardDate({screenBinding, sourceBoardDate, targe
                 await assertSubjectMatchesTargets(normalized.subjectId, targets, tx);
                 checkedSubjects.add(normalized.subjectId);
             }
-            normalizedItems.push(normalized);
-            seen.add(key);
+            normalizedItems.push({normalized, sourcePublicationId: item.id});
+            seenSources.add(sourceKey);
+            seenContent.add(contentKey);
         }
         const ids = [];
-        for (const normalized of normalizedItems) {
-            ids.push((await insertScreenAssignment(tx, binding, normalized)).id);
+        for (const {normalized, sourcePublicationId} of normalizedItems) {
+            ids.push((await insertScreenAssignment(tx, binding, normalized, null, sourcePublicationId)).id);
         }
         const created = await tx.publication.findMany({where: {id: {in: ids}}, include: publicationInclude});
         const byId = new Map(created.map(item => [item.id, item]));

@@ -757,8 +757,10 @@ export type WorkspaceMemberInviteScalarFieldEnum = (typeof WorkspaceMemberInvite
 export const PublicationScalarFieldEnum = {
   id: 'id',
   creationScreenBindingId: 'creationScreenBindingId',
+  creationAccountId: 'creationAccountId',
   creationRequestId: 'creationRequestId',
   creationRequestHash: 'creationRequestHash',
+  copiedFromPublicationId: 'copiedFromPublicationId',
   authorAccountId: 'authorAccountId',
   type: 'type',
   subjectId: 'subjectId',

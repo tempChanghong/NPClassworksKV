@@ -1,12 +1,39 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {screenPublicationEditRequest, screenPublicationRequest} from "../domain/publicationRequest.js";
+import {screenPublicationEditRequest, screenPublicationRequest, teacherPublicationRequest} from "../domain/publicationRequest.js";
 
 test("screen creation keys are validated while legacy clients remain supported", () => {
     assert.equal(screenPublicationRequest({content: "legacy"}), null);
     for (const id of [null, 42, "", "a".repeat(101), "bad key"]) {
         assert.throws(() => screenPublicationRequest({clientRequestId: id}), {code: "INVALID_PUBLICATION_REQUEST_ID"});
     }
+});
+
+test("teacher creation keys validate IDs, ignore target order and allowDuplicate, and detect content changes", () => {
+    assert.equal(teacherPublicationRequest({type: "NOTICE", content: "legacy"}), null);
+    for (const id of [null, 42, "", "a".repeat(101), "bad key"]) {
+        assert.throws(() => teacherPublicationRequest({clientRequestId: id}), {code: "INVALID_PUBLICATION_REQUEST_ID"});
+    }
+    const base = teacherPublicationRequest({
+        clientRequestId: "tpub-1",
+        type: "NOTICE",
+        title: "通知",
+        content: "明天集合",
+        targetWorkspaceIds: ["ws-b", "ws-a"],
+    });
+    const retry = teacherPublicationRequest({
+        allowDuplicate: true,
+        targetWorkspaceIds: ["ws-a", "ws-b", "ws-a"],
+        content: "明天集合",
+        title: "通知",
+        type: "NOTICE",
+        clientRequestId: "tpub-1",
+    });
+    assert.deepEqual(retry, base);
+    assert.notEqual(
+        teacherPublicationRequest({clientRequestId: "tpub-1", type: "NOTICE", title: "通知", content: "改期通知", targetWorkspaceIds: ["ws-a", "ws-b"]}).hash,
+        base.hash,
+    );
 });
 
 test("request hashing ignores object key order and duplicate confirmation but detects content changes", () => {
