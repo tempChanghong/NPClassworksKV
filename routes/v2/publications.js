@@ -12,6 +12,7 @@ import {
     certifyPublication,
     createPublication,
     getPublication,
+    getPublicationReceipt,
     listActionRequiredPublications,
     listPublicationRevisions,
     listPublications,
@@ -132,6 +133,18 @@ router.post("/", errors.catchAsync(async (req, res) => {
     });
     setRevisionHeader(res, publication);
     return res.status(201).json(errors.createSuccessResponse(teacherPublication(publication), "发布内容已创建"));
+}));
+
+router.get("/receipts/:clientRequestId", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const receipt = await getPublicationReceipt({
+        accountId: res.locals.account.id,
+        clientRequestId: req.params.clientRequestId,
+    });
+    return res.json(errors.createSuccessResponse({
+        ...receipt,
+        publication: teacherPublication(receipt.publication),
+    }));
 }));
 
 router.get("/:id", errors.catchAsync(async (req, res) => {

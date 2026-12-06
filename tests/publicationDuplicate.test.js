@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+    assignmentCopyKey,
     assignmentDuplicateReason,
     findDuplicateAssignmentCandidates,
 } from "../domain/publicationDuplicate.js";
@@ -32,4 +33,39 @@ test("candidate matching returns only suspected duplicates", () => {
         [{id: "same", content: "完成卷子"}, {id: "different", content: "预习课文"}],
     );
     assert.deepEqual(duplicates.map((item) => item.candidate.id), ["same"]);
+});
+
+test("board copy key preserves operators, range symbols, titles, and copied metadata while normalizing whitespace and case", () => {
+    assert.notDeepEqual(
+        assignmentCopyKey({title: "数学", content: "计算 2+3"}),
+        assignmentCopyKey({title: "数学", content: "计算 2−3"}),
+    );
+    assert.notDeepEqual(
+        assignmentCopyKey({title: "数学", content: "计算 x²"}),
+        assignmentCopyKey({title: "数学", content: "计算 x2"}),
+    );
+    assert.notDeepEqual(
+        assignmentCopyKey({title: "数学", content: "完成练习 1-3"}),
+        assignmentCopyKey({title: "数学", content: "完成练习 13"}),
+    );
+    assert.notDeepEqual(
+        assignmentCopyKey({title: "第一课时", content: "完成练习"}),
+        assignmentCopyKey({title: "第二课时", content: "完成练习"}),
+    );
+    assert.notDeepEqual(
+        assignmentCopyKey({title: "数学", content: "完成基础题", contentJson: {optionalContent: "选做第1题"}}),
+        assignmentCopyKey({title: "数学", content: "完成基础题", contentJson: {optionalContent: "选做第2题"}}),
+    );
+    assert.deepEqual(
+        assignmentCopyKey({
+            title: " 02  竞赛 ",
+            content: "完成 竞赛作业。Ａ",
+            contentJson: {preparation: {date: "2026-04-01", text: "直尺"}, optionalContent: "附加 1"},
+        }),
+        assignmentCopyKey({
+            title: "02 竞赛",
+            content: "完成  竞赛作业。a",
+            contentJson: {optionalContent: "附加 1"},
+        }),
+    );
 });

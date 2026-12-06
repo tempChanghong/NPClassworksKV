@@ -176,9 +176,26 @@ router.put("/preferences/teacher-targets", jwtAuth, async (req, res, next) => {
         const data = await saveTeacherTargetPreferences(
             res.locals.account.id,
             req.body?.preferences || {},
+            {expectedRevision: req.body?.expectedRevision},
         );
         return res.json({success: true, message: "教师偏好已同步", data});
     } catch (error) {
+        if (error?.status === 409 && error?.code === "TEACHER_TARGET_PREFERENCES_CONFLICT") {
+            return res.status(409).json({
+                success: false,
+                code: error.code,
+                message: error.message,
+                data: error.data,
+            });
+        }
+        if ((error?.status === 400 && error?.code === "INVALID_PREFERENCE_REVISION")
+            || (error?.status === 428 && error?.code === "TEACHER_TARGET_PREFERENCES_VERSION_REQUIRED")) {
+            return res.status(error.status).json({
+                success: false,
+                code: error.code,
+                message: error.message,
+            });
+        }
         next(error);
     }
 });

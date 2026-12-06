@@ -37,8 +37,10 @@ export type PublicationSumAggregateOutputType = {
 export type PublicationMinAggregateOutputType = {
   id: string | null
   creationScreenBindingId: string | null
+  creationAccountId: string | null
   creationRequestId: string | null
   creationRequestHash: string | null
+  copiedFromPublicationId: string | null
   authorAccountId: string | null
   type: $Enums.PublicationType | null
   subjectId: string | null
@@ -64,8 +66,10 @@ export type PublicationMinAggregateOutputType = {
 export type PublicationMaxAggregateOutputType = {
   id: string | null
   creationScreenBindingId: string | null
+  creationAccountId: string | null
   creationRequestId: string | null
   creationRequestHash: string | null
+  copiedFromPublicationId: string | null
   authorAccountId: string | null
   type: $Enums.PublicationType | null
   subjectId: string | null
@@ -91,8 +95,10 @@ export type PublicationMaxAggregateOutputType = {
 export type PublicationCountAggregateOutputType = {
   id: number
   creationScreenBindingId: number
+  creationAccountId: number
   creationRequestId: number
   creationRequestHash: number
+  copiedFromPublicationId: number
   authorAccountId: number
   type: number
   subjectId: number
@@ -129,8 +135,10 @@ export type PublicationSumAggregateInputType = {
 export type PublicationMinAggregateInputType = {
   id?: true
   creationScreenBindingId?: true
+  creationAccountId?: true
   creationRequestId?: true
   creationRequestHash?: true
+  copiedFromPublicationId?: true
   authorAccountId?: true
   type?: true
   subjectId?: true
@@ -156,8 +164,10 @@ export type PublicationMinAggregateInputType = {
 export type PublicationMaxAggregateInputType = {
   id?: true
   creationScreenBindingId?: true
+  creationAccountId?: true
   creationRequestId?: true
   creationRequestHash?: true
+  copiedFromPublicationId?: true
   authorAccountId?: true
   type?: true
   subjectId?: true
@@ -183,8 +193,10 @@ export type PublicationMaxAggregateInputType = {
 export type PublicationCountAggregateInputType = {
   id?: true
   creationScreenBindingId?: true
+  creationAccountId?: true
   creationRequestId?: true
   creationRequestHash?: true
+  copiedFromPublicationId?: true
   authorAccountId?: true
   type?: true
   subjectId?: true
@@ -298,8 +310,10 @@ export type PublicationGroupByArgs<ExtArgs extends runtime.Types.Extensions.Inte
 export type PublicationGroupByOutputType = {
   id: string
   creationScreenBindingId: string | null
+  creationAccountId: string | null
   creationRequestId: string | null
   creationRequestHash: string | null
+  copiedFromPublicationId: string | null
   authorAccountId: string | null
   type: $Enums.PublicationType
   subjectId: string | null
@@ -349,8 +363,10 @@ export type PublicationWhereInput = {
   NOT?: Prisma.PublicationWhereInput | Prisma.PublicationWhereInput[]
   id?: Prisma.StringFilter<"Publication"> | string
   creationScreenBindingId?: Prisma.StringNullableFilter<"Publication"> | string | null
+  creationAccountId?: Prisma.StringNullableFilter<"Publication"> | string | null
   creationRequestId?: Prisma.StringNullableFilter<"Publication"> | string | null
   creationRequestHash?: Prisma.StringNullableFilter<"Publication"> | string | null
+  copiedFromPublicationId?: Prisma.StringNullableFilter<"Publication"> | string | null
   authorAccountId?: Prisma.StringNullableFilter<"Publication"> | string | null
   type?: Prisma.EnumPublicationTypeFilter<"Publication"> | $Enums.PublicationType
   subjectId?: Prisma.StringNullableFilter<"Publication"> | string | null
@@ -384,8 +400,10 @@ export type PublicationWhereInput = {
 export type PublicationOrderByWithRelationInput = {
   id?: Prisma.SortOrder
   creationScreenBindingId?: Prisma.SortOrderInput | Prisma.SortOrder
+  creationAccountId?: Prisma.SortOrderInput | Prisma.SortOrder
   creationRequestId?: Prisma.SortOrderInput | Prisma.SortOrder
   creationRequestHash?: Prisma.SortOrderInput | Prisma.SortOrder
+  copiedFromPublicationId?: Prisma.SortOrderInput | Prisma.SortOrder
   authorAccountId?: Prisma.SortOrderInput | Prisma.SortOrder
   type?: Prisma.SortOrder
   subjectId?: Prisma.SortOrderInput | Prisma.SortOrder
@@ -419,12 +437,15 @@ export type PublicationOrderByWithRelationInput = {
 export type PublicationWhereUniqueInput = Prisma.AtLeast<{
   id?: string
   creationScreenBindingId_creationRequestId?: Prisma.PublicationCreationScreenBindingIdCreationRequestIdCompoundUniqueInput
+  creationAccountId_creationRequestId?: Prisma.PublicationCreationAccountIdCreationRequestIdCompoundUniqueInput
   AND?: Prisma.PublicationWhereInput | Prisma.PublicationWhereInput[]
   OR?: Prisma.PublicationWhereInput[]
   NOT?: Prisma.PublicationWhereInput | Prisma.PublicationWhereInput[]
   creationScreenBindingId?: Prisma.StringNullableFilter<"Publication"> | string | null
+  creationAccountId?: Prisma.StringNullableFilter<"Publication"> | string | null
   creationRequestId?: Prisma.StringNullableFilter<"Publication"> | string | null
   creationRequestHash?: Prisma.StringNullableFilter<"Publication"> | string | null
+  copiedFromPublicationId?: Prisma.StringNullableFilter<"Publication"> | string | null
   authorAccountId?: Prisma.StringNullableFilter<"Publication"> | string | null
   type?: Prisma.EnumPublicationTypeFilter<"Publication"> | $Enums.PublicationType
   subjectId?: Prisma.StringNullableFilter<"Publication"> | string | null
@@ -453,13 +474,15 @@ export type PublicationWhereUniqueInput = Prisma.AtLeast<{
   targets?: Prisma.PublicationTargetListRelationFilter
   revisions?: Prisma.PublicationRevisionListRelationFilter
   screenDeliveries?: Prisma.NotificationScreenDeliveryListRelationFilter
-}, "id" | "creationScreenBindingId_creationRequestId">
+}, "id" | "creationScreenBindingId_creationRequestId" | "creationAccountId_creationRequestId">
 
 export type PublicationOrderByWithAggregationInput = {
   id?: Prisma.SortOrder
   creationScreenBindingId?: Prisma.SortOrderInput | Prisma.SortOrder
+  creationAccountId?: Prisma.SortOrderInput | Prisma.SortOrder
   creationRequestId?: Prisma.SortOrderInput | Prisma.SortOrder
   creationRequestHash?: Prisma.SortOrderInput | Prisma.SortOrder
+  copiedFromPublicationId?: Prisma.SortOrderInput | Prisma.SortOrder
   authorAccountId?: Prisma.SortOrderInput | Prisma.SortOrder
   type?: Prisma.SortOrder
   subjectId?: Prisma.SortOrderInput | Prisma.SortOrder
@@ -494,8 +517,10 @@ export type PublicationScalarWhereWithAggregatesInput = {
   NOT?: Prisma.PublicationScalarWhereWithAggregatesInput | Prisma.PublicationScalarWhereWithAggregatesInput[]
   id?: Prisma.StringWithAggregatesFilter<"Publication"> | string
   creationScreenBindingId?: Prisma.StringNullableWithAggregatesFilter<"Publication"> | string | null
+  creationAccountId?: Prisma.StringNullableWithAggregatesFilter<"Publication"> | string | null
   creationRequestId?: Prisma.StringNullableWithAggregatesFilter<"Publication"> | string | null
   creationRequestHash?: Prisma.StringNullableWithAggregatesFilter<"Publication"> | string | null
+  copiedFromPublicationId?: Prisma.StringNullableWithAggregatesFilter<"Publication"> | string | null
   authorAccountId?: Prisma.StringNullableWithAggregatesFilter<"Publication"> | string | null
   type?: Prisma.EnumPublicationTypeWithAggregatesFilter<"Publication"> | $Enums.PublicationType
   subjectId?: Prisma.StringNullableWithAggregatesFilter<"Publication"> | string | null
@@ -522,8 +547,10 @@ export type PublicationScalarWhereWithAggregatesInput = {
 export type PublicationCreateInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   type: $Enums.PublicationType
   title?: string | null
   content: string
@@ -553,8 +580,10 @@ export type PublicationCreateInput = {
 export type PublicationUncheckedCreateInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   authorAccountId?: string | null
   type: $Enums.PublicationType
   subjectId?: string | null
@@ -584,8 +613,10 @@ export type PublicationUncheckedCreateInput = {
 export type PublicationUpdateInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   title?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   content?: Prisma.StringFieldUpdateOperationsInput | string
@@ -615,8 +646,10 @@ export type PublicationUpdateInput = {
 export type PublicationUncheckedUpdateInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   authorAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   subjectId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -646,8 +679,10 @@ export type PublicationUncheckedUpdateInput = {
 export type PublicationCreateManyInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   authorAccountId?: string | null
   type: $Enums.PublicationType
   subjectId?: string | null
@@ -674,8 +709,10 @@ export type PublicationCreateManyInput = {
 export type PublicationUpdateManyMutationInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   title?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   content?: Prisma.StringFieldUpdateOperationsInput | string
@@ -698,8 +735,10 @@ export type PublicationUpdateManyMutationInput = {
 export type PublicationUncheckedUpdateManyInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   authorAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   subjectId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -738,11 +777,18 @@ export type PublicationCreationScreenBindingIdCreationRequestIdCompoundUniqueInp
   creationRequestId: string
 }
 
+export type PublicationCreationAccountIdCreationRequestIdCompoundUniqueInput = {
+  creationAccountId: string
+  creationRequestId: string
+}
+
 export type PublicationCountOrderByAggregateInput = {
   id?: Prisma.SortOrder
   creationScreenBindingId?: Prisma.SortOrder
+  creationAccountId?: Prisma.SortOrder
   creationRequestId?: Prisma.SortOrder
   creationRequestHash?: Prisma.SortOrder
+  copiedFromPublicationId?: Prisma.SortOrder
   authorAccountId?: Prisma.SortOrder
   type?: Prisma.SortOrder
   subjectId?: Prisma.SortOrder
@@ -773,8 +819,10 @@ export type PublicationAvgOrderByAggregateInput = {
 export type PublicationMaxOrderByAggregateInput = {
   id?: Prisma.SortOrder
   creationScreenBindingId?: Prisma.SortOrder
+  creationAccountId?: Prisma.SortOrder
   creationRequestId?: Prisma.SortOrder
   creationRequestHash?: Prisma.SortOrder
+  copiedFromPublicationId?: Prisma.SortOrder
   authorAccountId?: Prisma.SortOrder
   type?: Prisma.SortOrder
   subjectId?: Prisma.SortOrder
@@ -800,8 +848,10 @@ export type PublicationMaxOrderByAggregateInput = {
 export type PublicationMinOrderByAggregateInput = {
   id?: Prisma.SortOrder
   creationScreenBindingId?: Prisma.SortOrder
+  creationAccountId?: Prisma.SortOrder
   creationRequestId?: Prisma.SortOrder
   creationRequestHash?: Prisma.SortOrder
+  copiedFromPublicationId?: Prisma.SortOrder
   authorAccountId?: Prisma.SortOrder
   type?: Prisma.SortOrder
   subjectId?: Prisma.SortOrder
@@ -1062,8 +1112,10 @@ export type PublicationUpdateOneRequiredWithoutRevisionsNestedInput = {
 export type PublicationCreateWithoutAuthorInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   type: $Enums.PublicationType
   title?: string | null
   content: string
@@ -1092,8 +1144,10 @@ export type PublicationCreateWithoutAuthorInput = {
 export type PublicationUncheckedCreateWithoutAuthorInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   type: $Enums.PublicationType
   subjectId?: string | null
   title?: string | null
@@ -1132,8 +1186,10 @@ export type PublicationCreateManyAuthorInputEnvelope = {
 export type PublicationCreateWithoutCertifiedByInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   type: $Enums.PublicationType
   title?: string | null
   content: string
@@ -1162,8 +1218,10 @@ export type PublicationCreateWithoutCertifiedByInput = {
 export type PublicationUncheckedCreateWithoutCertifiedByInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   authorAccountId?: string | null
   type: $Enums.PublicationType
   subjectId?: string | null
@@ -1221,8 +1279,10 @@ export type PublicationScalarWhereInput = {
   NOT?: Prisma.PublicationScalarWhereInput | Prisma.PublicationScalarWhereInput[]
   id?: Prisma.StringFilter<"Publication"> | string
   creationScreenBindingId?: Prisma.StringNullableFilter<"Publication"> | string | null
+  creationAccountId?: Prisma.StringNullableFilter<"Publication"> | string | null
   creationRequestId?: Prisma.StringNullableFilter<"Publication"> | string | null
   creationRequestHash?: Prisma.StringNullableFilter<"Publication"> | string | null
+  copiedFromPublicationId?: Prisma.StringNullableFilter<"Publication"> | string | null
   authorAccountId?: Prisma.StringNullableFilter<"Publication"> | string | null
   type?: Prisma.EnumPublicationTypeFilter<"Publication"> | $Enums.PublicationType
   subjectId?: Prisma.StringNullableFilter<"Publication"> | string | null
@@ -1265,8 +1325,10 @@ export type PublicationUpdateManyWithWhereWithoutCertifiedByInput = {
 export type PublicationCreateWithoutSubjectInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   type: $Enums.PublicationType
   title?: string | null
   content: string
@@ -1295,8 +1357,10 @@ export type PublicationCreateWithoutSubjectInput = {
 export type PublicationUncheckedCreateWithoutSubjectInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   authorAccountId?: string | null
   type: $Enums.PublicationType
   title?: string | null
@@ -1351,8 +1415,10 @@ export type PublicationUpdateManyWithWhereWithoutSubjectInput = {
 export type PublicationCreateWithoutTargetsInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   type: $Enums.PublicationType
   title?: string | null
   content: string
@@ -1381,8 +1447,10 @@ export type PublicationCreateWithoutTargetsInput = {
 export type PublicationUncheckedCreateWithoutTargetsInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   authorAccountId?: string | null
   type: $Enums.PublicationType
   subjectId?: string | null
@@ -1427,8 +1495,10 @@ export type PublicationUpdateToOneWithWhereWithoutTargetsInput = {
 export type PublicationUpdateWithoutTargetsInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   title?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   content?: Prisma.StringFieldUpdateOperationsInput | string
@@ -1457,8 +1527,10 @@ export type PublicationUpdateWithoutTargetsInput = {
 export type PublicationUncheckedUpdateWithoutTargetsInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   authorAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   subjectId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -1487,8 +1559,10 @@ export type PublicationUncheckedUpdateWithoutTargetsInput = {
 export type PublicationCreateWithoutLatestScreenBindingInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   type: $Enums.PublicationType
   title?: string | null
   content: string
@@ -1517,8 +1591,10 @@ export type PublicationCreateWithoutLatestScreenBindingInput = {
 export type PublicationUncheckedCreateWithoutLatestScreenBindingInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   authorAccountId?: string | null
   type: $Enums.PublicationType
   subjectId?: string | null
@@ -1573,8 +1649,10 @@ export type PublicationUpdateManyWithWhereWithoutLatestScreenBindingInput = {
 export type PublicationCreateWithoutScreenDeliveriesInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   type: $Enums.PublicationType
   title?: string | null
   content: string
@@ -1603,8 +1681,10 @@ export type PublicationCreateWithoutScreenDeliveriesInput = {
 export type PublicationUncheckedCreateWithoutScreenDeliveriesInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   authorAccountId?: string | null
   type: $Enums.PublicationType
   subjectId?: string | null
@@ -1649,8 +1729,10 @@ export type PublicationUpdateToOneWithWhereWithoutScreenDeliveriesInput = {
 export type PublicationUpdateWithoutScreenDeliveriesInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   title?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   content?: Prisma.StringFieldUpdateOperationsInput | string
@@ -1679,8 +1761,10 @@ export type PublicationUpdateWithoutScreenDeliveriesInput = {
 export type PublicationUncheckedUpdateWithoutScreenDeliveriesInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   authorAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   subjectId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -1709,8 +1793,10 @@ export type PublicationUncheckedUpdateWithoutScreenDeliveriesInput = {
 export type PublicationCreateWithoutRevisionsInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   type: $Enums.PublicationType
   title?: string | null
   content: string
@@ -1739,8 +1825,10 @@ export type PublicationCreateWithoutRevisionsInput = {
 export type PublicationUncheckedCreateWithoutRevisionsInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   authorAccountId?: string | null
   type: $Enums.PublicationType
   subjectId?: string | null
@@ -1785,8 +1873,10 @@ export type PublicationUpdateToOneWithWhereWithoutRevisionsInput = {
 export type PublicationUpdateWithoutRevisionsInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   title?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   content?: Prisma.StringFieldUpdateOperationsInput | string
@@ -1815,8 +1905,10 @@ export type PublicationUpdateWithoutRevisionsInput = {
 export type PublicationUncheckedUpdateWithoutRevisionsInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   authorAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   subjectId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -1845,8 +1937,10 @@ export type PublicationUncheckedUpdateWithoutRevisionsInput = {
 export type PublicationCreateManyAuthorInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   type: $Enums.PublicationType
   subjectId?: string | null
   title?: string | null
@@ -1872,8 +1966,10 @@ export type PublicationCreateManyAuthorInput = {
 export type PublicationCreateManyCertifiedByInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   authorAccountId?: string | null
   type: $Enums.PublicationType
   subjectId?: string | null
@@ -1899,8 +1995,10 @@ export type PublicationCreateManyCertifiedByInput = {
 export type PublicationUpdateWithoutAuthorInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   title?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   content?: Prisma.StringFieldUpdateOperationsInput | string
@@ -1929,8 +2027,10 @@ export type PublicationUpdateWithoutAuthorInput = {
 export type PublicationUncheckedUpdateWithoutAuthorInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   subjectId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   title?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -1959,8 +2059,10 @@ export type PublicationUncheckedUpdateWithoutAuthorInput = {
 export type PublicationUncheckedUpdateManyWithoutAuthorInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   subjectId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   title?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -1986,8 +2088,10 @@ export type PublicationUncheckedUpdateManyWithoutAuthorInput = {
 export type PublicationUpdateWithoutCertifiedByInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   title?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   content?: Prisma.StringFieldUpdateOperationsInput | string
@@ -2016,8 +2120,10 @@ export type PublicationUpdateWithoutCertifiedByInput = {
 export type PublicationUncheckedUpdateWithoutCertifiedByInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   authorAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   subjectId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -2046,8 +2152,10 @@ export type PublicationUncheckedUpdateWithoutCertifiedByInput = {
 export type PublicationUncheckedUpdateManyWithoutCertifiedByInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   authorAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   subjectId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -2073,8 +2181,10 @@ export type PublicationUncheckedUpdateManyWithoutCertifiedByInput = {
 export type PublicationCreateManySubjectInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   authorAccountId?: string | null
   type: $Enums.PublicationType
   title?: string | null
@@ -2100,8 +2210,10 @@ export type PublicationCreateManySubjectInput = {
 export type PublicationUpdateWithoutSubjectInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   title?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   content?: Prisma.StringFieldUpdateOperationsInput | string
@@ -2130,8 +2242,10 @@ export type PublicationUpdateWithoutSubjectInput = {
 export type PublicationUncheckedUpdateWithoutSubjectInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   authorAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   title?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -2160,8 +2274,10 @@ export type PublicationUncheckedUpdateWithoutSubjectInput = {
 export type PublicationUncheckedUpdateManyWithoutSubjectInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   authorAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   title?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -2187,8 +2303,10 @@ export type PublicationUncheckedUpdateManyWithoutSubjectInput = {
 export type PublicationCreateManyLatestScreenBindingInput = {
   id?: string
   creationScreenBindingId?: string | null
+  creationAccountId?: string | null
   creationRequestId?: string | null
   creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
   authorAccountId?: string | null
   type: $Enums.PublicationType
   subjectId?: string | null
@@ -2214,8 +2332,10 @@ export type PublicationCreateManyLatestScreenBindingInput = {
 export type PublicationUpdateWithoutLatestScreenBindingInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   title?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   content?: Prisma.StringFieldUpdateOperationsInput | string
@@ -2244,8 +2364,10 @@ export type PublicationUpdateWithoutLatestScreenBindingInput = {
 export type PublicationUncheckedUpdateWithoutLatestScreenBindingInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   authorAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   subjectId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -2274,8 +2396,10 @@ export type PublicationUncheckedUpdateWithoutLatestScreenBindingInput = {
 export type PublicationUncheckedUpdateManyWithoutLatestScreenBindingInput = {
   id?: Prisma.StringFieldUpdateOperationsInput | string
   creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   authorAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
   subjectId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -2350,8 +2474,10 @@ export type PublicationCountOutputTypeCountScreenDeliveriesArgs<ExtArgs extends 
 export type PublicationSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
   id?: boolean
   creationScreenBindingId?: boolean
+  creationAccountId?: boolean
   creationRequestId?: boolean
   creationRequestHash?: boolean
+  copiedFromPublicationId?: boolean
   authorAccountId?: boolean
   type?: boolean
   subjectId?: boolean
@@ -2386,8 +2512,10 @@ export type PublicationSelect<ExtArgs extends runtime.Types.Extensions.InternalA
 export type PublicationSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
   id?: boolean
   creationScreenBindingId?: boolean
+  creationAccountId?: boolean
   creationRequestId?: boolean
   creationRequestHash?: boolean
+  copiedFromPublicationId?: boolean
   authorAccountId?: boolean
   type?: boolean
   subjectId?: boolean
@@ -2418,8 +2546,10 @@ export type PublicationSelectCreateManyAndReturn<ExtArgs extends runtime.Types.E
 export type PublicationSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
   id?: boolean
   creationScreenBindingId?: boolean
+  creationAccountId?: boolean
   creationRequestId?: boolean
   creationRequestHash?: boolean
+  copiedFromPublicationId?: boolean
   authorAccountId?: boolean
   type?: boolean
   subjectId?: boolean
@@ -2450,8 +2580,10 @@ export type PublicationSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.E
 export type PublicationSelectScalar = {
   id?: boolean
   creationScreenBindingId?: boolean
+  creationAccountId?: boolean
   creationRequestId?: boolean
   creationRequestHash?: boolean
+  copiedFromPublicationId?: boolean
   authorAccountId?: boolean
   type?: boolean
   subjectId?: boolean
@@ -2475,7 +2607,7 @@ export type PublicationSelectScalar = {
   updatedAt?: boolean
 }
 
-export type PublicationOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "creationScreenBindingId" | "creationRequestId" | "creationRequestHash" | "authorAccountId" | "type" | "subjectId" | "title" | "content" | "contentJson" | "boardDate" | "publishAt" | "dueAt" | "expiresAt" | "priority" | "status" | "revision" | "isCertified" | "certifiedByAccountId" | "certifiedAt" | "latestActorType" | "latestScreenBindingId" | "withdrawnAt" | "createdAt" | "updatedAt", ExtArgs["result"]["publication"]>
+export type PublicationOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "creationScreenBindingId" | "creationAccountId" | "creationRequestId" | "creationRequestHash" | "copiedFromPublicationId" | "authorAccountId" | "type" | "subjectId" | "title" | "content" | "contentJson" | "boardDate" | "publishAt" | "dueAt" | "expiresAt" | "priority" | "status" | "revision" | "isCertified" | "certifiedByAccountId" | "certifiedAt" | "latestActorType" | "latestScreenBindingId" | "withdrawnAt" | "createdAt" | "updatedAt", ExtArgs["result"]["publication"]>
 export type PublicationInclude<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   author?: boolean | Prisma.Publication$authorArgs<ExtArgs>
   certifiedBy?: boolean | Prisma.Publication$certifiedByArgs<ExtArgs>
@@ -2513,8 +2645,10 @@ export type $PublicationPayload<ExtArgs extends runtime.Types.Extensions.Interna
   scalars: runtime.Types.Extensions.GetPayloadResult<{
     id: string
     creationScreenBindingId: string | null
+    creationAccountId: string | null
     creationRequestId: string | null
     creationRequestHash: string | null
+    copiedFromPublicationId: string | null
     authorAccountId: string | null
     type: $Enums.PublicationType
     subjectId: string | null
@@ -2968,8 +3102,10 @@ export interface Prisma__PublicationClient<T, Null = never, ExtArgs extends runt
 export interface PublicationFieldRefs {
   readonly id: Prisma.FieldRef<"Publication", 'String'>
   readonly creationScreenBindingId: Prisma.FieldRef<"Publication", 'String'>
+  readonly creationAccountId: Prisma.FieldRef<"Publication", 'String'>
   readonly creationRequestId: Prisma.FieldRef<"Publication", 'String'>
   readonly creationRequestHash: Prisma.FieldRef<"Publication", 'String'>
+  readonly copiedFromPublicationId: Prisma.FieldRef<"Publication", 'String'>
   readonly authorAccountId: Prisma.FieldRef<"Publication", 'String'>
   readonly type: Prisma.FieldRef<"Publication", 'PublicationType'>
   readonly subjectId: Prisma.FieldRef<"Publication", 'String'>
