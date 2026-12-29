@@ -3,7 +3,7 @@
 ## 开放顺序
 
 1. 所有 KV 实例先应用 `20261229000000_homework_trash` 迁移、更新 Prisma 客户端并部署支持回收站的版本。旧实例没有历史恢复限制，请勿在混布时开放。
-2. `HOMEWORK_TRASH_ENABLED` 默认关闭。先在隔离环境设为 `true`，联验班笺、网页大屏、教师端和学生作业板。生产开放另行安排。大屏仅在 `GET /api/v2/classroom-screens/session` 返回 `publicationTrash: true` 时显示入口。
+2. `HOMEWORK_TRASH_ENABLED` 默认关闭。先在隔离环境设为 `true`，联验班笺、网页大屏、教师端和学生作业板。生产开放另行安排。大屏仅在 `GET /api/v2/classroom-screens/session` 返回 `publicationTrash: true` 时显示入口。教师端以同一开关控制的 `GET /api/v2/publications` 发布列表中的 `publicationTrash: true` 为准。
 3. 回退时先关开关。保留迁移及新版 KV 处理回执、拦截旧版本重新附加目标、清理到期内容。关闭期间无法移入、列举或恢复，到期时间照常计算。还有待恢复项时应先通知教师。
 
 ## 调用

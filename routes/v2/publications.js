@@ -1,3 +1,4 @@
+import {trashEnabled} from "../../services/homeworkTrash.js";
 import {mountHomeworkTrash} from "./homework-trash.js";
 import {Router} from "express";
 import {listHomeworkCorrections} from "../../services/homeworkCorrectionService.js";
@@ -103,7 +104,9 @@ router.get("/", errors.catchAsync(async (req, res, next) => {
         limit: req.query.limit,
         skip: req.query.skip,
     });
-    return res.json(errors.createSuccessResponse({...result, items: result.items.map(teacherPublication)}));
+    return res.json(errors.createSuccessResponse({
+        ...result, items: result.items.map(teacherPublication), ...(trashEnabled() ? {publicationTrash: true} : {}),
+    }));
 }));
 
 router.get("/action-required", errors.catchAsync(async (req, res, next) => {
