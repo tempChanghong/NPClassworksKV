@@ -5,7 +5,7 @@ import {parseBoardDate, validatePublicationSnapshot} from "../domain/publication
 import {requireScreenPublicationRequestId} from "../domain/publicationRequest.js";
 import {findDuplicateAssignmentCandidates} from "../domain/publicationDuplicate.js";
 import {authorizationError as error} from "./academicAuthorizationService.js";
-import {isClassroomScreenWorkspaceAllowed} from "./classroomScreenService.js";
+import {isClassroomScreenWorkspaceAllowed, resolveClassroomScreenWorkspaces} from "./classroomScreenService.js";
 import {
     assertCanManagePublication, assertCanWriteWorkspaces, getAccountPublicationCertification, loadPublicationWorkspaces,
 } from "./publicationAuthorizationService.js";
@@ -45,6 +45,12 @@ function deliveryScope(workspace) {
         workspace.sourceClasses.map(row => row.administrativeClassId).sort()]);
 }
 
+export function screenTrashAllowed(screen, workspace) {
+    return workspace.term.schoolId === screen.schoolId && workspace.term.status === "ACTIVE" &&
+        isClassroomScreenWorkspaceAllowed(screen, workspace) &&
+        (workspace.type === "ADMIN_CLASS" || workspace.sourceClasses?.length === 1);
+}
+
 async function destination(tx, actor, workspaceId) {
     if (!id(workspaceId)) throw error("请选择一个班级", "HOMEWORK_TRASH_TARGET_REQUIRED", 422);
     if (!actor.screen) {
@@ -54,9 +60,7 @@ async function destination(tx, actor, workspaceId) {
     const [workspace] = await loadPublicationWorkspaces([workspaceId], tx);
     if (!workspace || workspace.term.status !== "ACTIVE") throw missing();
     if (actor.screen) {
-        if (workspace.term.schoolId !== actor.screen.schoolId ||
-            !isClassroomScreenWorkspaceAllowed(actor.screen, workspace) ||
-            (workspace.type === "COURSE_GROUP" && workspace.sourceClasses.length !== 1)) {
+        if (!screenTrashAllowed(actor.screen, workspace)) {
             throw error("大屏只能管理本班独立作业", "SCREEN_TARGET_FORBIDDEN", 403);
         }
     } else {
@@ -84,6 +88,44 @@ export function trashReceipt(input) {
     });
 }
 
+function trashItem(row) {
+    return {
+        trashId: row.id, publicationId: row.publicationId, deletedRevision: row.deletedRevision,
+        subjectId: row.subjectId, workspaceId: row.workspaceId, boardDate: day(row.boardDate),
+        deletedAt: row.deletedAt, expiresAt: row.expiresAt, title: row.snapshot.title,
+        content: row.snapshot.content, deletedByType: row.deletedBy.startsWith("screen:") ? "CLASSROOM_SCREEN" : "ACCOUNT",
+    };
+}
+
+// Ascending ID is a stable scan key even for simultaneous deletions. The board
+// sorts by deletion time only after it has collected and validated every page.
+export function listScreenTrashPage({screenBinding, afterId = "", limit = "100", workspaceId}) {
+    if (!screenBinding || workspaceId !== undefined || typeof afterId !== "string" ||
+        afterId.length > 191 || typeof limit !== "string" || !/^(?:[1-9]\d?|100)$/.test(limit))
+        throw error("无效的回收站分页参数", "INVALID_TRASH_CURSOR", 400);
+    return prisma.$transaction(async tx => {
+        const actor = await identity(tx, {screenBinding});
+        const workspaces = (await resolveClassroomScreenWorkspaces(actor.screen, tx))
+            .filter(w => screenTrashAllowed(actor.screen, w));
+        const workspaceIds = workspaces.map(w => w.id).sort();
+        const where = {
+            schoolId: actor.screen.schoolId, termId: actor.screen.administrativeClass.termId,
+            deletedBy: actor.actor, restoredAt: null, purgedAt: null, expiresAt: {gt: new Date()},
+            OR: workspaces.map(w => ({workspaceId: w.id, snapshot: {path: ["deliveryScope"], equals: deliveryScope(w)}})),
+        };
+        const rows = await tx.homeworkTrash.findMany({
+            where: {...where, ...(afterId ? {id: {gt: afterId}} : {})},
+            orderBy: {id: "asc"}, take: Number(limit) + 1,
+        });
+        const items = rows.slice(0, Number(limit)).map(trashItem);
+        const ids = afterId || rows.length > items.length
+            ? await tx.homeworkTrash.findMany({where, orderBy: {id: "asc"}, select: {id: true}})
+            : rows.map(({id}) => ({id}));
+        return {items, workspaceIds, pageVersion: hash([actor.actor, workspaceIds, ids]),
+            nextAfterId: rows.length > items.length ? items.at(-1).trashId : null};
+    }, {isolationLevel: "RepeatableRead"});
+}
+
 export function listTrash(input) {
     return prisma.$transaction(async tx => {
         const actor = await identity(tx, input);
@@ -95,12 +137,7 @@ export function listTrash(input) {
             orderBy: [{deletedAt: "desc"}, {id: "desc"}],
         });
         const scope = deliveryScope(workspace);
-        return rows.filter(row => row.expiresAt > new Date() && row.snapshot?.deliveryScope === scope).map(row => ({
-            trashId: row.id, publicationId: row.publicationId, deletedRevision: row.deletedRevision,
-            subjectId: row.subjectId, workspaceId: row.workspaceId, boardDate: day(row.boardDate),
-            deletedAt: row.deletedAt, expiresAt: row.expiresAt, title: row.snapshot.title,
-            content: row.snapshot.content, deletedByType: row.deletedBy.startsWith("screen:") ? "CLASSROOM_SCREEN" : "ACCOUNT",
-        }));
+        return rows.filter(row => row.expiresAt > new Date() && row.snapshot?.deliveryScope === scope).map(trashItem);
     });
 }
 

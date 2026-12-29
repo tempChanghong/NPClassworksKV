@@ -1,3 +1,4 @@
+import {createHash} from "node:crypto";
 import {withCorrection, withoutCorrection} from "../domain/homeworkInstructions.js";
 import {publicationWeekWindow} from "../domain/publicationWeek.js";
 import {parseStudentDetails, studentIndexPage} from "./studentFeedPage.js";
@@ -592,7 +593,22 @@ export function listPublishedFeed({workspaceIds, ...filters}) {
 }
 
 export function listScreenPublishedFeed({screenBinding, ...filters}) {
-    return readPublishedFeed(filters, () => resolveClassroomScreenWorkspaceIds(screenBinding));
+    if (filters.afterId === undefined)
+        return readPublishedFeed(filters, () => resolveClassroomScreenWorkspaceIds(screenBinding));
+    return prisma.$transaction(async tx => {
+        // A screen can be reassigned between authentication and reading the page.
+        const binding = await tx.classroomScreenBinding.findUnique({
+            where: {id: screenBinding.id},
+            include: {administrativeClass: {include: {term: true, subjectRules: true}}},
+        });
+        if (!binding?.isActive || binding.tokenHash !== screenBinding.tokenHash ||
+            binding.credentialVersion !== screenBinding.credentialVersion ||
+            binding.administrativeClassId !== screenBinding.administrativeClassId)
+            throw publicationError("大屏绑定已变化", "SCREEN_TOKEN_INVALID", 401);
+        if (!binding.administrativeClass.isActive || binding.administrativeClass.term.status !== "ACTIVE")
+            throw publicationError("大屏绑定的班级或学期已停用", "SCREEN_BINDING_INACTIVE", 409);
+        return readPublishedFeed(filters, () => resolveClassroomScreenWorkspaceIds(binding, tx), tx);
+    }, {isolationLevel: "RepeatableRead"});
 }
 
 async function resolvePublicFeedTargets(workspaceIds) {
@@ -621,7 +637,7 @@ async function resolvePublicFeedTargets(workspaceIds) {
 }
 
 async function readPublishedFeed({boardDate, weekStart, weekView, includePreparations = false, limit = 50, skip = 0,
-    afterId, studentIndex = false, detailIds, now = new Date()}, resolveTargets) {
+    afterId, studentIndex = false, detailIds, now = new Date()}, resolveTargets, client = prisma) {
     const week = publicationWeekWindow(weekStart, weekView);
     const cursorPage = afterId !== undefined;
     if (cursorPage && (week || typeof afterId !== "string" || afterId.length > 191)) {
@@ -649,7 +665,7 @@ async function readPublishedFeed({boardDate, weekStart, weekView, includePrepara
         if (!ids || week || studentIndex || cursorPage || includePreparations) {
             throw publicationError("无效的作业详情参数", "INVALID_FEED_DETAILS", 400);
         }
-        const items = await prisma.publication.findMany({
+        const items = await client.publication.findMany({
             where: {...where, id: {in: ids}}, include: publicFeedInclude,
         });
         return {items, boardDate: selectedBoardDate.toISOString().slice(0, 10), generatedAt: now};
@@ -663,14 +679,14 @@ async function readPublishedFeed({boardDate, weekStart, weekView, includePrepara
         take: safeLimit + (cursorPage ? 1 : 0),
         skip: cursorPage ? 0 : safeSkip,
     };
-    const count = prisma.publication.count({where});
-    const fullPage = () => prisma.publication.findMany({...query, include: publicFeedInclude});
+    const count = client.publication.count({where});
+    const fullPage = () => client.publication.findMany({...query, include: publicFeedInclude});
     const [rows, total, nextScheduled, nextExpiry] = await Promise.all([
         studentIndex && cursorPage
-            ? count.then(size => size > 24 ? studentIndexPage(prisma.publication, query) : fullPage())
+            ? count.then(size => size > 24 ? studentIndexPage(client.publication, query) : fullPage())
             : fullPage(),
         count,
-        prisma.publication.findFirst({
+        client.publication.findFirst({
             where: {
                 status: PUBLICATION_STATUSES.PUBLISHED,
                 publishAt: {gt: now},
@@ -680,7 +696,7 @@ async function readPublishedFeed({boardDate, weekStart, weekView, includePrepara
             orderBy: {publishAt: "asc"},
             select: {publishAt: true},
         }),
-        prisma.publication.findFirst({
+        client.publication.findFirst({
             where: {
                 status: PUBLICATION_STATUSES.PUBLISHED,
                 type: PUBLICATION_TYPES.NOTICE,
@@ -693,8 +709,21 @@ async function readPublishedFeed({boardDate, weekStart, weekView, includePrepara
         }),
     ]);
     const items = cursorPage ? rows.slice(0, safeLimit) : rows;
+    // Hash the whole visible set, not just this page. Single-page boards avoid another query.
+    let pageVersion;
+    if (cursorPage && client !== prisma && (afterId || rows.length > safeLimit)) {
+        const versions = await client.publication.findMany({
+            where, orderBy: {id: "asc"},
+            select: {id: true, revision: true, updatedAt: true, isCertified: true,
+                targets: {select: {workspaceId: true}, orderBy: {workspaceId: "asc"}}},
+        });
+        pageVersion = createHash("sha256").update(JSON.stringify([
+            selectedBoardDate, includesPreparations, [...targetIds].sort(), versions,
+        ])).digest("hex");
+    }
     return {
         items,
+        ...(pageVersion ? {pageVersion} : {}),
         ...(cursorPage ? {nextAfterId: rows.length > safeLimit ? items.at(-1).id : null} : {}),
         ...(includesPreparations ? {includesPreparations: true} : {}),
         total,

@@ -95,7 +95,19 @@ test("homework trash isolates deliveries, serializes conflicting writes and expi
             {code: "DUPLICATE_ASSIGNMENT_SUSPECTED"});
         await trashHomework(command(copy));
         assert.equal((await list()).length, 2);
+        const page = (cursor = "") => http("trash-page?limit=1&afterId=" + encodeURIComponent(cursor));
+        const left = (await page()).data;
+        assert.equal(left.items.length, 1);
+        assert.equal(left.nextAfterId, left.items[0].trashId);
+        const right = (await page(left.nextAfterId)).data;
+        assert.equal(right.pageVersion, left.pageVersion);
+        assert.equal(right.nextAfterId, null);
+        assert.deepEqual(new Set([...left.items, ...right.items].map(x => x.trashId)),
+            new Set((await list()).map(x => x.trashId)));
+        assert.equal((await http("trash-page?workspaceId=" + b.id)).status, 400);
+        assert.equal((await http("trash-page?limit=101")).status, 400);
         const removedReplacement = await trashHomework(command(replacement));
+        assert.notEqual((await page(left.nextAfterId)).data.pageVersion, left.pageVersion);
         await assert.rejects(restoreHomework({...restore, reviewToken: review.details.reviewToken}),
             {code: "HOMEWORK_TRASH_CONFLICT"});
         const results = await Promise.allSettled([restoreHomework(restore), restoreHomework(undo(one))]);
@@ -158,7 +170,13 @@ test("homework trash isolates deliveries, serializes conflicting writes and expi
         const group = await prisma.workspace.create({data: {type: "COURSE_GROUP", name: "走班", code: "GROUP",
             termId: term.id, subjectId: subject.id, sourceClasses: {create: [a, b].map(row => ({administrativeClassId: row.id}))}}});
         await assert.rejects(listTrash({...device, workspaceId: group.id}), {code: "SCREEN_TARGET_FORBIDDEN"});
+        const beforeMidnight = (await page()).data;
+        assert.deepEqual(beforeMidnight.workspaceIds, [a.id]);
+        assert.equal(beforeMidnight.items.length, 1);
         t.mock.timers.tick(30000);
+        const midnight = (await page()).data;
+        assert.deepEqual(midnight.items, []);
+        assert.notEqual(midnight.pageVersion, beforeMidnight.pageVersion);
         assert.deepEqual(await list(), []);
         await assert.rejects(restoreHomework(undo(removedReplacement)), {statusCode: 410});
         const counts = await Promise.all([purgeTrash(), purgeTrash()]);
@@ -167,6 +185,7 @@ test("homework trash isolates deliveries, serializes conflicting writes and expi
         assert.equal(sharedHistory.snapshot.content, "另一条共享作业");
         assert.equal((await pub.getPublication({...teacher, publicationId: other.id})).content, "并发删除");
         process.env.HOMEWORK_TRASH_ENABLED = "false";
+        assert.equal((await page()).status, 404);
         assert.equal(await purgeTrash(), 0);
         assert.deepEqual(await trashReceipt({...device, clientRequestId: expiring.clientRequestId}), expiring);
         assert.equal((await pub.getScreenPublicationReceipt({...device, clientRequestId: input.clientRequestId})).publicationId, first.id);

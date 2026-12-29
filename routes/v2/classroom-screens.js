@@ -1,5 +1,5 @@
 import {mountHomeworkTrash} from "./homework-trash.js";
-import {trashEnabled} from "../../services/homeworkTrash.js";
+import {screenTrashAllowed, trashEnabled} from "../../services/homeworkTrash.js";
 import {Router} from "express";
 import {listHomeworkCorrections} from "../../services/homeworkCorrectionService.js";
 import {rosterRevision} from "../../services/classroomToolsService.js";
@@ -122,11 +122,13 @@ router.get("/session", errors.catchAsync(async (req, res) => {
     const result = await listClassroomScreenTargets(res.locals.classroomScreen);
     return res.json(errors.createSuccessResponse({
         ...result, publicationReceiptLookup: true, publicationTerminalRejection: true, publicationEditReceiptLookup: true,
-        ...(trashEnabled() ? {publicationTrash: true} : {}),
+        ...(trashEnabled() ? {publicationTrash: true, publicationTrashPages: true,
+            trashWorkspaceIds: result.workspaces.filter(w => screenTrashAllowed(res.locals.classroomScreen, w)).map(w => w.id)} : {}),
     }));
 }));
 
 router.get("/feed", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "no-store");
     const result = await listScreenPublishedFeed({
         screenBinding: res.locals.classroomScreen,
         boardDate: req.query.boardDate,

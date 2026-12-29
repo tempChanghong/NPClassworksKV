@@ -1,5 +1,5 @@
 import errors from "../../utils/errors.js";
-import {listTrash, restoreHomework, trashHomework, trashReceipt} from "../../services/homeworkTrash.js";
+import {listScreenTrashPage, listTrash, restoreHomework, trashHomework, trashReceipt} from "../../services/homeworkTrash.js";
 
 // Mount after the corresponding authentication and before /:id.
 export function mountHomeworkTrash(router, parseExpectedRevision, screen = false) {
@@ -16,6 +16,9 @@ export function mountHomeworkTrash(router, parseExpectedRevision, screen = false
         expectedRevision: parseExpectedRevision(req),
         clientRequestId: req.body?.clientRequestId,
     });
+    if (screen) router.get(prefix + "/trash-page", handler(listScreenTrashPage, req => ({
+        workspaceId: req.query.workspaceId, afterId: req.query.afterId, limit: req.query.limit,
+    })));
     router.get(prefix + "/trash", handler(listTrash, req => ({workspaceId: req.query.workspaceId})));
     router.get(prefix + "/trash-requests/:clientRequestId", handler(trashReceipt, req => ({
         clientRequestId: req.params.clientRequestId,
