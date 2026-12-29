@@ -1,3 +1,5 @@
+import {trashEnabled} from "../../services/homeworkTrash.js";
+import {mountHomeworkTrash} from "./homework-trash.js";
 import {Router} from "express";
 import {listHomeworkCorrections} from "../../services/homeworkCorrectionService.js";
 import {jwtAuth} from "../../middleware/jwt-auth.js";
@@ -58,6 +60,8 @@ router.get("/feed", errors.catchAsync(async (req, res) => {
         workspaceIds: parseWorkspaceIds(req.query),
         boardDate: req.query.boardDate,
         includePreparations: req.query.includePreparations === "true",
+        studentIndex: req.query.studentView === "summary",
+        detailIds: req.query.detailIds,
         weekStart: req.query.weekStart,
         weekView: req.query.weekView,
         afterId: req.query.afterId,
@@ -74,6 +78,7 @@ router.get("/feed/:id/corrections", errors.catchAsync(async (req, res) => {
 }));
 
 router.use(jwtAuth);
+mountHomeworkTrash(router, parseExpectedRevision);
 
 router.get("/", errors.catchAsync(async (req, res, next) => {
     const status = typeof req.query.status === "string" ? req.query.status.toUpperCase() : undefined;
@@ -95,13 +100,16 @@ router.get("/", errors.catchAsync(async (req, res, next) => {
     }
     const result = await listPublications({
         accountId: res.locals.account.id,
+        teacherView: req.query.view === "teacher" ? req.query : null,
         workspaceId: typeof req.query.workspaceId === "string" ? req.query.workspaceId : undefined,
         status,
         type,
         limit: req.query.limit,
         skip: req.query.skip,
     });
-    return res.json(errors.createSuccessResponse({...result, items: result.items.map(teacherPublication)}));
+    return res.json(errors.createSuccessResponse({
+        ...result, items: result.items.map(teacherPublication), ...(trashEnabled() ? {publicationTrash: true} : {}),
+    }));
 }));
 
 router.get("/action-required", errors.catchAsync(async (req, res, next) => {
@@ -116,6 +124,7 @@ router.get("/action-required", errors.catchAsync(async (req, res, next) => {
     }
     const result = await listActionRequiredPublications({
         accountId: res.locals.account.id,
+        teacherView: req.query.view === "teacher" ? req.query : null,
         schoolId: typeof req.query.schoolId === "string" ? req.query.schoolId : undefined,
         workspaceId: typeof req.query.workspaceId === "string" ? req.query.workspaceId : undefined,
         subjectId: typeof req.query.subjectId === "string" ? req.query.subjectId : undefined,

@@ -31,6 +31,7 @@
  *   node tests/classroomScreenManagement.integration.test.js
  */
 import test from "node:test";
+import {previewBrowserScreens, releaseBrowserScreens} from "../services/browserScreenInventory.js";
 import assert from "node:assert/strict";
 import {createHash, randomBytes, randomUUID} from "node:crypto";
 import bcrypt from "bcrypt";
@@ -181,7 +182,7 @@ async function makeBinding({school, classRow, admin, name, loginCode = null, pin
     const binding = await prisma.classroomScreenBinding.create({data: {
         schoolId: school.id,
         administrativeClassId: classRow.id,
-        deviceFingerprint: `device-${randomUUID()}`,
+        deviceFingerprint: randomBytes(16).toString("hex"),
         name,
         loginCode,
         pinHash: pin ? await bcrypt.hash(pin, 10) : null,
@@ -213,7 +214,7 @@ async function bindingRow(bindingId) {
 }
 
 /**
- * 网页登录要求带上这台屏已经绑定的设备指纹；没绑过才用新指纹（等价于首次登录）。
+ * 兼容登录要求带上这台屏已经绑定的设备指纹；没绑过才用新指纹（等价于首次登录）。
  * 直接写死随机指纹会在已绑定的屏上撞 SCREEN_DEVICE_MISMATCH。
  */
 async function screenLogin(f, bindingId, loginCode, pin) {
@@ -340,6 +341,56 @@ test("classroom screen duty", {skip}, async (t) => {
         server.closeAllConnections?.();
         await new Promise((resolve) => server.close(resolve));
         await prisma.$disconnect();
+    });
+
+    await t.test("verified browser release protects other bindings and permits native takeover", async () => {
+        const room = await seed("RET");
+        const id = room.first.binding.id;
+        const school = room.school.id;
+        const deviceFingerprint = "device-" + randomUUID();
+        await prisma.classroomScreenBinding.update({where: {id}, data: {deviceFingerprint, npepPairingEnabled: true}});
+        const body = {schoolCode: room.school.code, loginCode: room.first.binding.loginCode, pin: PIN, deviceFingerprint};
+        const path = "/api/v2/classroom-screens/";
+        assert.equal((await call(null, "POST", path + "login", body)).status, 410);
+        const verified = await fetch(origin + path + "recover-local", {method: "POST",
+            headers: {"Content-Type": "application/json", Origin: "https://school.example.test"}, body: JSON.stringify(body)});
+        assert.equal(verified.status, 200);
+        assert.deepEqual((await verified.json()).data, {bindingId: id});
+        const plan = await previewBrowserScreens(prisma, school);
+        assert.equal(plan.counts.browser, 1);
+        const selected = plan.rows.find(row => row.id === id);
+        Object.assign(selected, {confirmedBrowser: true, workReviewed: true});
+        const apply = () => releaseBrowserScreens(prisma, school, plan);
+        const outcomes = await Promise.all([apply(), apply()]);
+        assert.deepEqual(outcomes.map(r => r.rows.find(row => row.id === id).status).sort(), ["missing-or-released", "released"]);
+        assert.equal((await screenCall(room.first.token, "GET", path + "session")).status, 401);
+        assert.equal((await screenCall(room.second.token, "GET", path + "session")).status, 200);
+        const login = data(await call(null, "POST", path + "login", {...body, deviceFingerprint: randomBytes(16).toString("hex")}));
+        const session = data(await screenCall(login.token, "GET", path + "session"));
+        assert.equal(session.binding.administrativeClassId, room.class1.id);
+        assert.equal(session.binding.npepPairingEnabled, true);
+        const native = screenOf(data(await call(room.adminToken, "GET", screenPath(school, id))), id);
+        assert.ok(native.nativeScreenLoginAt);
+        assert.equal(native.browserState, "NOT_APPLICABLE");
+        assert.equal(native.browserBound, false);
+        assert.equal(native.firstLoginAt, null);
+        assert.equal(native.heartbeatAt, null);
+        const accounts = data(await call(room.adminToken, "GET", `/api/v2/admin/schools/${school}/classroom-screens`));
+        const account = accounts.find(row => row.id === id);
+        assert.equal(account.dutyState, "NATIVE_LOGIN");
+        assert.equal(account.nativeScreenLoginAt, native.nativeScreenLoginAt);
+        assert.equal(Object.hasOwn(account, "auditLogs"), false);
+        const bound = await prisma.classroomScreenBinding.findUniqueOrThrow({where: {id}});
+        assert.equal(bound.webLoginCredentialVersion, null);
+        assert.equal(bound.firstWebLoginAt, null);
+        assert.equal((await previewBrowserScreens(prisma, school)).counts.protected, 1);
+        assert.equal((await apply()).counts.changed, 1);
+        assert.equal((await screenCall(login.token, "GET", path + "session")).status, 200);
+        await prisma.classroomScreenBinding.update({where: {id}, data: {npepPairingRevision: {increment: 1}}});
+        const reviewed = (await previewBrowserScreens(prisma, school)).rows.find(row => row.id === id);
+        assert.equal(reviewed.status, "review");
+        assert.equal(screenOf(data(await call(room.adminToken, "GET", screenPath(school, id))), id).nativeScreenLoginAt, null);
+        assert.equal((await apply()).counts.changed, 1);
     });
 
     const f = await seed("A");
@@ -826,7 +877,7 @@ test("classroom screen duty", {skip}, async (t) => {
     await t.test("screen duty state separates disabled, offline and online screens", async () => {
         const all = data(await call(f.adminToken, "GET", dutyPath(f.school.id)));
         const first = screenOf(all, f.first.binding.id);
-        const known = ["ONLINE", "OFFLINE", "DEGRADED", "NOT_ACTIVATED", "DISABLED", "NEEDS_ACCOUNT", "AWAITING_LOGIN", "AWAITING_HEARTBEAT"];
+        const known = ["ONLINE", "OFFLINE", "DEGRADED", "NOT_ACTIVATED", "DISABLED", "NEEDS_ACCOUNT", "AWAITING_LOGIN", "AWAITING_HEARTBEAT", "NOT_APPLICABLE"];
         assert.ok(known.includes(first.browserState), `未知值守状态：${first.browserState}`);
         const spare = screenOf(all, f.spare.binding.id);
         assert.equal(spare.browserBound, true, "已经配过账号的屏仍显示未绑定");

@@ -420,6 +420,7 @@ export type ClassroomScreenBindingWhereInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionListRelationFilter
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptListRelationFilter
   notificationDeliveries?: Prisma.NotificationScreenDeliveryListRelationFilter
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryListRelationFilter
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayListRelationFilter
   auditLogs?: Prisma.AuditLogListRelationFilter
   commands?: Prisma.ClassroomScreenCommandListRelationFilter
@@ -461,6 +462,7 @@ export type ClassroomScreenBindingOrderByWithRelationInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionOrderByRelationAggregateInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptOrderByRelationAggregateInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryOrderByRelationAggregateInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryOrderByRelationAggregateInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayOrderByRelationAggregateInput
   auditLogs?: Prisma.AuditLogOrderByRelationAggregateInput
   commands?: Prisma.ClassroomScreenCommandOrderByRelationAggregateInput
@@ -507,6 +509,7 @@ export type ClassroomScreenBindingWhereUniqueInput = Prisma.AtLeast<{
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionListRelationFilter
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptListRelationFilter
   notificationDeliveries?: Prisma.NotificationScreenDeliveryListRelationFilter
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryListRelationFilter
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayListRelationFilter
   auditLogs?: Prisma.AuditLogListRelationFilter
   commands?: Prisma.ClassroomScreenCommandListRelationFilter
@@ -613,6 +616,7 @@ export type ClassroomScreenBindingCreateInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayCreateNestedManyWithoutUpdatedByScreenInput
   auditLogs?: Prisma.AuditLogCreateNestedManyWithoutActorScreenInput
   commands?: Prisma.ClassroomScreenCommandCreateNestedManyWithoutScreenBindingInput
@@ -651,6 +655,7 @@ export type ClassroomScreenBindingUncheckedCreateInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedCreateNestedManyWithoutUpdatedByScreenInput
   auditLogs?: Prisma.AuditLogUncheckedCreateNestedManyWithoutActorScreenInput
   commands?: Prisma.ClassroomScreenCommandUncheckedCreateNestedManyWithoutScreenBindingInput
@@ -689,6 +694,7 @@ export type ClassroomScreenBindingUpdateInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUpdateManyWithoutUpdatedByScreenNestedInput
   auditLogs?: Prisma.AuditLogUpdateManyWithoutActorScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUpdateManyWithoutScreenBindingNestedInput
@@ -727,6 +733,7 @@ export type ClassroomScreenBindingUncheckedUpdateInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedUpdateManyWithoutUpdatedByScreenNestedInput
   auditLogs?: Prisma.AuditLogUncheckedUpdateManyWithoutActorScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUncheckedUpdateManyWithoutScreenBindingNestedInput
@@ -1173,6 +1180,20 @@ export type ClassroomScreenBindingUpdateOneRequiredWithoutCommandsNestedInput = 
   update?: Prisma.XOR<Prisma.XOR<Prisma.ClassroomScreenBindingUpdateToOneWithWhereWithoutCommandsInput, Prisma.ClassroomScreenBindingUpdateWithoutCommandsInput>, Prisma.ClassroomScreenBindingUncheckedUpdateWithoutCommandsInput>
 }
 
+export type ClassroomScreenBindingCreateNestedOneWithoutBanjianDeliveriesInput = {
+  create?: Prisma.XOR<Prisma.ClassroomScreenBindingCreateWithoutBanjianDeliveriesInput, Prisma.ClassroomScreenBindingUncheckedCreateWithoutBanjianDeliveriesInput>
+  connectOrCreate?: Prisma.ClassroomScreenBindingCreateOrConnectWithoutBanjianDeliveriesInput
+  connect?: Prisma.ClassroomScreenBindingWhereUniqueInput
+}
+
+export type ClassroomScreenBindingUpdateOneRequiredWithoutBanjianDeliveriesNestedInput = {
+  create?: Prisma.XOR<Prisma.ClassroomScreenBindingCreateWithoutBanjianDeliveriesInput, Prisma.ClassroomScreenBindingUncheckedCreateWithoutBanjianDeliveriesInput>
+  connectOrCreate?: Prisma.ClassroomScreenBindingCreateOrConnectWithoutBanjianDeliveriesInput
+  upsert?: Prisma.ClassroomScreenBindingUpsertWithoutBanjianDeliveriesInput
+  connect?: Prisma.ClassroomScreenBindingWhereUniqueInput
+  update?: Prisma.XOR<Prisma.XOR<Prisma.ClassroomScreenBindingUpdateToOneWithWhereWithoutBanjianDeliveriesInput, Prisma.ClassroomScreenBindingUpdateWithoutBanjianDeliveriesInput>, Prisma.ClassroomScreenBindingUncheckedUpdateWithoutBanjianDeliveriesInput>
+}
+
 export type ClassroomScreenBindingCreateNestedOneWithoutNotificationDeliveriesInput = {
   create?: Prisma.XOR<Prisma.ClassroomScreenBindingCreateWithoutNotificationDeliveriesInput, Prisma.ClassroomScreenBindingUncheckedCreateWithoutNotificationDeliveriesInput>
   connectOrCreate?: Prisma.ClassroomScreenBindingCreateOrConnectWithoutNotificationDeliveriesInput
@@ -1251,6 +1272,7 @@ export type ClassroomScreenBindingCreateWithoutCreatedByInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayCreateNestedManyWithoutUpdatedByScreenInput
   auditLogs?: Prisma.AuditLogCreateNestedManyWithoutActorScreenInput
   commands?: Prisma.ClassroomScreenCommandCreateNestedManyWithoutScreenBindingInput
@@ -1288,6 +1310,7 @@ export type ClassroomScreenBindingUncheckedCreateWithoutCreatedByInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedCreateNestedManyWithoutUpdatedByScreenInput
   auditLogs?: Prisma.AuditLogUncheckedCreateNestedManyWithoutActorScreenInput
   commands?: Prisma.ClassroomScreenCommandUncheckedCreateNestedManyWithoutScreenBindingInput
@@ -1384,6 +1407,7 @@ export type ClassroomScreenBindingCreateWithoutSchoolInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayCreateNestedManyWithoutUpdatedByScreenInput
   auditLogs?: Prisma.AuditLogCreateNestedManyWithoutActorScreenInput
   commands?: Prisma.ClassroomScreenCommandCreateNestedManyWithoutScreenBindingInput
@@ -1421,6 +1445,7 @@ export type ClassroomScreenBindingUncheckedCreateWithoutSchoolInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedCreateNestedManyWithoutUpdatedByScreenInput
   auditLogs?: Prisma.AuditLogUncheckedCreateNestedManyWithoutActorScreenInput
   commands?: Prisma.ClassroomScreenCommandUncheckedCreateNestedManyWithoutScreenBindingInput
@@ -1484,6 +1509,7 @@ export type ClassroomScreenBindingCreateWithoutAdministrativeClassInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayCreateNestedManyWithoutUpdatedByScreenInput
   auditLogs?: Prisma.AuditLogCreateNestedManyWithoutActorScreenInput
   commands?: Prisma.ClassroomScreenCommandCreateNestedManyWithoutScreenBindingInput
@@ -1521,6 +1547,7 @@ export type ClassroomScreenBindingUncheckedCreateWithoutAdministrativeClassInput
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedCreateNestedManyWithoutUpdatedByScreenInput
   auditLogs?: Prisma.AuditLogUncheckedCreateNestedManyWithoutActorScreenInput
   commands?: Prisma.ClassroomScreenCommandUncheckedCreateNestedManyWithoutScreenBindingInput
@@ -1584,6 +1611,7 @@ export type ClassroomScreenBindingCreateWithoutLatestPublicationsInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayCreateNestedManyWithoutUpdatedByScreenInput
   auditLogs?: Prisma.AuditLogCreateNestedManyWithoutActorScreenInput
   commands?: Prisma.ClassroomScreenCommandCreateNestedManyWithoutScreenBindingInput
@@ -1621,6 +1649,7 @@ export type ClassroomScreenBindingUncheckedCreateWithoutLatestPublicationsInput 
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedCreateNestedManyWithoutUpdatedByScreenInput
   auditLogs?: Prisma.AuditLogUncheckedCreateNestedManyWithoutActorScreenInput
   commands?: Prisma.ClassroomScreenCommandUncheckedCreateNestedManyWithoutScreenBindingInput
@@ -1674,6 +1703,7 @@ export type ClassroomScreenBindingUpdateWithoutLatestPublicationsInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUpdateManyWithoutUpdatedByScreenNestedInput
   auditLogs?: Prisma.AuditLogUpdateManyWithoutActorScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUpdateManyWithoutScreenBindingNestedInput
@@ -1711,6 +1741,7 @@ export type ClassroomScreenBindingUncheckedUpdateWithoutLatestPublicationsInput 
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedUpdateManyWithoutUpdatedByScreenNestedInput
   auditLogs?: Prisma.AuditLogUncheckedUpdateManyWithoutActorScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUncheckedUpdateManyWithoutScreenBindingNestedInput
@@ -1748,6 +1779,7 @@ export type ClassroomScreenBindingCreateWithoutPublicationRejectionsInput = {
   publicationRevisions?: Prisma.PublicationRevisionCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayCreateNestedManyWithoutUpdatedByScreenInput
   auditLogs?: Prisma.AuditLogCreateNestedManyWithoutActorScreenInput
   commands?: Prisma.ClassroomScreenCommandCreateNestedManyWithoutScreenBindingInput
@@ -1785,6 +1817,7 @@ export type ClassroomScreenBindingUncheckedCreateWithoutPublicationRejectionsInp
   publicationRevisions?: Prisma.PublicationRevisionUncheckedCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedCreateNestedManyWithoutUpdatedByScreenInput
   auditLogs?: Prisma.AuditLogUncheckedCreateNestedManyWithoutActorScreenInput
   commands?: Prisma.ClassroomScreenCommandUncheckedCreateNestedManyWithoutScreenBindingInput
@@ -1838,6 +1871,7 @@ export type ClassroomScreenBindingUpdateWithoutPublicationRejectionsInput = {
   publicationRevisions?: Prisma.PublicationRevisionUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUpdateManyWithoutUpdatedByScreenNestedInput
   auditLogs?: Prisma.AuditLogUpdateManyWithoutActorScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUpdateManyWithoutScreenBindingNestedInput
@@ -1875,6 +1909,7 @@ export type ClassroomScreenBindingUncheckedUpdateWithoutPublicationRejectionsInp
   publicationRevisions?: Prisma.PublicationRevisionUncheckedUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedUpdateManyWithoutUpdatedByScreenNestedInput
   auditLogs?: Prisma.AuditLogUncheckedUpdateManyWithoutActorScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUncheckedUpdateManyWithoutScreenBindingNestedInput
@@ -1912,6 +1947,7 @@ export type ClassroomScreenBindingCreateWithoutPublicationEditReceiptsInput = {
   publicationRevisions?: Prisma.PublicationRevisionCreateNestedManyWithoutScreenBindingInput
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayCreateNestedManyWithoutUpdatedByScreenInput
   auditLogs?: Prisma.AuditLogCreateNestedManyWithoutActorScreenInput
   commands?: Prisma.ClassroomScreenCommandCreateNestedManyWithoutScreenBindingInput
@@ -1949,6 +1985,7 @@ export type ClassroomScreenBindingUncheckedCreateWithoutPublicationEditReceiptsI
   publicationRevisions?: Prisma.PublicationRevisionUncheckedCreateNestedManyWithoutScreenBindingInput
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedCreateNestedManyWithoutUpdatedByScreenInput
   auditLogs?: Prisma.AuditLogUncheckedCreateNestedManyWithoutActorScreenInput
   commands?: Prisma.ClassroomScreenCommandUncheckedCreateNestedManyWithoutScreenBindingInput
@@ -2002,6 +2039,7 @@ export type ClassroomScreenBindingUpdateWithoutPublicationEditReceiptsInput = {
   publicationRevisions?: Prisma.PublicationRevisionUpdateManyWithoutScreenBindingNestedInput
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUpdateManyWithoutUpdatedByScreenNestedInput
   auditLogs?: Prisma.AuditLogUpdateManyWithoutActorScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUpdateManyWithoutScreenBindingNestedInput
@@ -2039,6 +2077,7 @@ export type ClassroomScreenBindingUncheckedUpdateWithoutPublicationEditReceiptsI
   publicationRevisions?: Prisma.PublicationRevisionUncheckedUpdateManyWithoutScreenBindingNestedInput
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedUpdateManyWithoutUpdatedByScreenNestedInput
   auditLogs?: Prisma.AuditLogUncheckedUpdateManyWithoutActorScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUncheckedUpdateManyWithoutScreenBindingNestedInput
@@ -2077,6 +2116,7 @@ export type ClassroomScreenBindingCreateWithoutAuditLogsInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayCreateNestedManyWithoutUpdatedByScreenInput
   commands?: Prisma.ClassroomScreenCommandCreateNestedManyWithoutScreenBindingInput
 }
@@ -2114,6 +2154,7 @@ export type ClassroomScreenBindingUncheckedCreateWithoutAuditLogsInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedCreateNestedManyWithoutUpdatedByScreenInput
   commands?: Prisma.ClassroomScreenCommandUncheckedCreateNestedManyWithoutScreenBindingInput
 }
@@ -2167,6 +2208,7 @@ export type ClassroomScreenBindingUpdateWithoutAuditLogsInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUpdateManyWithoutUpdatedByScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUpdateManyWithoutScreenBindingNestedInput
 }
@@ -2204,6 +2246,7 @@ export type ClassroomScreenBindingUncheckedUpdateWithoutAuditLogsInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedUpdateManyWithoutUpdatedByScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUncheckedUpdateManyWithoutScreenBindingNestedInput
 }
@@ -2241,6 +2284,7 @@ export type ClassroomScreenBindingCreateWithoutCommandsInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayCreateNestedManyWithoutUpdatedByScreenInput
   auditLogs?: Prisma.AuditLogCreateNestedManyWithoutActorScreenInput
 }
@@ -2278,6 +2322,7 @@ export type ClassroomScreenBindingUncheckedCreateWithoutCommandsInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedCreateNestedManyWithoutUpdatedByScreenInput
   auditLogs?: Prisma.AuditLogUncheckedCreateNestedManyWithoutActorScreenInput
 }
@@ -2331,6 +2376,7 @@ export type ClassroomScreenBindingUpdateWithoutCommandsInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUpdateManyWithoutUpdatedByScreenNestedInput
   auditLogs?: Prisma.AuditLogUpdateManyWithoutActorScreenNestedInput
 }
@@ -2368,8 +2414,177 @@ export type ClassroomScreenBindingUncheckedUpdateWithoutCommandsInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedUpdateManyWithoutUpdatedByScreenNestedInput
   auditLogs?: Prisma.AuditLogUncheckedUpdateManyWithoutActorScreenNestedInput
+}
+
+export type ClassroomScreenBindingCreateWithoutBanjianDeliveriesInput = {
+  id?: string
+  deviceFingerprint?: string | null
+  name: string
+  loginCode?: string | null
+  pinHash?: string | null
+  tokenHash: string
+  isActive?: boolean
+  loginFailures?: number
+  lockedUntil?: Date | string | null
+  credentialVersion?: number
+  npepBindingRevision?: number
+  npepPairingEnabled?: boolean
+  npepPrepared?: boolean
+  npepPairingRevision?: number
+  activatedAt?: Date | string | null
+  lastUsedAt?: Date | string | null
+  lastHeartbeatAt?: Date | string | null
+  webLoginCredentialVersion?: number | null
+  firstWebLoginAt?: Date | string | null
+  heartbeatBindingRevision?: number | null
+  heartbeatCredentialVersion?: number | null
+  runtimeStatus?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  createdAt?: Date | string
+  updatedAt?: Date | string
+  school: Prisma.SchoolCreateNestedOneWithoutClassroomScreensInput
+  administrativeClass: Prisma.WorkspaceCreateNestedOneWithoutClassroomScreensInput
+  createdBy: Prisma.AccountCreateNestedOneWithoutClassroomScreensCreatedInput
+  latestPublications?: Prisma.PublicationCreateNestedManyWithoutLatestScreenBindingInput
+  publicationRevisions?: Prisma.PublicationRevisionCreateNestedManyWithoutScreenBindingInput
+  publicationRejections?: Prisma.ClassroomScreenPublicationRejectionCreateNestedManyWithoutScreenBindingInput
+  publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptCreateNestedManyWithoutScreenBindingInput
+  notificationDeliveries?: Prisma.NotificationScreenDeliveryCreateNestedManyWithoutScreenBindingInput
+  attendanceDaysUpdated?: Prisma.ClassAttendanceDayCreateNestedManyWithoutUpdatedByScreenInput
+  auditLogs?: Prisma.AuditLogCreateNestedManyWithoutActorScreenInput
+  commands?: Prisma.ClassroomScreenCommandCreateNestedManyWithoutScreenBindingInput
+}
+
+export type ClassroomScreenBindingUncheckedCreateWithoutBanjianDeliveriesInput = {
+  id?: string
+  schoolId: string
+  administrativeClassId: string
+  deviceFingerprint?: string | null
+  name: string
+  loginCode?: string | null
+  pinHash?: string | null
+  tokenHash: string
+  isActive?: boolean
+  loginFailures?: number
+  lockedUntil?: Date | string | null
+  credentialVersion?: number
+  npepBindingRevision?: number
+  npepPairingEnabled?: boolean
+  npepPrepared?: boolean
+  npepPairingRevision?: number
+  activatedAt?: Date | string | null
+  lastUsedAt?: Date | string | null
+  lastHeartbeatAt?: Date | string | null
+  webLoginCredentialVersion?: number | null
+  firstWebLoginAt?: Date | string | null
+  heartbeatBindingRevision?: number | null
+  heartbeatCredentialVersion?: number | null
+  runtimeStatus?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  createdByAccountId: string
+  createdAt?: Date | string
+  updatedAt?: Date | string
+  latestPublications?: Prisma.PublicationUncheckedCreateNestedManyWithoutLatestScreenBindingInput
+  publicationRevisions?: Prisma.PublicationRevisionUncheckedCreateNestedManyWithoutScreenBindingInput
+  publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedCreateNestedManyWithoutScreenBindingInput
+  publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedCreateNestedManyWithoutScreenBindingInput
+  notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
+  attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedCreateNestedManyWithoutUpdatedByScreenInput
+  auditLogs?: Prisma.AuditLogUncheckedCreateNestedManyWithoutActorScreenInput
+  commands?: Prisma.ClassroomScreenCommandUncheckedCreateNestedManyWithoutScreenBindingInput
+}
+
+export type ClassroomScreenBindingCreateOrConnectWithoutBanjianDeliveriesInput = {
+  where: Prisma.ClassroomScreenBindingWhereUniqueInput
+  create: Prisma.XOR<Prisma.ClassroomScreenBindingCreateWithoutBanjianDeliveriesInput, Prisma.ClassroomScreenBindingUncheckedCreateWithoutBanjianDeliveriesInput>
+}
+
+export type ClassroomScreenBindingUpsertWithoutBanjianDeliveriesInput = {
+  update: Prisma.XOR<Prisma.ClassroomScreenBindingUpdateWithoutBanjianDeliveriesInput, Prisma.ClassroomScreenBindingUncheckedUpdateWithoutBanjianDeliveriesInput>
+  create: Prisma.XOR<Prisma.ClassroomScreenBindingCreateWithoutBanjianDeliveriesInput, Prisma.ClassroomScreenBindingUncheckedCreateWithoutBanjianDeliveriesInput>
+  where?: Prisma.ClassroomScreenBindingWhereInput
+}
+
+export type ClassroomScreenBindingUpdateToOneWithWhereWithoutBanjianDeliveriesInput = {
+  where?: Prisma.ClassroomScreenBindingWhereInput
+  data: Prisma.XOR<Prisma.ClassroomScreenBindingUpdateWithoutBanjianDeliveriesInput, Prisma.ClassroomScreenBindingUncheckedUpdateWithoutBanjianDeliveriesInput>
+}
+
+export type ClassroomScreenBindingUpdateWithoutBanjianDeliveriesInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  deviceFingerprint?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  name?: Prisma.StringFieldUpdateOperationsInput | string
+  loginCode?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pinHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  tokenHash?: Prisma.StringFieldUpdateOperationsInput | string
+  isActive?: Prisma.BoolFieldUpdateOperationsInput | boolean
+  loginFailures?: Prisma.IntFieldUpdateOperationsInput | number
+  lockedUntil?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  credentialVersion?: Prisma.IntFieldUpdateOperationsInput | number
+  npepBindingRevision?: Prisma.FloatFieldUpdateOperationsInput | number
+  npepPairingEnabled?: Prisma.BoolFieldUpdateOperationsInput | boolean
+  npepPrepared?: Prisma.BoolFieldUpdateOperationsInput | boolean
+  npepPairingRevision?: Prisma.FloatFieldUpdateOperationsInput | number
+  activatedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  lastUsedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  lastHeartbeatAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  webLoginCredentialVersion?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  firstWebLoginAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  heartbeatBindingRevision?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  heartbeatCredentialVersion?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  runtimeStatus?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  school?: Prisma.SchoolUpdateOneRequiredWithoutClassroomScreensNestedInput
+  administrativeClass?: Prisma.WorkspaceUpdateOneRequiredWithoutClassroomScreensNestedInput
+  createdBy?: Prisma.AccountUpdateOneRequiredWithoutClassroomScreensCreatedNestedInput
+  latestPublications?: Prisma.PublicationUpdateManyWithoutLatestScreenBindingNestedInput
+  publicationRevisions?: Prisma.PublicationRevisionUpdateManyWithoutScreenBindingNestedInput
+  publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUpdateManyWithoutScreenBindingNestedInput
+  publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUpdateManyWithoutScreenBindingNestedInput
+  notificationDeliveries?: Prisma.NotificationScreenDeliveryUpdateManyWithoutScreenBindingNestedInput
+  attendanceDaysUpdated?: Prisma.ClassAttendanceDayUpdateManyWithoutUpdatedByScreenNestedInput
+  auditLogs?: Prisma.AuditLogUpdateManyWithoutActorScreenNestedInput
+  commands?: Prisma.ClassroomScreenCommandUpdateManyWithoutScreenBindingNestedInput
+}
+
+export type ClassroomScreenBindingUncheckedUpdateWithoutBanjianDeliveriesInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  schoolId?: Prisma.StringFieldUpdateOperationsInput | string
+  administrativeClassId?: Prisma.StringFieldUpdateOperationsInput | string
+  deviceFingerprint?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  name?: Prisma.StringFieldUpdateOperationsInput | string
+  loginCode?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  pinHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  tokenHash?: Prisma.StringFieldUpdateOperationsInput | string
+  isActive?: Prisma.BoolFieldUpdateOperationsInput | boolean
+  loginFailures?: Prisma.IntFieldUpdateOperationsInput | number
+  lockedUntil?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  credentialVersion?: Prisma.IntFieldUpdateOperationsInput | number
+  npepBindingRevision?: Prisma.FloatFieldUpdateOperationsInput | number
+  npepPairingEnabled?: Prisma.BoolFieldUpdateOperationsInput | boolean
+  npepPrepared?: Prisma.BoolFieldUpdateOperationsInput | boolean
+  npepPairingRevision?: Prisma.FloatFieldUpdateOperationsInput | number
+  activatedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  lastUsedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  lastHeartbeatAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  webLoginCredentialVersion?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  firstWebLoginAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  heartbeatBindingRevision?: Prisma.NullableFloatFieldUpdateOperationsInput | number | null
+  heartbeatCredentialVersion?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  runtimeStatus?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  createdByAccountId?: Prisma.StringFieldUpdateOperationsInput | string
+  createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  latestPublications?: Prisma.PublicationUncheckedUpdateManyWithoutLatestScreenBindingNestedInput
+  publicationRevisions?: Prisma.PublicationRevisionUncheckedUpdateManyWithoutScreenBindingNestedInput
+  publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedUpdateManyWithoutScreenBindingNestedInput
+  publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedUpdateManyWithoutScreenBindingNestedInput
+  notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
+  attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedUpdateManyWithoutUpdatedByScreenNestedInput
+  auditLogs?: Prisma.AuditLogUncheckedUpdateManyWithoutActorScreenNestedInput
+  commands?: Prisma.ClassroomScreenCommandUncheckedUpdateManyWithoutScreenBindingNestedInput
 }
 
 export type ClassroomScreenBindingCreateWithoutNotificationDeliveriesInput = {
@@ -2404,6 +2619,7 @@ export type ClassroomScreenBindingCreateWithoutNotificationDeliveriesInput = {
   publicationRevisions?: Prisma.PublicationRevisionCreateNestedManyWithoutScreenBindingInput
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayCreateNestedManyWithoutUpdatedByScreenInput
   auditLogs?: Prisma.AuditLogCreateNestedManyWithoutActorScreenInput
   commands?: Prisma.ClassroomScreenCommandCreateNestedManyWithoutScreenBindingInput
@@ -2441,6 +2657,7 @@ export type ClassroomScreenBindingUncheckedCreateWithoutNotificationDeliveriesIn
   publicationRevisions?: Prisma.PublicationRevisionUncheckedCreateNestedManyWithoutScreenBindingInput
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedCreateNestedManyWithoutUpdatedByScreenInput
   auditLogs?: Prisma.AuditLogUncheckedCreateNestedManyWithoutActorScreenInput
   commands?: Prisma.ClassroomScreenCommandUncheckedCreateNestedManyWithoutScreenBindingInput
@@ -2494,6 +2711,7 @@ export type ClassroomScreenBindingUpdateWithoutNotificationDeliveriesInput = {
   publicationRevisions?: Prisma.PublicationRevisionUpdateManyWithoutScreenBindingNestedInput
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUpdateManyWithoutUpdatedByScreenNestedInput
   auditLogs?: Prisma.AuditLogUpdateManyWithoutActorScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUpdateManyWithoutScreenBindingNestedInput
@@ -2531,6 +2749,7 @@ export type ClassroomScreenBindingUncheckedUpdateWithoutNotificationDeliveriesIn
   publicationRevisions?: Prisma.PublicationRevisionUncheckedUpdateManyWithoutScreenBindingNestedInput
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedUpdateManyWithoutUpdatedByScreenNestedInput
   auditLogs?: Prisma.AuditLogUncheckedUpdateManyWithoutActorScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUncheckedUpdateManyWithoutScreenBindingNestedInput
@@ -2569,6 +2788,7 @@ export type ClassroomScreenBindingCreateWithoutAttendanceDaysUpdatedInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryCreateNestedManyWithoutScreenBindingInput
   auditLogs?: Prisma.AuditLogCreateNestedManyWithoutActorScreenInput
   commands?: Prisma.ClassroomScreenCommandCreateNestedManyWithoutScreenBindingInput
 }
@@ -2606,6 +2826,7 @@ export type ClassroomScreenBindingUncheckedCreateWithoutAttendanceDaysUpdatedInp
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
   auditLogs?: Prisma.AuditLogUncheckedCreateNestedManyWithoutActorScreenInput
   commands?: Prisma.ClassroomScreenCommandUncheckedCreateNestedManyWithoutScreenBindingInput
 }
@@ -2659,6 +2880,7 @@ export type ClassroomScreenBindingUpdateWithoutAttendanceDaysUpdatedInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUpdateManyWithoutScreenBindingNestedInput
   auditLogs?: Prisma.AuditLogUpdateManyWithoutActorScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUpdateManyWithoutScreenBindingNestedInput
 }
@@ -2696,6 +2918,7 @@ export type ClassroomScreenBindingUncheckedUpdateWithoutAttendanceDaysUpdatedInp
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
   auditLogs?: Prisma.AuditLogUncheckedUpdateManyWithoutActorScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUncheckedUpdateManyWithoutScreenBindingNestedInput
 }
@@ -2732,6 +2955,7 @@ export type ClassroomScreenBindingCreateWithoutPublicationRevisionsInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayCreateNestedManyWithoutUpdatedByScreenInput
   auditLogs?: Prisma.AuditLogCreateNestedManyWithoutActorScreenInput
   commands?: Prisma.ClassroomScreenCommandCreateNestedManyWithoutScreenBindingInput
@@ -2769,6 +2993,7 @@ export type ClassroomScreenBindingUncheckedCreateWithoutPublicationRevisionsInpu
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedCreateNestedManyWithoutScreenBindingInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedCreateNestedManyWithoutScreenBindingInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedCreateNestedManyWithoutScreenBindingInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedCreateNestedManyWithoutUpdatedByScreenInput
   auditLogs?: Prisma.AuditLogUncheckedCreateNestedManyWithoutActorScreenInput
   commands?: Prisma.ClassroomScreenCommandUncheckedCreateNestedManyWithoutScreenBindingInput
@@ -2822,6 +3047,7 @@ export type ClassroomScreenBindingUpdateWithoutPublicationRevisionsInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUpdateManyWithoutUpdatedByScreenNestedInput
   auditLogs?: Prisma.AuditLogUpdateManyWithoutActorScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUpdateManyWithoutScreenBindingNestedInput
@@ -2859,6 +3085,7 @@ export type ClassroomScreenBindingUncheckedUpdateWithoutPublicationRevisionsInpu
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedUpdateManyWithoutUpdatedByScreenNestedInput
   auditLogs?: Prisma.AuditLogUncheckedUpdateManyWithoutActorScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUncheckedUpdateManyWithoutScreenBindingNestedInput
@@ -2925,6 +3152,7 @@ export type ClassroomScreenBindingUpdateWithoutCreatedByInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUpdateManyWithoutUpdatedByScreenNestedInput
   auditLogs?: Prisma.AuditLogUpdateManyWithoutActorScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUpdateManyWithoutScreenBindingNestedInput
@@ -2962,6 +3190,7 @@ export type ClassroomScreenBindingUncheckedUpdateWithoutCreatedByInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedUpdateManyWithoutUpdatedByScreenNestedInput
   auditLogs?: Prisma.AuditLogUncheckedUpdateManyWithoutActorScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUncheckedUpdateManyWithoutScreenBindingNestedInput
@@ -3057,6 +3286,7 @@ export type ClassroomScreenBindingUpdateWithoutSchoolInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUpdateManyWithoutUpdatedByScreenNestedInput
   auditLogs?: Prisma.AuditLogUpdateManyWithoutActorScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUpdateManyWithoutScreenBindingNestedInput
@@ -3094,6 +3324,7 @@ export type ClassroomScreenBindingUncheckedUpdateWithoutSchoolInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedUpdateManyWithoutUpdatedByScreenNestedInput
   auditLogs?: Prisma.AuditLogUncheckedUpdateManyWithoutActorScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUncheckedUpdateManyWithoutScreenBindingNestedInput
@@ -3189,6 +3420,7 @@ export type ClassroomScreenBindingUpdateWithoutAdministrativeClassInput = {
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUpdateManyWithoutUpdatedByScreenNestedInput
   auditLogs?: Prisma.AuditLogUpdateManyWithoutActorScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUpdateManyWithoutScreenBindingNestedInput
@@ -3226,6 +3458,7 @@ export type ClassroomScreenBindingUncheckedUpdateWithoutAdministrativeClassInput
   publicationRejections?: Prisma.ClassroomScreenPublicationRejectionUncheckedUpdateManyWithoutScreenBindingNestedInput
   publicationEditReceipts?: Prisma.ClassroomScreenPublicationEditReceiptUncheckedUpdateManyWithoutScreenBindingNestedInput
   notificationDeliveries?: Prisma.NotificationScreenDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedUpdateManyWithoutScreenBindingNestedInput
   attendanceDaysUpdated?: Prisma.ClassAttendanceDayUncheckedUpdateManyWithoutUpdatedByScreenNestedInput
   auditLogs?: Prisma.AuditLogUncheckedUpdateManyWithoutActorScreenNestedInput
   commands?: Prisma.ClassroomScreenCommandUncheckedUpdateManyWithoutScreenBindingNestedInput
@@ -3271,6 +3504,7 @@ export type ClassroomScreenBindingCountOutputType = {
   publicationRejections: number
   publicationEditReceipts: number
   notificationDeliveries: number
+  banjianDeliveries: number
   attendanceDaysUpdated: number
   auditLogs: number
   commands: number
@@ -3282,6 +3516,7 @@ export type ClassroomScreenBindingCountOutputTypeSelect<ExtArgs extends runtime.
   publicationRejections?: boolean | ClassroomScreenBindingCountOutputTypeCountPublicationRejectionsArgs
   publicationEditReceipts?: boolean | ClassroomScreenBindingCountOutputTypeCountPublicationEditReceiptsArgs
   notificationDeliveries?: boolean | ClassroomScreenBindingCountOutputTypeCountNotificationDeliveriesArgs
+  banjianDeliveries?: boolean | ClassroomScreenBindingCountOutputTypeCountBanjianDeliveriesArgs
   attendanceDaysUpdated?: boolean | ClassroomScreenBindingCountOutputTypeCountAttendanceDaysUpdatedArgs
   auditLogs?: boolean | ClassroomScreenBindingCountOutputTypeCountAuditLogsArgs
   commands?: boolean | ClassroomScreenBindingCountOutputTypeCountCommandsArgs
@@ -3330,6 +3565,13 @@ export type ClassroomScreenBindingCountOutputTypeCountPublicationEditReceiptsArg
  */
 export type ClassroomScreenBindingCountOutputTypeCountNotificationDeliveriesArgs<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   where?: Prisma.NotificationScreenDeliveryWhereInput
+}
+
+/**
+ * ClassroomScreenBindingCountOutputType without action
+ */
+export type ClassroomScreenBindingCountOutputTypeCountBanjianDeliveriesArgs<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
+  where?: Prisma.BanjianNoticeDeliveryWhereInput
 }
 
 /**
@@ -3390,6 +3632,7 @@ export type ClassroomScreenBindingSelect<ExtArgs extends runtime.Types.Extension
   publicationRejections?: boolean | Prisma.ClassroomScreenBinding$publicationRejectionsArgs<ExtArgs>
   publicationEditReceipts?: boolean | Prisma.ClassroomScreenBinding$publicationEditReceiptsArgs<ExtArgs>
   notificationDeliveries?: boolean | Prisma.ClassroomScreenBinding$notificationDeliveriesArgs<ExtArgs>
+  banjianDeliveries?: boolean | Prisma.ClassroomScreenBinding$banjianDeliveriesArgs<ExtArgs>
   attendanceDaysUpdated?: boolean | Prisma.ClassroomScreenBinding$attendanceDaysUpdatedArgs<ExtArgs>
   auditLogs?: boolean | Prisma.ClassroomScreenBinding$auditLogsArgs<ExtArgs>
   commands?: boolean | Prisma.ClassroomScreenBinding$commandsArgs<ExtArgs>
@@ -3502,6 +3745,7 @@ export type ClassroomScreenBindingInclude<ExtArgs extends runtime.Types.Extensio
   publicationRejections?: boolean | Prisma.ClassroomScreenBinding$publicationRejectionsArgs<ExtArgs>
   publicationEditReceipts?: boolean | Prisma.ClassroomScreenBinding$publicationEditReceiptsArgs<ExtArgs>
   notificationDeliveries?: boolean | Prisma.ClassroomScreenBinding$notificationDeliveriesArgs<ExtArgs>
+  banjianDeliveries?: boolean | Prisma.ClassroomScreenBinding$banjianDeliveriesArgs<ExtArgs>
   attendanceDaysUpdated?: boolean | Prisma.ClassroomScreenBinding$attendanceDaysUpdatedArgs<ExtArgs>
   auditLogs?: boolean | Prisma.ClassroomScreenBinding$auditLogsArgs<ExtArgs>
   commands?: boolean | Prisma.ClassroomScreenBinding$commandsArgs<ExtArgs>
@@ -3529,6 +3773,7 @@ export type $ClassroomScreenBindingPayload<ExtArgs extends runtime.Types.Extensi
     publicationRejections: Prisma.$ClassroomScreenPublicationRejectionPayload<ExtArgs>[]
     publicationEditReceipts: Prisma.$ClassroomScreenPublicationEditReceiptPayload<ExtArgs>[]
     notificationDeliveries: Prisma.$NotificationScreenDeliveryPayload<ExtArgs>[]
+    banjianDeliveries: Prisma.$BanjianNoticeDeliveryPayload<ExtArgs>[]
     attendanceDaysUpdated: Prisma.$ClassAttendanceDayPayload<ExtArgs>[]
     auditLogs: Prisma.$AuditLogPayload<ExtArgs>[]
     commands: Prisma.$ClassroomScreenCommandPayload<ExtArgs>[]
@@ -3963,6 +4208,7 @@ export interface Prisma__ClassroomScreenBindingClient<T, Null = never, ExtArgs e
   publicationRejections<T extends Prisma.ClassroomScreenBinding$publicationRejectionsArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.ClassroomScreenBinding$publicationRejectionsArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$ClassroomScreenPublicationRejectionPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   publicationEditReceipts<T extends Prisma.ClassroomScreenBinding$publicationEditReceiptsArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.ClassroomScreenBinding$publicationEditReceiptsArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$ClassroomScreenPublicationEditReceiptPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   notificationDeliveries<T extends Prisma.ClassroomScreenBinding$notificationDeliveriesArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.ClassroomScreenBinding$notificationDeliveriesArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$NotificationScreenDeliveryPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
+  banjianDeliveries<T extends Prisma.ClassroomScreenBinding$banjianDeliveriesArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.ClassroomScreenBinding$banjianDeliveriesArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$BanjianNoticeDeliveryPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   attendanceDaysUpdated<T extends Prisma.ClassroomScreenBinding$attendanceDaysUpdatedArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.ClassroomScreenBinding$attendanceDaysUpdatedArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$ClassAttendanceDayPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   auditLogs<T extends Prisma.ClassroomScreenBinding$auditLogsArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.ClassroomScreenBinding$auditLogsArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$AuditLogPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   commands<T extends Prisma.ClassroomScreenBinding$commandsArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.ClassroomScreenBinding$commandsArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$ClassroomScreenCommandPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
@@ -4535,6 +4781,30 @@ export type ClassroomScreenBinding$notificationDeliveriesArgs<ExtArgs extends ru
   take?: number
   skip?: number
   distinct?: Prisma.NotificationScreenDeliveryScalarFieldEnum | Prisma.NotificationScreenDeliveryScalarFieldEnum[]
+}
+
+/**
+ * ClassroomScreenBinding.banjianDeliveries
+ */
+export type ClassroomScreenBinding$banjianDeliveriesArgs<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
+  /**
+   * Select specific fields to fetch from the BanjianNoticeDelivery
+   */
+  select?: Prisma.BanjianNoticeDeliverySelect<ExtArgs> | null
+  /**
+   * Omit specific fields from the BanjianNoticeDelivery
+   */
+  omit?: Prisma.BanjianNoticeDeliveryOmit<ExtArgs> | null
+  /**
+   * Choose, which related nodes to fetch as well
+   */
+  include?: Prisma.BanjianNoticeDeliveryInclude<ExtArgs> | null
+  where?: Prisma.BanjianNoticeDeliveryWhereInput
+  orderBy?: Prisma.BanjianNoticeDeliveryOrderByWithRelationInput | Prisma.BanjianNoticeDeliveryOrderByWithRelationInput[]
+  cursor?: Prisma.BanjianNoticeDeliveryWhereUniqueInput
+  take?: number
+  skip?: number
+  distinct?: Prisma.BanjianNoticeDeliveryScalarFieldEnum | Prisma.BanjianNoticeDeliveryScalarFieldEnum[]
 }
 
 /**

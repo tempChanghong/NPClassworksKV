@@ -1,4 +1,5 @@
 import {prisma} from "../utils/prisma.js";
+import {currentNativeLogin, latestNativeLogin} from "./browserScreenRetirement.js";
 import {readDeployment} from "../domain/npep/deployment.js";
 import {normalizeScreenLoginCode, validateScreenLoginCode, validateScreenPin} from "../domain/classroomScreenAccount.js";
 import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
@@ -254,7 +255,7 @@ export function getScreenDuty({managerAccountId, schoolId, bindingId, includeHis
             tx.classroomScreenBinding.findMany({where: {schoolId, ...(bindingId ? {id: bindingId} : {}),
                 administrativeClass: {type: "ADMIN_CLASS", term: {schoolId},
                     ...(!bindingId && !includeHistorical ? {termId: term?.id ?? "", isActive: true} : {})}},
-                include: {administrativeClass: {include: roomInclude}, commands: {select: commandSelect, take: 8,
+                include: {administrativeClass: {include: roomInclude}, auditLogs: latestNativeLogin, commands: {select: commandSelect, take: 8,
                     orderBy: [{createdAt: "desc"}, {id: "desc"}]}}, orderBy: [{name: "asc"}, {id: "asc"}]}),
         ]);
         if (bindingId && !bindings.length) throw missing();
@@ -269,7 +270,8 @@ export function getScreenDuty({managerAccountId, schoolId, bindingId, includeHis
             const browser = browserObservation(row, now);
             const enabled = row.isActive && roomLabel(row.administrativeClass).active;
             const heartbeatAt = enabled ? browser.lastReportedAt : null;
-            const browserState = !enabled ? "DISABLED" :
+            const nativeScreenLoginAt = currentNativeLogin(row);
+            const browserState = !enabled ? "DISABLED" : nativeScreenLoginAt ? "NOT_APPLICABLE" :
                 browser.state === "NOT_APPLICABLE" ? "NEEDS_ACCOUNT" : browser.state;
             const nativeDevices = byScreen.get(row.id) ?? [];
             const native = nativeObservation(row, nativeDevices, config, now);
@@ -278,7 +280,9 @@ export function getScreenDuty({managerAccountId, schoolId, bindingId, includeHis
                 device.serverInstanceId === config.serverInstanceId && device.credentialExpiresAt > now);
             return {...basic(row), ...(includeHistorical ? {room: scopedRoom(row.administrativeClass),
                 ...(awaitingPlacement.has(row.id) ? {placementTermId: term.id, activationRequestId: round.requestId} : {})} : {}),
-                credentialVersion: row.credentialVersion, browserState, firstLoginAt: row.firstWebLoginAt,
+                credentialVersion: row.credentialVersion, browserState, nativeScreenLoginAt,
+                browserBound: !nativeScreenLoginAt && Boolean(row.deviceFingerprint),
+                firstLoginAt: nativeScreenLoginAt ? null : row.firstWebLoginAt,
                 heartbeatAt, previousHeartbeatAt: heartbeatAt === null && row.lastHeartbeatAt && row.lastHeartbeatAt <= now ? row.lastHeartbeatAt : null,
                 pendingUploads: heartbeatAt && Number.isInteger(row.runtimeStatus?.pendingUploads) ? row.runtimeStatus.pendingUploads : null,
                 syncProblem: heartbeatAt && (row.runtimeStatus?.lastError || row.runtimeStatus?.online === false ||

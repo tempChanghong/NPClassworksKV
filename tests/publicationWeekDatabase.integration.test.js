@@ -165,11 +165,33 @@ test("the authenticated classroom feed includes every linked teaching group whil
         return {status: response.status, ...(await response.json())};
     }
 
-    for (const count of [19, 20, 21, 22, 37]) {
+    const previousTrash = process.env.HOMEWORK_TRASH_ENABLED;
+    t.after(() => {
+        if (previousTrash === undefined) delete process.env.HOMEWORK_TRASH_ENABLED;
+        else process.env.HOMEWORK_TRASH_ENABLED = previousTrash;
+    });
+    process.env.HOMEWORK_TRASH_ENABLED = "true";
+    const readScreen = async path => {
+        const response = await fetch(base + "/classroom-screens/" + path, {headers: {"X-Classworks-Screen-Token": token}});
+        assert.equal(response.status, 200);
+        return (await response.json()).data;
+    };
+    for (const count of [1, 10, 19, 20, 21, 22, 30, 37]) {
         const groupIds = groups.slice(0, count - 1).map(group => group.id);
         await prisma.workspace.updateMany({where: {id: {in: groupIds}}, data: {isActive: true}});
         const expectedIds = new Set([roomAssignment, notice, ...groupAssignments.slice(0, count - 1)]);
         const targetIds = [room.id, ...groupIds];
+        if ([1, 10, 30].includes(count)) {
+            const session = await readScreen("session");
+            assert.equal(session.publicationTrashPages, true);
+            assert.deepEqual(new Set(session.trashWorkspaceIds), new Set(targetIds));
+            const start = performance.now();
+            const page = await readScreen("publications/trash-page");
+            t.diagnostic(`screen trash: ${count} workspaces, one HTTP list request, ${(performance.now() - start).toFixed(1)} ms`);
+            assert.deepEqual(new Set(page.workspaceIds), new Set(targetIds));
+            assert.deepEqual(page.items, []);
+            assert.equal(page.nextAfterId, null);
+        }
         const screen = await feed("classroom-screens", {}, true);
         assert.equal(screen.status, 200, `${count} 个教学空间的大屏读取失败：${screen.code ?? ""}`);
         assert.deepEqual(new Set(screen.data.workspaceIds), new Set(targetIds));
@@ -183,6 +205,12 @@ test("the authenticated classroom feed includes every linked teaching group whil
     const extra = [];
     for (let index = 0; index < 70; index++) {
         extra.push(await seed(`extra-${index}`, [groups.at(-1).id]));
+        if (index === 61 || index === 62) {
+            const boundary = await feed("classroom-screens", {limit: 100, afterId: ""}, true);
+            assert.equal(boundary.data.total, index + 39);
+            assert.equal(boundary.data.items.length, 100);
+            assert.equal(Boolean(boundary.data.nextAfterId), index === 62);
+        }
     }
     const expected = [roomAssignment, notice, ...groupAssignments, ...extra].sort();
     const first = await feed("classroom-screens", {limit: 1000, afterId: ""}, true);
@@ -195,4 +223,24 @@ test("the authenticated classroom feed includes every linked teaching group whil
     assert.equal(next.status, 200);
     assert.equal(next.data.nextAfterId, null);
     assert.deepEqual([...first.data.items, ...next.data.items].map(item => item.id), expected);
+    assert.match(first.data.pageVersion, /^[a-f0-9]{64}$/);
+    assert.equal(next.data.pageVersion, first.data.pageVersion);
+    const again = async () => (await feed("classroom-screens", {limit: 100, afterId: first.data.nextAfterId}, true)).data;
+    await prisma.publication.update({where: {id: extra[0]}, data: {content: "同一页已修改", revision: {increment: 1}}});
+    const edited = await again();
+    assert.equal(edited.total, expected.length);
+    assert.notEqual(edited.pageVersion, first.data.pageVersion);
+    await prisma.publication.update({where: {id: extra[1]}, data: {status: "WITHDRAWN"}});
+    await seed("replacement", [room.id]);
+    const replaced = await again();
+    assert.equal(replaced.total, edited.total);
+    assert.notEqual(replaced.pageVersion, edited.pageVersion);
+    await prisma.publication.update({where: {id: notice}, data: {expiresAt: new Date(0)}});
+    const expired = await again();
+    assert.equal(expired.total, replaced.total - 1);
+    assert.notEqual(expired.pageVersion, replaced.pageVersion);
+    await prisma.workspace.update({where: {id: groups[0].id}, data: {isActive: false}});
+    const changed = await again();
+    assert.notEqual(changed.pageVersion, expired.pageVersion);
+    assert.ok(!changed.workspaceIds.includes(groups[0].id));
 });

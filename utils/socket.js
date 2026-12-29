@@ -4,6 +4,7 @@
  * Socket messages only carry publication identifiers and revisions. Homework
  * content continues to be fetched through the HTTP APIs.
  */
+import {browserScreenRequest} from "../services/browserScreenRetirement.js";
 import {Server} from "socket.io";
 import {prisma} from "./prisma.js";
 import {getAllowedOrigins} from "./corsConfig.js";
@@ -26,22 +27,27 @@ export function initSocket(server) {
     });
 
     io.on("connection", (socket) => {
+        function readCredentials(payload) {
+            const credentials = socketCredentials(payload);
+            if (browserScreenRequest(socket.handshake.headers)) credentials.screenToken = "";
+            return credentials;
+        }
         socketConnectionsGauge.inc();
         socket.once("disconnect", () => socketConnectionsGauge.dec());
         socket.data.workspaceIds = new Set();
-        socket.data.credentials = socketCredentials(socket.handshake.auth);
+        socket.data.credentials = readCredentials(socket.handshake.auth);
         socket.data.leaveGeneration = 0;
         socket.data.credentialGeneration = 0;
         socket.on("update-credentials", payload => {
             socket.data.credentialGeneration++;
-            socket.data.credentials = socketCredentials(payload);
+            socket.data.credentials = readCredentials(payload);
         });
 
         socket.on("join-workspaces", async (payload) => {
             try {
                 const generation = socket.data.leaveGeneration;
                 socket.data.credentialGeneration++;
-                socket.data.credentials = socketCredentials(payload?.credentials || socket.data.credentials);
+                socket.data.credentials = readCredentials(payload?.credentials || socket.data.credentials);
                 const requestedIds = [...new Set(
                     (Array.isArray(payload?.workspaceIds) ? payload.workspaceIds : [])
                         .filter((id) => typeof id === "string" && id.trim())

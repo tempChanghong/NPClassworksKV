@@ -1,3 +1,4 @@
+import {currentNativeLogin, latestNativeLogin, recordScreenSource} from "./browserScreenRetirement.js";
 import {createHash, randomBytes} from "node:crypto";
 import bcrypt from "bcrypt";
 import {prisma} from "../utils/prisma.js";
@@ -252,12 +253,12 @@ export async function resetClassroomScreenDevice({managerAccountId, schoolId, bi
     return publicScreenBinding(updated);
 }
 
-export async function loginClassroomScreen({schoolCode, loginCode, pin, deviceFingerprint}) {
+async function checkScreenLogin({schoolCode, loginCode, pin, deviceFingerprint}, recovery = false) {
     const normalizedSchoolCode = cleanText(schoolCode).toUpperCase();
     const normalizedLoginCode = normalizeScreenLoginCode(loginCode);
     const cleanFingerprint = cleanText(deviceFingerprint);
     if (!validateDeviceFingerprint(cleanFingerprint)) {
-        throw screenError("无法识别当前浏览器，请刷新后重试", "SCREEN_FINGERPRINT_INVALID", 422);
+        throw screenError("无法识别当前设备，请重试", "SCREEN_FINGERPRINT_INVALID", 422);
     }
     const school = await prisma.school.findUnique({where: {code: normalizedSchoolCode}});
     const binding = school && validateScreenLoginCode(normalizedLoginCode)
@@ -270,6 +271,10 @@ export async function loginClassroomScreen({schoolCode, loginCode, pin, deviceFi
         throw screenError("错误次数过多，请15分钟后重试或联系管理员重置大屏 PIN", "SCREEN_ACCOUNT_LOCKED", 429);
     }
     const pinMatches = await bcrypt.compare(String(pin || ""), binding?.pinHash || DUMMY_HASH);
+    if (recovery && (!binding || !binding.isActive || !pinMatches || binding.deviceFingerprint !== cleanFingerprint)) {
+        if (binding?.isActive && !pinMatches) await registerLoginFailure(binding);
+        throw screenError("请在原浏览器核对学校、账号和 PIN", "SCREEN_LOGIN_FAILED", 401);
+    }
     if (!binding || !binding.isActive || !pinMatches) {
         await registerLoginFailure(binding);
         throw screenError("学校代码、大屏账号或 PIN 不正确", "SCREEN_LOGIN_FAILED", 401);
@@ -280,6 +285,21 @@ export async function loginClassroomScreen({schoolCode, loginCode, pin, deviceFi
     if (binding.deviceFingerprint && binding.deviceFingerprint !== cleanFingerprint) {
         throw screenError("该大屏账号已绑定其他设备，请联系管理员重置设备", "SCREEN_DEVICE_MISMATCH", 409);
     }
+    return {binding, cleanFingerprint};
+}
+
+export async function verifyRetiredBrowser(input) {
+    const {binding, cleanFingerprint} = await checkScreenLogin(input, true);
+    return withCurrentClassroomScreen(binding, async (tx, current) => {
+        if (current.deviceFingerprint !== cleanFingerprint)
+            throw screenError("设备绑定已变化", "SCREEN_DEVICE_MISMATCH", 409);
+        await recordScreenSource(tx, current, "SCREEN_LOCAL_RECOVERY");
+        return {bindingId: current.id};
+    });
+}
+
+export async function loginClassroomScreen(input) {
+    const {binding, cleanFingerprint} = await checkScreenLogin(input);
     const existingDevice = await prisma.classroomScreenBinding.findUnique({
         where: {schoolId_deviceFingerprint: {schoolId: binding.schoolId, deviceFingerprint: cleanFingerprint}},
     });
@@ -292,7 +312,7 @@ export async function loginClassroomScreen({schoolCode, loginCode, pin, deviceFi
             throw screenError("该大屏账号已绑定其他设备", "SCREEN_DEVICE_MISMATCH", 409);
         }
         const now = new Date();
-        return tx.classroomScreenBinding.update({
+        const issued = await tx.classroomScreenBinding.update({
             where: {id: binding.id},
             data: {
                 deviceFingerprint: cleanFingerprint,
@@ -300,12 +320,12 @@ export async function loginClassroomScreen({schoolCode, loginCode, pin, deviceFi
                 loginFailures: 0,
                 lockedUntil: null,
                 activatedAt: current.activatedAt ?? now,
-                firstWebLoginAt: current.firstWebLoginAt ?? now,
-                webLoginCredentialVersion: current.credentialVersion,
                 lastUsedAt: now,
             },
             include: screenInclude,
         });
+        await recordScreenSource(tx, issued, "SCREEN_NATIVE_LOGIN");
+        return issued;
     });
     return {binding: publicScreenBinding(updated), token: rawToken};
 }
@@ -338,7 +358,7 @@ export async function bindClassroomScreen({
     const cleanFingerprint = cleanText(deviceFingerprint);
     const cleanName = cleanText(name);
     if (!validateDeviceFingerprint(cleanFingerprint)) {
-        throw screenError("无法识别当前浏览器，请刷新后重试", "SCREEN_FINGERPRINT_INVALID", 422);
+        throw screenError("无法识别当前设备，请重试", "SCREEN_FINGERPRINT_INVALID", 422);
     }
     if (!cleanName || cleanName.length > 191) {
         throw screenError("大屏名称不能为空且不能超过191个字符", "SCREEN_NAME_INVALID", 422);
@@ -460,6 +480,7 @@ export async function listClassroomScreens({managerAccountId, schoolId}) {
         where: {schoolId},
         include: {
             ...screenInclude,
+            auditLogs: latestNativeLogin,
             commands: {
                 orderBy: {createdAt: "desc"},
                 take: 3,
@@ -468,10 +489,12 @@ export async function listClassroomScreens({managerAccountId, schoolId}) {
         },
         orderBy: [{isActive: "desc"}, {name: "asc"}],
     });
-    return bindings.map((binding) => ({
-        ...publicScreenBinding(binding),
-        dutyState: classroomScreenDutyState(binding),
-    }));
+    return bindings.map(binding => {
+        const nativeScreenLoginAt = currentNativeLogin(binding);
+        const {auditLogs: _evidence, ...screen} = publicScreenBinding(binding);
+        return {...screen, nativeScreenLoginAt,
+            dutyState: binding.isActive && nativeScreenLoginAt ? "NATIVE_LOGIN" : classroomScreenDutyState(binding)};
+    });
 }
 
 export async function setClassroomScreenActive({managerAccountId, schoolId, bindingId, isActive}) {

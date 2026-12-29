@@ -132,6 +132,7 @@ export const ModelName = {
   AuditLog: 'AuditLog',
   ClassroomScreenCommand: 'ClassroomScreenCommand',
   ClassroomScreenManagementReceipt: 'ClassroomScreenManagementReceipt',
+  BanjianNoticeDelivery: 'BanjianNoticeDelivery',
   NotificationScreenDelivery: 'NotificationScreenDelivery',
   AdministrativeClassStudent: 'AdministrativeClassStudent',
   ClassAttendanceDay: 'ClassAttendanceDay',
@@ -148,7 +149,9 @@ export const ModelName = {
   NpepManagementRequest: 'NpepManagementRequest',
   NpepEquipmentPolicy: 'NpepEquipmentPolicy',
   NpepSoftwareUpdate: 'NpepSoftwareUpdate',
-  NpepEquipmentInventory: 'NpepEquipmentInventory'
+  NpepEquipmentInventory: 'NpepEquipmentInventory',
+  HomeworkTrash: 'HomeworkTrash',
+  HomeworkTrashReceipt: 'HomeworkTrashReceipt'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -1276,6 +1279,17 @@ export const ClassroomScreenManagementReceiptScalarFieldEnum = {
 export type ClassroomScreenManagementReceiptScalarFieldEnum = (typeof ClassroomScreenManagementReceiptScalarFieldEnum)[keyof typeof ClassroomScreenManagementReceiptScalarFieldEnum]
 
 
+export const BanjianNoticeDeliveryScalarFieldEnum = {
+  publicationId: 'publicationId',
+  screenBindingId: 'screenBindingId',
+  revision: 'revision',
+  receivedAt: 'receivedAt',
+  displayedAt: 'displayedAt'
+} as const
+
+export type BanjianNoticeDeliveryScalarFieldEnum = (typeof BanjianNoticeDeliveryScalarFieldEnum)[keyof typeof BanjianNoticeDeliveryScalarFieldEnum]
+
+
 export const NotificationScreenDeliveryScalarFieldEnum = {
   publicationId: 'publicationId',
   screenBindingId: 'screenBindingId',
@@ -1496,6 +1510,40 @@ export const NpepEquipmentInventoryScalarFieldEnum = {
 } as const
 
 export type NpepEquipmentInventoryScalarFieldEnum = (typeof NpepEquipmentInventoryScalarFieldEnum)[keyof typeof NpepEquipmentInventoryScalarFieldEnum]
+
+
+export const HomeworkTrashScalarFieldEnum = {
+  id: 'id',
+  schoolId: 'schoolId',
+  termId: 'termId',
+  workspaceId: 'workspaceId',
+  subjectId: 'subjectId',
+  publicationId: 'publicationId',
+  boardDate: 'boardDate',
+  deletedRevision: 'deletedRevision',
+  lastTarget: 'lastTarget',
+  snapshot: 'snapshot',
+  peerHash: 'peerHash',
+  deletedBy: 'deletedBy',
+  deletedAt: 'deletedAt',
+  expiresAt: 'expiresAt',
+  restoredAt: 'restoredAt',
+  purgedAt: 'purgedAt'
+} as const
+
+export type HomeworkTrashScalarFieldEnum = (typeof HomeworkTrashScalarFieldEnum)[keyof typeof HomeworkTrashScalarFieldEnum]
+
+
+export const HomeworkTrashReceiptScalarFieldEnum = {
+  actor: 'actor',
+  clientRequestId: 'clientRequestId',
+  requestHash: 'requestHash',
+  workspaceId: 'workspaceId',
+  result: 'result',
+  createdAt: 'createdAt'
+} as const
+
+export type HomeworkTrashReceiptScalarFieldEnum = (typeof HomeworkTrashReceiptScalarFieldEnum)[keyof typeof HomeworkTrashReceiptScalarFieldEnum]
 
 
 export const SortOrder = {

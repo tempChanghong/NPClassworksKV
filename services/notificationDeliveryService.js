@@ -1,8 +1,8 @@
 import {prisma} from "../utils/prisma.js";
 import {authorizationError} from "./academicAuthorizationService.js";
 import {assertCanReadPublication} from "./publicationAuthorizationService.js";
-import {publicationInclude} from "./publicationService.js";
-import {resolveClassroomScreenWorkspaces} from "./classroomScreenService.js";
+import {lockScreenPublicationScope, publicationInclude} from "./publicationService.js";
+import {resolveClassroomScreenWorkspaceIds} from "./classroomScreenService.js";
 import {normalizeNotificationDeliveryItems} from "../domain/notificationDelivery.js";
 import {nativeNoticeDelivery} from "../domain/publication.js";
 
@@ -10,55 +10,57 @@ function deliveryError(message, code, statusCode = 400) {
     return authorizationError(message, code, statusCode);
 }
 
-export async function acknowledgeScreenNotifications({screenBinding, items}) {
+export async function acknowledgeScreenNotifications({screenBinding, items, banjian = false}) {
+    if (banjian && (!Array.isArray(items) || !items.length || items.length > 100 ||
+        items.some(item => typeof item?.publicationId !== "string" || !item.publicationId.trim() ||
+            item.publicationId.length > 191 || !Number.isInteger(item.revision) || item.revision <= 0 ||
+            item.revision > 2147483647 || typeof item.displayed !== "boolean" || Object.hasOwn(item, "acknowledged"))))
+        throw deliveryError("无效的班笺通知回执", "INVALID_NOTICE_DELIVERIES", 422);
     const normalized = normalizeNotificationDeliveryItems(items)
         .sort((left, right) => left.publicationId.localeCompare(right.publicationId));
     if (!normalized.length) return [];
     if (!screenBinding.tokenHash) throw deliveryError("大屏绑定已失效", "SCREEN_TOKEN_INVALID", 401);
 
-    const workspaces = await resolveClassroomScreenWorkspaces(screenBinding);
-    const allowedWorkspaceIds = workspaces.map((workspace) => workspace.id);
     return prisma.$transaction(async tx => {
-        // Serialize receipt batches for one binding and recheck the credential in the
-        // same transaction. This UPDATE also prevents revocation halfway through.
-        const binding = await tx.classroomScreenBinding.updateMany({
-            where: {
-                id: screenBinding.id, isActive: true, tokenHash: screenBinding.tokenHash,
-                credentialVersion: screenBinding.credentialVersion,
-                administrativeClassId: screenBinding.administrativeClassId,
-            },
-            data: {lastUsedAt: new Date()},
-        });
-        if (binding.count !== 1) throw deliveryError("大屏绑定已失效", "SCREEN_TOKEN_INVALID", 401);
+        // Serialize batches without upgrading two competing shared binding locks.
+        await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${"screen-delivery:" + screenBinding.id}, 0))`;
+        const current = await lockScreenPublicationScope(tx, screenBinding);
+        const allowedWorkspaceIds = await resolveClassroomScreenWorkspaceIds(current, tx);
+        const receipts = banjian ? tx.banjianNoticeDelivery : tx.notificationScreenDelivery;
         const results = [];
         for (const item of normalized) {
             // Publication writes must wait until this receipt commits. Re-read version
             // and status after the lock, so a delayed request cannot acknowledge old data.
             await tx.$queryRaw`SELECT "id" FROM "Publication" WHERE "id" = ${item.publicationId} FOR SHARE`;
+            const now = new Date();
             const publication = await tx.publication.findFirst({
                 where: {
                     id: item.publicationId, revision: item.revision, type: "NOTICE", status: "PUBLISHED",
+                    publishAt: {lte: now}, OR: [{expiresAt: null}, {expiresAt: {gt: now}}],
                     targets: {some: {workspaceId: {in: allowedWorkspaceIds}}},
                 },
                 select: {revision: true},
             });
             if (!publication) continue;
             const where = {publicationId_screenBindingId: {publicationId: item.publicationId, screenBindingId: screenBinding.id}};
-            const previous = await tx.notificationScreenDelivery.findUnique({where});
+            const previous = await receipts.findUnique({where});
             if (previous && previous.revision > item.revision) continue;
             const newRevision = previous?.revision !== item.revision;
-            const now = new Date();
-            results.push(await tx.notificationScreenDelivery.upsert({
+            if (!newRevision && (!item.displayed || previous.displayedAt) && (!item.acknowledged || previous.acknowledgedAt)) {
+                results.push(previous);
+                continue;
+            }
+            const times = {receivedAt: now, displayedAt: item.displayed ? now : null,
+                ...(!banjian ? {acknowledgedAt: item.acknowledged ? now : null} : {})};
+            results.push(await receipts.upsert({
                 where,
                 create: {
                     publicationId: item.publicationId, screenBindingId: screenBinding.id, revision: item.revision,
-                    receivedAt: now, displayedAt: item.displayed ? now : null, acknowledgedAt: item.acknowledged ? now : null,
+                    ...times,
                 },
                 update: {
                     revision: item.revision,
-                    ...(newRevision ? {
-                        receivedAt: now, displayedAt: item.displayed ? now : null, acknowledgedAt: item.acknowledged ? now : null,
-                    } : {}),
+                    ...(newRevision ? times : {}),
                     ...(!newRevision && item.displayed && !previous.displayedAt ? {displayedAt: now} : {}),
                     ...(!newRevision && item.acknowledged && !previous.acknowledgedAt ? {acknowledgedAt: now} : {}),
                 },
@@ -92,6 +94,8 @@ export async function listNotificationScreenDeliveries({accountId, publicationId
         include: {
             administrativeClass: {select: {id: true, code: true, name: true}},
             notificationDeliveries: {where: {publicationId}},
+            banjianDeliveries: {where: {publicationId, revision: publication.revision},
+                select: {revision: true, receivedAt: true, displayedAt: true}},
         },
         orderBy: {name: "asc"},
     });
@@ -117,7 +121,8 @@ export async function listNotificationScreenDeliveries({accountId, publicationId
                 administrativeClass: binding.administrativeClass,
                 lastUsedAt: binding.lastUsedAt,
             },
-            delivery: binding.notificationDeliveries[0] || null,
+            delivery: binding.notificationDeliveries.find(row => row.revision === publication.revision) || null,
+            banjianDelivery: binding.banjianDeliveries[0] ?? null,
         })),
     };
 }

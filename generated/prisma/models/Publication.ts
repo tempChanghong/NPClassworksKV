@@ -395,6 +395,7 @@ export type PublicationWhereInput = {
   targets?: Prisma.PublicationTargetListRelationFilter
   revisions?: Prisma.PublicationRevisionListRelationFilter
   screenDeliveries?: Prisma.NotificationScreenDeliveryListRelationFilter
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryListRelationFilter
 }
 
 export type PublicationOrderByWithRelationInput = {
@@ -432,6 +433,7 @@ export type PublicationOrderByWithRelationInput = {
   targets?: Prisma.PublicationTargetOrderByRelationAggregateInput
   revisions?: Prisma.PublicationRevisionOrderByRelationAggregateInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryOrderByRelationAggregateInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryOrderByRelationAggregateInput
 }
 
 export type PublicationWhereUniqueInput = Prisma.AtLeast<{
@@ -474,6 +476,7 @@ export type PublicationWhereUniqueInput = Prisma.AtLeast<{
   targets?: Prisma.PublicationTargetListRelationFilter
   revisions?: Prisma.PublicationRevisionListRelationFilter
   screenDeliveries?: Prisma.NotificationScreenDeliveryListRelationFilter
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryListRelationFilter
 }, "id" | "creationScreenBindingId_creationRequestId" | "creationAccountId_creationRequestId">
 
 export type PublicationOrderByWithAggregationInput = {
@@ -575,6 +578,7 @@ export type PublicationCreateInput = {
   targets?: Prisma.PublicationTargetCreateNestedManyWithoutPublicationInput
   revisions?: Prisma.PublicationRevisionCreateNestedManyWithoutPublicationInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryCreateNestedManyWithoutPublicationInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryCreateNestedManyWithoutPublicationInput
 }
 
 export type PublicationUncheckedCreateInput = {
@@ -608,6 +612,7 @@ export type PublicationUncheckedCreateInput = {
   targets?: Prisma.PublicationTargetUncheckedCreateNestedManyWithoutPublicationInput
   revisions?: Prisma.PublicationRevisionUncheckedCreateNestedManyWithoutPublicationInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUncheckedCreateNestedManyWithoutPublicationInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedCreateNestedManyWithoutPublicationInput
 }
 
 export type PublicationUpdateInput = {
@@ -641,6 +646,7 @@ export type PublicationUpdateInput = {
   targets?: Prisma.PublicationTargetUpdateManyWithoutPublicationNestedInput
   revisions?: Prisma.PublicationRevisionUpdateManyWithoutPublicationNestedInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUpdateManyWithoutPublicationNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUpdateManyWithoutPublicationNestedInput
 }
 
 export type PublicationUncheckedUpdateInput = {
@@ -674,6 +680,7 @@ export type PublicationUncheckedUpdateInput = {
   targets?: Prisma.PublicationTargetUncheckedUpdateManyWithoutPublicationNestedInput
   revisions?: Prisma.PublicationRevisionUncheckedUpdateManyWithoutPublicationNestedInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUncheckedUpdateManyWithoutPublicationNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedUpdateManyWithoutPublicationNestedInput
 }
 
 export type PublicationCreateManyInput = {
@@ -1081,6 +1088,20 @@ export type PublicationUncheckedUpdateManyWithoutLatestScreenBindingNestedInput 
   deleteMany?: Prisma.PublicationScalarWhereInput | Prisma.PublicationScalarWhereInput[]
 }
 
+export type PublicationCreateNestedOneWithoutBanjianDeliveriesInput = {
+  create?: Prisma.XOR<Prisma.PublicationCreateWithoutBanjianDeliveriesInput, Prisma.PublicationUncheckedCreateWithoutBanjianDeliveriesInput>
+  connectOrCreate?: Prisma.PublicationCreateOrConnectWithoutBanjianDeliveriesInput
+  connect?: Prisma.PublicationWhereUniqueInput
+}
+
+export type PublicationUpdateOneRequiredWithoutBanjianDeliveriesNestedInput = {
+  create?: Prisma.XOR<Prisma.PublicationCreateWithoutBanjianDeliveriesInput, Prisma.PublicationUncheckedCreateWithoutBanjianDeliveriesInput>
+  connectOrCreate?: Prisma.PublicationCreateOrConnectWithoutBanjianDeliveriesInput
+  upsert?: Prisma.PublicationUpsertWithoutBanjianDeliveriesInput
+  connect?: Prisma.PublicationWhereUniqueInput
+  update?: Prisma.XOR<Prisma.XOR<Prisma.PublicationUpdateToOneWithWhereWithoutBanjianDeliveriesInput, Prisma.PublicationUpdateWithoutBanjianDeliveriesInput>, Prisma.PublicationUncheckedUpdateWithoutBanjianDeliveriesInput>
+}
+
 export type PublicationCreateNestedOneWithoutScreenDeliveriesInput = {
   create?: Prisma.XOR<Prisma.PublicationCreateWithoutScreenDeliveriesInput, Prisma.PublicationUncheckedCreateWithoutScreenDeliveriesInput>
   connectOrCreate?: Prisma.PublicationCreateOrConnectWithoutScreenDeliveriesInput
@@ -1139,6 +1160,7 @@ export type PublicationCreateWithoutAuthorInput = {
   targets?: Prisma.PublicationTargetCreateNestedManyWithoutPublicationInput
   revisions?: Prisma.PublicationRevisionCreateNestedManyWithoutPublicationInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryCreateNestedManyWithoutPublicationInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryCreateNestedManyWithoutPublicationInput
 }
 
 export type PublicationUncheckedCreateWithoutAuthorInput = {
@@ -1171,6 +1193,7 @@ export type PublicationUncheckedCreateWithoutAuthorInput = {
   targets?: Prisma.PublicationTargetUncheckedCreateNestedManyWithoutPublicationInput
   revisions?: Prisma.PublicationRevisionUncheckedCreateNestedManyWithoutPublicationInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUncheckedCreateNestedManyWithoutPublicationInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedCreateNestedManyWithoutPublicationInput
 }
 
 export type PublicationCreateOrConnectWithoutAuthorInput = {
@@ -1213,6 +1236,7 @@ export type PublicationCreateWithoutCertifiedByInput = {
   targets?: Prisma.PublicationTargetCreateNestedManyWithoutPublicationInput
   revisions?: Prisma.PublicationRevisionCreateNestedManyWithoutPublicationInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryCreateNestedManyWithoutPublicationInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryCreateNestedManyWithoutPublicationInput
 }
 
 export type PublicationUncheckedCreateWithoutCertifiedByInput = {
@@ -1245,6 +1269,7 @@ export type PublicationUncheckedCreateWithoutCertifiedByInput = {
   targets?: Prisma.PublicationTargetUncheckedCreateNestedManyWithoutPublicationInput
   revisions?: Prisma.PublicationRevisionUncheckedCreateNestedManyWithoutPublicationInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUncheckedCreateNestedManyWithoutPublicationInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedCreateNestedManyWithoutPublicationInput
 }
 
 export type PublicationCreateOrConnectWithoutCertifiedByInput = {
@@ -1352,6 +1377,7 @@ export type PublicationCreateWithoutSubjectInput = {
   targets?: Prisma.PublicationTargetCreateNestedManyWithoutPublicationInput
   revisions?: Prisma.PublicationRevisionCreateNestedManyWithoutPublicationInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryCreateNestedManyWithoutPublicationInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryCreateNestedManyWithoutPublicationInput
 }
 
 export type PublicationUncheckedCreateWithoutSubjectInput = {
@@ -1384,6 +1410,7 @@ export type PublicationUncheckedCreateWithoutSubjectInput = {
   targets?: Prisma.PublicationTargetUncheckedCreateNestedManyWithoutPublicationInput
   revisions?: Prisma.PublicationRevisionUncheckedCreateNestedManyWithoutPublicationInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUncheckedCreateNestedManyWithoutPublicationInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedCreateNestedManyWithoutPublicationInput
 }
 
 export type PublicationCreateOrConnectWithoutSubjectInput = {
@@ -1442,6 +1469,7 @@ export type PublicationCreateWithoutTargetsInput = {
   subject?: Prisma.SubjectCreateNestedOneWithoutPublicationsInput
   revisions?: Prisma.PublicationRevisionCreateNestedManyWithoutPublicationInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryCreateNestedManyWithoutPublicationInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryCreateNestedManyWithoutPublicationInput
 }
 
 export type PublicationUncheckedCreateWithoutTargetsInput = {
@@ -1474,6 +1502,7 @@ export type PublicationUncheckedCreateWithoutTargetsInput = {
   updatedAt?: Date | string
   revisions?: Prisma.PublicationRevisionUncheckedCreateNestedManyWithoutPublicationInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUncheckedCreateNestedManyWithoutPublicationInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedCreateNestedManyWithoutPublicationInput
 }
 
 export type PublicationCreateOrConnectWithoutTargetsInput = {
@@ -1522,6 +1551,7 @@ export type PublicationUpdateWithoutTargetsInput = {
   subject?: Prisma.SubjectUpdateOneWithoutPublicationsNestedInput
   revisions?: Prisma.PublicationRevisionUpdateManyWithoutPublicationNestedInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUpdateManyWithoutPublicationNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUpdateManyWithoutPublicationNestedInput
 }
 
 export type PublicationUncheckedUpdateWithoutTargetsInput = {
@@ -1554,6 +1584,7 @@ export type PublicationUncheckedUpdateWithoutTargetsInput = {
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   revisions?: Prisma.PublicationRevisionUncheckedUpdateManyWithoutPublicationNestedInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUncheckedUpdateManyWithoutPublicationNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedUpdateManyWithoutPublicationNestedInput
 }
 
 export type PublicationCreateWithoutLatestScreenBindingInput = {
@@ -1586,6 +1617,7 @@ export type PublicationCreateWithoutLatestScreenBindingInput = {
   targets?: Prisma.PublicationTargetCreateNestedManyWithoutPublicationInput
   revisions?: Prisma.PublicationRevisionCreateNestedManyWithoutPublicationInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryCreateNestedManyWithoutPublicationInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryCreateNestedManyWithoutPublicationInput
 }
 
 export type PublicationUncheckedCreateWithoutLatestScreenBindingInput = {
@@ -1618,6 +1650,7 @@ export type PublicationUncheckedCreateWithoutLatestScreenBindingInput = {
   targets?: Prisma.PublicationTargetUncheckedCreateNestedManyWithoutPublicationInput
   revisions?: Prisma.PublicationRevisionUncheckedCreateNestedManyWithoutPublicationInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUncheckedCreateNestedManyWithoutPublicationInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedCreateNestedManyWithoutPublicationInput
 }
 
 export type PublicationCreateOrConnectWithoutLatestScreenBindingInput = {
@@ -1644,6 +1677,154 @@ export type PublicationUpdateWithWhereUniqueWithoutLatestScreenBindingInput = {
 export type PublicationUpdateManyWithWhereWithoutLatestScreenBindingInput = {
   where: Prisma.PublicationScalarWhereInput
   data: Prisma.XOR<Prisma.PublicationUpdateManyMutationInput, Prisma.PublicationUncheckedUpdateManyWithoutLatestScreenBindingInput>
+}
+
+export type PublicationCreateWithoutBanjianDeliveriesInput = {
+  id?: string
+  creationScreenBindingId?: string | null
+  creationAccountId?: string | null
+  creationRequestId?: string | null
+  creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
+  type: $Enums.PublicationType
+  title?: string | null
+  content: string
+  contentJson?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  boardDate?: Date | string | null
+  publishAt?: Date | string
+  dueAt?: Date | string | null
+  expiresAt?: Date | string | null
+  priority?: $Enums.PublicationPriority
+  status?: $Enums.PublicationStatus
+  revision?: number
+  isCertified?: boolean
+  certifiedAt?: Date | string | null
+  latestActorType?: $Enums.PublicationActorType
+  withdrawnAt?: Date | string | null
+  createdAt?: Date | string
+  updatedAt?: Date | string
+  author?: Prisma.AccountCreateNestedOneWithoutPublicationsInput
+  certifiedBy?: Prisma.AccountCreateNestedOneWithoutCertifiedPublicationsInput
+  latestScreenBinding?: Prisma.ClassroomScreenBindingCreateNestedOneWithoutLatestPublicationsInput
+  subject?: Prisma.SubjectCreateNestedOneWithoutPublicationsInput
+  targets?: Prisma.PublicationTargetCreateNestedManyWithoutPublicationInput
+  revisions?: Prisma.PublicationRevisionCreateNestedManyWithoutPublicationInput
+  screenDeliveries?: Prisma.NotificationScreenDeliveryCreateNestedManyWithoutPublicationInput
+}
+
+export type PublicationUncheckedCreateWithoutBanjianDeliveriesInput = {
+  id?: string
+  creationScreenBindingId?: string | null
+  creationAccountId?: string | null
+  creationRequestId?: string | null
+  creationRequestHash?: string | null
+  copiedFromPublicationId?: string | null
+  authorAccountId?: string | null
+  type: $Enums.PublicationType
+  subjectId?: string | null
+  title?: string | null
+  content: string
+  contentJson?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  boardDate?: Date | string | null
+  publishAt?: Date | string
+  dueAt?: Date | string | null
+  expiresAt?: Date | string | null
+  priority?: $Enums.PublicationPriority
+  status?: $Enums.PublicationStatus
+  revision?: number
+  isCertified?: boolean
+  certifiedByAccountId?: string | null
+  certifiedAt?: Date | string | null
+  latestActorType?: $Enums.PublicationActorType
+  latestScreenBindingId?: string | null
+  withdrawnAt?: Date | string | null
+  createdAt?: Date | string
+  updatedAt?: Date | string
+  targets?: Prisma.PublicationTargetUncheckedCreateNestedManyWithoutPublicationInput
+  revisions?: Prisma.PublicationRevisionUncheckedCreateNestedManyWithoutPublicationInput
+  screenDeliveries?: Prisma.NotificationScreenDeliveryUncheckedCreateNestedManyWithoutPublicationInput
+}
+
+export type PublicationCreateOrConnectWithoutBanjianDeliveriesInput = {
+  where: Prisma.PublicationWhereUniqueInput
+  create: Prisma.XOR<Prisma.PublicationCreateWithoutBanjianDeliveriesInput, Prisma.PublicationUncheckedCreateWithoutBanjianDeliveriesInput>
+}
+
+export type PublicationUpsertWithoutBanjianDeliveriesInput = {
+  update: Prisma.XOR<Prisma.PublicationUpdateWithoutBanjianDeliveriesInput, Prisma.PublicationUncheckedUpdateWithoutBanjianDeliveriesInput>
+  create: Prisma.XOR<Prisma.PublicationCreateWithoutBanjianDeliveriesInput, Prisma.PublicationUncheckedCreateWithoutBanjianDeliveriesInput>
+  where?: Prisma.PublicationWhereInput
+}
+
+export type PublicationUpdateToOneWithWhereWithoutBanjianDeliveriesInput = {
+  where?: Prisma.PublicationWhereInput
+  data: Prisma.XOR<Prisma.PublicationUpdateWithoutBanjianDeliveriesInput, Prisma.PublicationUncheckedUpdateWithoutBanjianDeliveriesInput>
+}
+
+export type PublicationUpdateWithoutBanjianDeliveriesInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
+  title?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  content?: Prisma.StringFieldUpdateOperationsInput | string
+  contentJson?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  boardDate?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  publishAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  dueAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  expiresAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  priority?: Prisma.EnumPublicationPriorityFieldUpdateOperationsInput | $Enums.PublicationPriority
+  status?: Prisma.EnumPublicationStatusFieldUpdateOperationsInput | $Enums.PublicationStatus
+  revision?: Prisma.IntFieldUpdateOperationsInput | number
+  isCertified?: Prisma.BoolFieldUpdateOperationsInput | boolean
+  certifiedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  latestActorType?: Prisma.EnumPublicationActorTypeFieldUpdateOperationsInput | $Enums.PublicationActorType
+  withdrawnAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  author?: Prisma.AccountUpdateOneWithoutPublicationsNestedInput
+  certifiedBy?: Prisma.AccountUpdateOneWithoutCertifiedPublicationsNestedInput
+  latestScreenBinding?: Prisma.ClassroomScreenBindingUpdateOneWithoutLatestPublicationsNestedInput
+  subject?: Prisma.SubjectUpdateOneWithoutPublicationsNestedInput
+  targets?: Prisma.PublicationTargetUpdateManyWithoutPublicationNestedInput
+  revisions?: Prisma.PublicationRevisionUpdateManyWithoutPublicationNestedInput
+  screenDeliveries?: Prisma.NotificationScreenDeliveryUpdateManyWithoutPublicationNestedInput
+}
+
+export type PublicationUncheckedUpdateWithoutBanjianDeliveriesInput = {
+  id?: Prisma.StringFieldUpdateOperationsInput | string
+  creationScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationRequestId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  creationRequestHash?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  copiedFromPublicationId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  authorAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  type?: Prisma.EnumPublicationTypeFieldUpdateOperationsInput | $Enums.PublicationType
+  subjectId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  title?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  content?: Prisma.StringFieldUpdateOperationsInput | string
+  contentJson?: Prisma.NullableJsonNullValueInput | runtime.InputJsonValue
+  boardDate?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  publishAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  dueAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  expiresAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  priority?: Prisma.EnumPublicationPriorityFieldUpdateOperationsInput | $Enums.PublicationPriority
+  status?: Prisma.EnumPublicationStatusFieldUpdateOperationsInput | $Enums.PublicationStatus
+  revision?: Prisma.IntFieldUpdateOperationsInput | number
+  isCertified?: Prisma.BoolFieldUpdateOperationsInput | boolean
+  certifiedByAccountId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  certifiedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  latestActorType?: Prisma.EnumPublicationActorTypeFieldUpdateOperationsInput | $Enums.PublicationActorType
+  latestScreenBindingId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  withdrawnAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
+  targets?: Prisma.PublicationTargetUncheckedUpdateManyWithoutPublicationNestedInput
+  revisions?: Prisma.PublicationRevisionUncheckedUpdateManyWithoutPublicationNestedInput
+  screenDeliveries?: Prisma.NotificationScreenDeliveryUncheckedUpdateManyWithoutPublicationNestedInput
 }
 
 export type PublicationCreateWithoutScreenDeliveriesInput = {
@@ -1676,6 +1857,7 @@ export type PublicationCreateWithoutScreenDeliveriesInput = {
   subject?: Prisma.SubjectCreateNestedOneWithoutPublicationsInput
   targets?: Prisma.PublicationTargetCreateNestedManyWithoutPublicationInput
   revisions?: Prisma.PublicationRevisionCreateNestedManyWithoutPublicationInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryCreateNestedManyWithoutPublicationInput
 }
 
 export type PublicationUncheckedCreateWithoutScreenDeliveriesInput = {
@@ -1708,6 +1890,7 @@ export type PublicationUncheckedCreateWithoutScreenDeliveriesInput = {
   updatedAt?: Date | string
   targets?: Prisma.PublicationTargetUncheckedCreateNestedManyWithoutPublicationInput
   revisions?: Prisma.PublicationRevisionUncheckedCreateNestedManyWithoutPublicationInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedCreateNestedManyWithoutPublicationInput
 }
 
 export type PublicationCreateOrConnectWithoutScreenDeliveriesInput = {
@@ -1756,6 +1939,7 @@ export type PublicationUpdateWithoutScreenDeliveriesInput = {
   subject?: Prisma.SubjectUpdateOneWithoutPublicationsNestedInput
   targets?: Prisma.PublicationTargetUpdateManyWithoutPublicationNestedInput
   revisions?: Prisma.PublicationRevisionUpdateManyWithoutPublicationNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUpdateManyWithoutPublicationNestedInput
 }
 
 export type PublicationUncheckedUpdateWithoutScreenDeliveriesInput = {
@@ -1788,6 +1972,7 @@ export type PublicationUncheckedUpdateWithoutScreenDeliveriesInput = {
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   targets?: Prisma.PublicationTargetUncheckedUpdateManyWithoutPublicationNestedInput
   revisions?: Prisma.PublicationRevisionUncheckedUpdateManyWithoutPublicationNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedUpdateManyWithoutPublicationNestedInput
 }
 
 export type PublicationCreateWithoutRevisionsInput = {
@@ -1820,6 +2005,7 @@ export type PublicationCreateWithoutRevisionsInput = {
   subject?: Prisma.SubjectCreateNestedOneWithoutPublicationsInput
   targets?: Prisma.PublicationTargetCreateNestedManyWithoutPublicationInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryCreateNestedManyWithoutPublicationInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryCreateNestedManyWithoutPublicationInput
 }
 
 export type PublicationUncheckedCreateWithoutRevisionsInput = {
@@ -1852,6 +2038,7 @@ export type PublicationUncheckedCreateWithoutRevisionsInput = {
   updatedAt?: Date | string
   targets?: Prisma.PublicationTargetUncheckedCreateNestedManyWithoutPublicationInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUncheckedCreateNestedManyWithoutPublicationInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedCreateNestedManyWithoutPublicationInput
 }
 
 export type PublicationCreateOrConnectWithoutRevisionsInput = {
@@ -1900,6 +2087,7 @@ export type PublicationUpdateWithoutRevisionsInput = {
   subject?: Prisma.SubjectUpdateOneWithoutPublicationsNestedInput
   targets?: Prisma.PublicationTargetUpdateManyWithoutPublicationNestedInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUpdateManyWithoutPublicationNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUpdateManyWithoutPublicationNestedInput
 }
 
 export type PublicationUncheckedUpdateWithoutRevisionsInput = {
@@ -1932,6 +2120,7 @@ export type PublicationUncheckedUpdateWithoutRevisionsInput = {
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   targets?: Prisma.PublicationTargetUncheckedUpdateManyWithoutPublicationNestedInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUncheckedUpdateManyWithoutPublicationNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedUpdateManyWithoutPublicationNestedInput
 }
 
 export type PublicationCreateManyAuthorInput = {
@@ -2022,6 +2211,7 @@ export type PublicationUpdateWithoutAuthorInput = {
   targets?: Prisma.PublicationTargetUpdateManyWithoutPublicationNestedInput
   revisions?: Prisma.PublicationRevisionUpdateManyWithoutPublicationNestedInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUpdateManyWithoutPublicationNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUpdateManyWithoutPublicationNestedInput
 }
 
 export type PublicationUncheckedUpdateWithoutAuthorInput = {
@@ -2054,6 +2244,7 @@ export type PublicationUncheckedUpdateWithoutAuthorInput = {
   targets?: Prisma.PublicationTargetUncheckedUpdateManyWithoutPublicationNestedInput
   revisions?: Prisma.PublicationRevisionUncheckedUpdateManyWithoutPublicationNestedInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUncheckedUpdateManyWithoutPublicationNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedUpdateManyWithoutPublicationNestedInput
 }
 
 export type PublicationUncheckedUpdateManyWithoutAuthorInput = {
@@ -2115,6 +2306,7 @@ export type PublicationUpdateWithoutCertifiedByInput = {
   targets?: Prisma.PublicationTargetUpdateManyWithoutPublicationNestedInput
   revisions?: Prisma.PublicationRevisionUpdateManyWithoutPublicationNestedInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUpdateManyWithoutPublicationNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUpdateManyWithoutPublicationNestedInput
 }
 
 export type PublicationUncheckedUpdateWithoutCertifiedByInput = {
@@ -2147,6 +2339,7 @@ export type PublicationUncheckedUpdateWithoutCertifiedByInput = {
   targets?: Prisma.PublicationTargetUncheckedUpdateManyWithoutPublicationNestedInput
   revisions?: Prisma.PublicationRevisionUncheckedUpdateManyWithoutPublicationNestedInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUncheckedUpdateManyWithoutPublicationNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedUpdateManyWithoutPublicationNestedInput
 }
 
 export type PublicationUncheckedUpdateManyWithoutCertifiedByInput = {
@@ -2237,6 +2430,7 @@ export type PublicationUpdateWithoutSubjectInput = {
   targets?: Prisma.PublicationTargetUpdateManyWithoutPublicationNestedInput
   revisions?: Prisma.PublicationRevisionUpdateManyWithoutPublicationNestedInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUpdateManyWithoutPublicationNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUpdateManyWithoutPublicationNestedInput
 }
 
 export type PublicationUncheckedUpdateWithoutSubjectInput = {
@@ -2269,6 +2463,7 @@ export type PublicationUncheckedUpdateWithoutSubjectInput = {
   targets?: Prisma.PublicationTargetUncheckedUpdateManyWithoutPublicationNestedInput
   revisions?: Prisma.PublicationRevisionUncheckedUpdateManyWithoutPublicationNestedInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUncheckedUpdateManyWithoutPublicationNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedUpdateManyWithoutPublicationNestedInput
 }
 
 export type PublicationUncheckedUpdateManyWithoutSubjectInput = {
@@ -2359,6 +2554,7 @@ export type PublicationUpdateWithoutLatestScreenBindingInput = {
   targets?: Prisma.PublicationTargetUpdateManyWithoutPublicationNestedInput
   revisions?: Prisma.PublicationRevisionUpdateManyWithoutPublicationNestedInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUpdateManyWithoutPublicationNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUpdateManyWithoutPublicationNestedInput
 }
 
 export type PublicationUncheckedUpdateWithoutLatestScreenBindingInput = {
@@ -2391,6 +2587,7 @@ export type PublicationUncheckedUpdateWithoutLatestScreenBindingInput = {
   targets?: Prisma.PublicationTargetUncheckedUpdateManyWithoutPublicationNestedInput
   revisions?: Prisma.PublicationRevisionUncheckedUpdateManyWithoutPublicationNestedInput
   screenDeliveries?: Prisma.NotificationScreenDeliveryUncheckedUpdateManyWithoutPublicationNestedInput
+  banjianDeliveries?: Prisma.BanjianNoticeDeliveryUncheckedUpdateManyWithoutPublicationNestedInput
 }
 
 export type PublicationUncheckedUpdateManyWithoutLatestScreenBindingInput = {
@@ -2431,12 +2628,14 @@ export type PublicationCountOutputType = {
   targets: number
   revisions: number
   screenDeliveries: number
+  banjianDeliveries: number
 }
 
 export type PublicationCountOutputTypeSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   targets?: boolean | PublicationCountOutputTypeCountTargetsArgs
   revisions?: boolean | PublicationCountOutputTypeCountRevisionsArgs
   screenDeliveries?: boolean | PublicationCountOutputTypeCountScreenDeliveriesArgs
+  banjianDeliveries?: boolean | PublicationCountOutputTypeCountBanjianDeliveriesArgs
 }
 
 /**
@@ -2468,6 +2667,13 @@ export type PublicationCountOutputTypeCountRevisionsArgs<ExtArgs extends runtime
  */
 export type PublicationCountOutputTypeCountScreenDeliveriesArgs<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   where?: Prisma.NotificationScreenDeliveryWhereInput
+}
+
+/**
+ * PublicationCountOutputType without action
+ */
+export type PublicationCountOutputTypeCountBanjianDeliveriesArgs<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
+  where?: Prisma.BanjianNoticeDeliveryWhereInput
 }
 
 
@@ -2506,6 +2712,7 @@ export type PublicationSelect<ExtArgs extends runtime.Types.Extensions.InternalA
   targets?: boolean | Prisma.Publication$targetsArgs<ExtArgs>
   revisions?: boolean | Prisma.Publication$revisionsArgs<ExtArgs>
   screenDeliveries?: boolean | Prisma.Publication$screenDeliveriesArgs<ExtArgs>
+  banjianDeliveries?: boolean | Prisma.Publication$banjianDeliveriesArgs<ExtArgs>
   _count?: boolean | Prisma.PublicationCountOutputTypeDefaultArgs<ExtArgs>
 }, ExtArgs["result"]["publication"]>
 
@@ -2616,6 +2823,7 @@ export type PublicationInclude<ExtArgs extends runtime.Types.Extensions.Internal
   targets?: boolean | Prisma.Publication$targetsArgs<ExtArgs>
   revisions?: boolean | Prisma.Publication$revisionsArgs<ExtArgs>
   screenDeliveries?: boolean | Prisma.Publication$screenDeliveriesArgs<ExtArgs>
+  banjianDeliveries?: boolean | Prisma.Publication$banjianDeliveriesArgs<ExtArgs>
   _count?: boolean | Prisma.PublicationCountOutputTypeDefaultArgs<ExtArgs>
 }
 export type PublicationIncludeCreateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
@@ -2641,6 +2849,7 @@ export type $PublicationPayload<ExtArgs extends runtime.Types.Extensions.Interna
     targets: Prisma.$PublicationTargetPayload<ExtArgs>[]
     revisions: Prisma.$PublicationRevisionPayload<ExtArgs>[]
     screenDeliveries: Prisma.$NotificationScreenDeliveryPayload<ExtArgs>[]
+    banjianDeliveries: Prisma.$BanjianNoticeDeliveryPayload<ExtArgs>[]
   }
   scalars: runtime.Types.Extensions.GetPayloadResult<{
     id: string
@@ -3071,6 +3280,7 @@ export interface Prisma__PublicationClient<T, Null = never, ExtArgs extends runt
   targets<T extends Prisma.Publication$targetsArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.Publication$targetsArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$PublicationTargetPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   revisions<T extends Prisma.Publication$revisionsArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.Publication$revisionsArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$PublicationRevisionPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   screenDeliveries<T extends Prisma.Publication$screenDeliveriesArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.Publication$screenDeliveriesArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$NotificationScreenDeliveryPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
+  banjianDeliveries<T extends Prisma.Publication$banjianDeliveriesArgs<ExtArgs> = {}>(args?: Prisma.Subset<T, Prisma.Publication$banjianDeliveriesArgs<ExtArgs>>): Prisma.PrismaPromise<runtime.Types.Result.GetResult<Prisma.$BanjianNoticeDeliveryPayload<ExtArgs>, T, "findMany", GlobalOmitOptions> | Null>
   /**
    * Attaches callbacks for the resolution and/or rejection of the Promise.
    * @param onfulfilled The callback to execute when the Promise is resolved.
@@ -3668,6 +3878,30 @@ export type Publication$screenDeliveriesArgs<ExtArgs extends runtime.Types.Exten
   take?: number
   skip?: number
   distinct?: Prisma.NotificationScreenDeliveryScalarFieldEnum | Prisma.NotificationScreenDeliveryScalarFieldEnum[]
+}
+
+/**
+ * Publication.banjianDeliveries
+ */
+export type Publication$banjianDeliveriesArgs<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
+  /**
+   * Select specific fields to fetch from the BanjianNoticeDelivery
+   */
+  select?: Prisma.BanjianNoticeDeliverySelect<ExtArgs> | null
+  /**
+   * Omit specific fields from the BanjianNoticeDelivery
+   */
+  omit?: Prisma.BanjianNoticeDeliveryOmit<ExtArgs> | null
+  /**
+   * Choose, which related nodes to fetch as well
+   */
+  include?: Prisma.BanjianNoticeDeliveryInclude<ExtArgs> | null
+  where?: Prisma.BanjianNoticeDeliveryWhereInput
+  orderBy?: Prisma.BanjianNoticeDeliveryOrderByWithRelationInput | Prisma.BanjianNoticeDeliveryOrderByWithRelationInput[]
+  cursor?: Prisma.BanjianNoticeDeliveryWhereUniqueInput
+  take?: number
+  skip?: number
+  distinct?: Prisma.BanjianNoticeDeliveryScalarFieldEnum | Prisma.BanjianNoticeDeliveryScalarFieldEnum[]
 }
 
 /**

@@ -1,4 +1,5 @@
 import {prisma} from "../utils/prisma.js";
+import {currentNativeLogin, latestNativeLogin} from "./browserScreenRetirement.js";
 import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
 import {getTeachingRelationshipOverview} from "./teachingRelationshipService.js";
 import {getStaffResponsibilityOverview} from "./staffResponsibilityService.js";
@@ -37,6 +38,7 @@ function seenAt(value, now) {
 }
 
 export function browserObservation(screen, now) {
+    if (currentNativeLogin(screen)) return noObservation("NOT_APPLICABLE");
     const legacyBinding = !screen.loginCode && Boolean(screen.deviceFingerprint);
     if (!legacyBinding && !screen.loginCode && !screen.activatedAt && !screen.lastHeartbeatAt)
         return noObservation("NOT_APPLICABLE");
@@ -106,6 +108,7 @@ async function readTerm(client, scope, term, deployment, now, includeCourseGroup
         client.classroomScreenBinding.findMany({
             where: {schoolId: scope.schoolId, administrativeClass: {termId: term.id, type: "ADMIN_CLASS", isActive: true}},
             select: {id: true, administrativeClassId: true, name: true, isActive: true, loginCode: true, deviceFingerprint: true, activatedAt: true,
+                schoolId: true, tokenHash: true, npepPairingRevision: true, auditLogs: latestNativeLogin,
                 lastHeartbeatAt: true, runtimeStatus: true, npepPrepared: true, npepPairingEnabled: true, npepBindingRevision: true,
                 credentialVersion: true, webLoginCredentialVersion: true, heartbeatBindingRevision: true, heartbeatCredentialVersion: true},
             orderBy: [{name: "asc"}, {id: "asc"}],
@@ -148,7 +151,8 @@ async function readTerm(client, scope, term, deployment, now, includeCourseGroup
             const devices = groupedDevices.get(binding.id) ?? [];
             const native = term.status === "ACTIVE" ? nativeObservation(binding, devices, config, now) : noObservation("NOT_APPLICABLE");
             const screenName = sharedNames.get(binding.name).length > 1 ? `${binding.name}（编号 ${binding.id}）` : binding.name;
-            const screen = {classId: room.id, className: room.name, screenId: binding.id, screenName, browser, native};
+            const screen = {classId: room.id, className: room.name, screenId: binding.id, screenName, browser, native,
+                nativeScreenLoginAt: currentNativeLogin(binding)};
             screens.push(screen);
             appendScreenDiagnostics(diagnostics, screen, binding.runtimeStatus);
         }
@@ -246,7 +250,7 @@ export async function getCurrentSchoolManagementOverview({managerAccountId, scho
         const {grades, administrativeClasses, screens} = result.summary;
         const tasks = await overviewTasks(client, result, {staffActions, staffReview, teacherAccountActions, managementAccountActions,
             courseGroupActions, screenDuty, structureActions, teacherAccessActions});
-        if (screenDuty) for (const screen of result.screens.filter(row => row.browser.state === "NOT_APPLICABLE")) {
+        if (screenDuty) for (const screen of result.screens.filter(row => !row.nativeScreenLoginAt && row.browser.state === "NOT_APPLICABLE")) {
             const {classId, className, screenId, screenName} = screen;
             tasks.push(diagnostic("SCREEN", "WARNING", "SCREEN_WEB_ACCOUNT_REQUIRED",
                 `${className} · ${screenName}：网页账号待配置`,

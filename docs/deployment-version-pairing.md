@@ -6,7 +6,7 @@
 
 ## 配套变更的规则
 
-两个仓库均声明 `schemaVersion: 1`、各自 `component` 和相同的 `compatibilityEpoch`（当前为 `1`）。
+两个仓库均声明 `schemaVersion: 1`、各自 `component` 和相同的 `compatibilityEpoch`（27H1P Distortion!! 配套版本为 `2`，此前为 `1`）。
 
 - 普通兼容修改保持 epoch 不变。
 - 前后端必须一起切换的不兼容变更，两边同时提升 epoch。任何一边先推送都会因 epoch 不匹配停止升级，当前应用继续运行；第二边到齐后重新触发即可。

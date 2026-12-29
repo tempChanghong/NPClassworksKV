@@ -1,7 +1,10 @@
+import {createHash} from "node:crypto";
 import {withCorrection, withoutCorrection} from "../domain/homeworkInstructions.js";
 import {publicationWeekWindow} from "../domain/publicationWeek.js";
+import {parseStudentDetails, studentIndexPage} from "./studentFeedPage.js";
 import {withoutPreparation} from "../domain/homeworkPreparation.js";
 import {queryActionRequiredPage} from "./publicationActionQuery.js";
+import {teacherHistoryPage, teacherBoardDate} from "./teacherPublicationQuery.js";
 import {lockClassroomScreenWrite} from "./screenWriteAuthorization.js";
 import {prisma} from "../utils/prisma.js";
 import {Prisma} from "../generated/prisma/client.ts";
@@ -218,8 +221,38 @@ async function getPublicationOrThrow(id, client = prisma) {
         where: {id},
         include: publicationInclude,
     });
-    if (!publication) throw publicationError("发布内容不存在", "PUBLICATION_NOT_FOUND", 404);
+    if (!publication || (publication.type === "ASSIGNMENT" && !publication.targets.length)) {
+        throw publicationError("发布内容不存在", "PUBLICATION_NOT_FOUND", 404);
+    }
     return publication;
+}
+
+// A revision taken before a per-class removal must never reattach that class.
+// It may already have an independent restored copy.
+async function guardTrashTargets(tx, existing, normalized, expectedRevision) {
+    if (normalized.type !== PUBLICATION_TYPES.ASSIGNMENT) return;
+    if (existing.revision !== expectedRevision) {
+        throw publicationError("作业已变化，请刷新后核对", "PUBLICATION_REVISION_CONFLICT", 409,
+            {revision: existing.revision, updatedAt: existing.updatedAt});
+    }
+    // Lock both sides of date/target changes in the same order across writers.
+    const boards = new Map();
+    for (const {status, boardDate, targetWorkspaceIds} of [
+        currentPublicationInput(existing, existing.targets.map(t => t.workspaceId)), normalized,
+    ]) {
+        if (status !== PUBLICATION_STATUSES.PUBLISHED || !boardDate) continue;
+        const key = boardDate.toISOString();
+        boards.set(key, new Set([...(boards.get(key) || []), ...targetWorkspaceIds]));
+    }
+    for (const key of [...boards.keys()].sort()) {
+        await lockAssignmentDestinations(tx, new Date(key), boards.get(key));
+    }
+    const added = normalized.targetWorkspaceIds.filter(id => !existing.targets.some(t => t.workspaceId === id));
+    if (added.length && await tx.homeworkTrash.findFirst({
+        where: {publicationId: existing.id, workspaceId: {in: added}}, select: {id: true},
+    })) {
+        throw publicationError("请从回收站恢复已移除的班级，或单独发布新作业", "HOMEWORK_TRASH_HISTORY", 409);
+    }
 }
 
 async function assertNoDuplicateAssignment({normalized, input, excludePublicationId = null, client = prisma}) {
@@ -374,12 +407,15 @@ export async function getPublication({accountId, publicationId}) {
     return publication;
 }
 
-export async function listPublications({accountId, workspaceId, status, type, limit = 50, skip = 0}) {
+export async function listPublications({accountId, workspaceId, status, type, limit = 50, skip = 0,
+    teacherView = null, now = new Date()}) {
     const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
     const safeSkip = Math.max(Number(skip) || 0, 0);
-    const where = {};
+    const where = {targets: {some: {}}};
 
-    if (workspaceId) {
+    // A history workspace filter must narrow the same global collection as the
+    // other filters, never switch to the single-workspace access model.
+    if (workspaceId && !teacherView) {
         const [workspace] = await loadPublicationWorkspaces([workspaceId]);
         if (!workspace) throw publicationError("教学空间不存在", "WORKSPACE_NOT_FOUND", 404);
         await assertCanReadWorkspace(accountId, workspace);
@@ -421,6 +457,12 @@ export async function listPublications({accountId, workspaceId, status, type, li
             getReadableWorkspaceIds(accountId, readableWorkspaceIds),
             getWritableWorkspaceIds(accountId, candidateWorkspaces),
         ]);
+        if (teacherView) {
+            return teacherHistoryPage(prisma, {
+                accountId, permittedReadableIds, permittedWritableIds, type, status, workspaceId, now,
+                limit: safeLimit, skip: safeSkip, filters: teacherView,
+            });
+        }
         where.OR = [
             {authorAccountId: accountId},
             ...(permittedWritableIds.length
@@ -477,6 +519,7 @@ async function getActionCenterScope(accountId) {
 
 export async function listActionRequiredPublications({
     accountId,
+    teacherView = null,
     schoolId,
     workspaceId,
     subjectId,
@@ -487,10 +530,12 @@ export async function listActionRequiredPublications({
 }) {
     const safeLimit = Math.min(Math.max(Math.trunc(Number(limit)) || 20, 1), 100);
     const safeSkip = Math.min(Math.max(Math.trunc(Number(skip)) || 0, 0), 2147483647);
+    const boardDate = teacherBoardDate(teacherView?.boardDate);
+    const view = teacherView ? {view: "teacher", boardDate} : {};
     const actionScope = await getActionCenterScope(accountId);
     if (!actionScope.candidateWorkspaceIds.length) {
         return {
-            items: [],
+            ...view, items: [],
             total: 0,
             limit: safeLimit,
             skip: safeSkip,
@@ -501,7 +546,7 @@ export async function listActionRequiredPublications({
 
     return prisma.$transaction(async tx => {
         const {ids, filteredTotal, ...summary} = await queryActionRequiredPage(tx, {
-            scope: actionScope, schoolId, workspaceId, subjectId, reason, limit: safeLimit, skip: safeSkip, now,
+            scope: actionScope, schoolId, workspaceId, subjectId, reason, boardDate, limit: safeLimit, skip: safeSkip, now,
         });
         const publications = ids.length ? await tx.publication.findMany({
             where: {id: {in: ids}},
@@ -517,7 +562,7 @@ export async function listActionRequiredPublications({
         }) : [];
         const byId = new Map(publications.map(publication => [publication.id, publication]));
         return {
-            items: ids.map(id => classifyActionRequiredPublication(byId.get(id), {now})),
+            ...view, items: ids.map(id => classifyActionRequiredPublication(byId.get(id), {now})),
             total: filteredTotal, limit: safeLimit, skip: safeSkip, summary, generatedAt: now,
         };
     }, {isolationLevel: "RepeatableRead", maxWait: 10000, timeout: 15000});
@@ -548,7 +593,22 @@ export function listPublishedFeed({workspaceIds, ...filters}) {
 }
 
 export function listScreenPublishedFeed({screenBinding, ...filters}) {
-    return readPublishedFeed(filters, () => resolveClassroomScreenWorkspaceIds(screenBinding));
+    if (filters.afterId === undefined)
+        return readPublishedFeed(filters, () => resolveClassroomScreenWorkspaceIds(screenBinding));
+    return prisma.$transaction(async tx => {
+        // A screen can be reassigned between authentication and reading the page.
+        const binding = await tx.classroomScreenBinding.findUnique({
+            where: {id: screenBinding.id},
+            include: {administrativeClass: {include: {term: true, subjectRules: true}}},
+        });
+        if (!binding?.isActive || binding.tokenHash !== screenBinding.tokenHash ||
+            binding.credentialVersion !== screenBinding.credentialVersion ||
+            binding.administrativeClassId !== screenBinding.administrativeClassId)
+            throw publicationError("大屏绑定已变化", "SCREEN_TOKEN_INVALID", 401);
+        if (!binding.administrativeClass.isActive || binding.administrativeClass.term.status !== "ACTIVE")
+            throw publicationError("大屏绑定的班级或学期已停用", "SCREEN_BINDING_INACTIVE", 409);
+        return readPublishedFeed(filters, () => resolveClassroomScreenWorkspaceIds(binding, tx), tx);
+    }, {isolationLevel: "RepeatableRead"});
 }
 
 async function resolvePublicFeedTargets(workspaceIds) {
@@ -577,7 +637,7 @@ async function resolvePublicFeedTargets(workspaceIds) {
 }
 
 async function readPublishedFeed({boardDate, weekStart, weekView, includePreparations = false, limit = 50, skip = 0,
-    afterId, now = new Date()}, resolveTargets) {
+    afterId, studentIndex = false, detailIds, now = new Date()}, resolveTargets, client = prisma) {
     const week = publicationWeekWindow(weekStart, weekView);
     const cursorPage = afterId !== undefined;
     if (cursorPage && (week || typeof afterId !== "string" || afterId.length > 191)) {
@@ -600,19 +660,33 @@ async function readPublishedFeed({boardDate, weekStart, weekView, includePrepara
         OR: visibleForBoardDate,
         targets: {some: {workspaceId: {in: targetIds}}},
     };
+    if (detailIds !== undefined) {
+        const ids = parseStudentDetails(detailIds);
+        if (!ids || week || studentIndex || cursorPage || includePreparations) {
+            throw publicationError("无效的作业详情参数", "INVALID_FEED_DETAILS", 400);
+        }
+        const items = await client.publication.findMany({
+            where: {...where, id: {in: ids}}, include: publicFeedInclude,
+        });
+        return {items, boardDate: selectedBoardDate.toISOString().slice(0, 10), generatedAt: now};
+    }
     const includesPreparations = includePreparations === true && !week;
     if (includesPreparations) visibleForBoardDate.push({type: PUBLICATION_TYPES.ASSIGNMENT,
         contentJson: {path: ["preparation", "date"], gte: selectedBoardDate.toISOString().slice(0, 10)}});
+    const query = {
+        where: {...where, ...(cursorPage && afterId ? {id: {gt: afterId}} : {})},
+        orderBy: cursorPage ? [{id: "asc"}] : [{publishAt: "desc"}, {updatedAt: "desc"}, {id: "asc"}],
+        take: safeLimit + (cursorPage ? 1 : 0),
+        skip: cursorPage ? 0 : safeSkip,
+    };
+    const count = client.publication.count({where});
+    const fullPage = () => client.publication.findMany({...query, include: publicFeedInclude});
     const [rows, total, nextScheduled, nextExpiry] = await Promise.all([
-        prisma.publication.findMany({
-            where: {...where, ...(cursorPage && afterId ? {id: {gt: afterId}} : {})},
-            orderBy: cursorPage ? [{id: "asc"}] : [{publishAt: "desc"}, {updatedAt: "desc"}, {id: "asc"}],
-            take: safeLimit + (cursorPage ? 1 : 0),
-            skip: cursorPage ? 0 : safeSkip,
-            include: publicFeedInclude,
-        }),
-        prisma.publication.count({where}),
-        prisma.publication.findFirst({
+        studentIndex && cursorPage
+            ? count.then(size => size > 24 ? studentIndexPage(client.publication, query) : fullPage())
+            : fullPage(),
+        count,
+        client.publication.findFirst({
             where: {
                 status: PUBLICATION_STATUSES.PUBLISHED,
                 publishAt: {gt: now},
@@ -622,7 +696,7 @@ async function readPublishedFeed({boardDate, weekStart, weekView, includePrepara
             orderBy: {publishAt: "asc"},
             select: {publishAt: true},
         }),
-        prisma.publication.findFirst({
+        client.publication.findFirst({
             where: {
                 status: PUBLICATION_STATUSES.PUBLISHED,
                 type: PUBLICATION_TYPES.NOTICE,
@@ -635,8 +709,21 @@ async function readPublishedFeed({boardDate, weekStart, weekView, includePrepara
         }),
     ]);
     const items = cursorPage ? rows.slice(0, safeLimit) : rows;
+    // Hash the whole visible set, not just this page. Single-page boards avoid another query.
+    let pageVersion;
+    if (cursorPage && client !== prisma && (afterId || rows.length > safeLimit)) {
+        const versions = await client.publication.findMany({
+            where, orderBy: {id: "asc"},
+            select: {id: true, revision: true, updatedAt: true, isCertified: true,
+                targets: {select: {workspaceId: true}, orderBy: {workspaceId: "asc"}}},
+        });
+        pageVersion = createHash("sha256").update(JSON.stringify([
+            selectedBoardDate, includesPreparations, [...targetIds].sort(), versions,
+        ])).digest("hex");
+    }
     return {
         items,
+        ...(pageVersion ? {pageVersion} : {}),
         ...(cursorPage ? {nextAfterId: rows.length > safeLimit ? items.at(-1).id : null} : {}),
         ...(includesPreparations ? {includesPreparations: true} : {}),
         total,
@@ -732,6 +819,9 @@ export async function certifyPublication({accountId, publicationId, expectedRevi
 
     const certifiedAt = new Date();
     const publication = await prisma.$transaction(async (tx) => {
+        if (existing.type === PUBLICATION_TYPES.ASSIGNMENT && existing.boardDate) {
+            await lockAssignmentDestinations(tx, existing.boardDate, existing.targets.map(t => t.workspaceId));
+        }
         const result = await tx.publication.updateMany({
             where: {id: publicationId, revision: expectedRevision, isCertified: false},
             data: {isCertified: true, certifiedByAccountId: accountId, certifiedAt},
@@ -796,6 +886,7 @@ export async function restorePublicationRevision({
 
     const publication = await prisma.$transaction(async (tx) => {
         await lockReviewedCourseGroups(tx, workspaces, existing.targets.map(row => row.workspace));
+        await guardTrashTargets(tx, existing, normalized, expectedRevision);
         const certification = await accountCertification(accountId, normalized, workspaces, tx);
         const result = await tx.publication.updateMany({
             where: {id: publicationId, revision: expectedRevision},
@@ -1307,7 +1398,7 @@ async function applyScreenPublicationUpdate(tx, {screenBinding, publicationId, e
     const normalized = validation.normalized;
     await assertSubjectMatchesTargets(normalized.subjectId, workspaces, tx);
     await lockReviewedCourseGroups(tx, workspaces, existing.targets.map(row => row.workspace));
-    await lockAssignmentDestinations(tx, normalized.boardDate, normalized.targetWorkspaceIds);
+    await guardTrashTargets(tx, existing, normalized, expectedRevision);
     await assertNoDuplicateAssignment({normalized, input, excludePublicationId: publicationId, client: tx});
 
     const existingTargetIds = existing.targets.map((target) => target.workspaceId);
@@ -1525,6 +1616,7 @@ export async function restoreScreenPublicationRevision({
     const publication = await prisma.$transaction(async (tx) => {
         await lockClassroomScreenWrite(tx, screenBinding);
         await lockReviewedCourseGroups(tx, workspaces, existing.targets.map(row => row.workspace));
+        await guardTrashTargets(tx, existing, normalized, expectedRevision);
         const result = await tx.publication.updateMany({
             where: {id: publicationId, revision: expectedRevision},
             data: {
@@ -1612,10 +1704,11 @@ export async function updatePublication({accountId, publicationId, expectedRevis
     normalized.contentJson = withCorrection(normalized.contentJson, input?.correctionReason,
         existing.type === PUBLICATION_TYPES.ASSIGNMENT && existing.status === PUBLICATION_STATUSES.PUBLISHED);
     await assertSubjectMatchesTargets(normalized.subjectId, workspaces);
-    await assertNoDuplicateAssignment({normalized, input, excludePublicationId: publicationId});
 
     const publication = await prisma.$transaction(async (tx) => {
         await lockReviewedCourseGroups(tx, workspaces, existing.targets.map(row => row.workspace));
+        await guardTrashTargets(tx, existing, normalized, expectedRevision);
+        await assertNoDuplicateAssignment({normalized, input, excludePublicationId: publicationId, client: tx});
         const certification = await accountCertification(accountId, normalized, workspaces, tx);
         const updateResult = await tx.publication.updateMany({
             where: {id: publicationId, revision: expectedRevision},
@@ -1698,6 +1791,7 @@ export async function withdrawPublication({accountId, publicationId, expectedRev
     };
     const publication = await prisma.$transaction(async (tx) => {
         await lockReviewedCourseGroups(tx, [], workspaces);
+        await guardTrashTargets(tx, existing, normalized, expectedRevision);
         const certification = await accountCertification(accountId, normalized, workspaces, tx);
         const updateResult = await tx.publication.updateMany({
             where: {id: publicationId, revision: expectedRevision},
@@ -1763,4 +1857,7 @@ export async function clonePublication({accountId, publicationId, input = {}}) {
     });
 }
 
-export {publicationInclude};
+export {
+    currentPublicationInput, emitPublicationEvent, lockAssignmentDestinations, lockReviewedCourseGroups,
+    lockScreenPublicationScope, publicationInclude, revisionData, toPublicationData, toSnapshot,
+};

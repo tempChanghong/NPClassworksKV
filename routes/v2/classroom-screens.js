@@ -1,3 +1,5 @@
+import {mountHomeworkTrash} from "./homework-trash.js";
+import {screenTrashAllowed, trashEnabled} from "../../services/homeworkTrash.js";
 import {Router} from "express";
 import {listHomeworkCorrections} from "../../services/homeworkCorrectionService.js";
 import {rosterRevision} from "../../services/classroomToolsService.js";
@@ -6,6 +8,7 @@ import errors from "../../utils/errors.js";
 import {
     authenticateClassroomScreen,
     loginClassroomScreen,
+    verifyRetiredBrowser,
     listClassroomScreenTargets,
     resolveClassroomScreenWorkspaces,
     verifyClassroomScreenPin,
@@ -34,6 +37,8 @@ import {
 } from "../../services/classroomScreenDutyService.js";
 import {createAuditMiddleware} from "../../services/auditLogService.js";
 
+import {browserScreenClosed, browserScreenRequest} from "../../services/browserScreenRetirement.js";
+
 const router = Router();
 const screenLoginLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -58,6 +63,14 @@ function parseExpectedRevision(req) {
     return match ? Number(match[1]) : null;
 }
 
+// Local draft recovery issues no session and never changes a device binding.
+router.post("/recover-local", screenLoginLimiter, errors.catchAsync(async (req, res) => {
+    if (!browserScreenRequest(req.headers)) return res.sendStatus(403);
+    const result = await verifyRetiredBrowser(req.body || {});
+    res.set("Cache-Control", "no-store").json(errors.createSuccessResponse(result));
+}));
+
+router.use(browserScreenClosed);
 router.post("/login", screenLoginLimiter, errors.catchAsync(async (req, res) => {
     const result = await loginClassroomScreen({
         schoolCode: req.body?.schoolCode,
@@ -79,6 +92,8 @@ router.use(createAuditMiddleware({
         screenBindingId: res.locals.classroomScreen?.id,
     }),
 }));
+
+mountHomeworkTrash(router, parseExpectedRevision, true);
 
 router.post("/heartbeat", errors.catchAsync(async (req, res) => {
     const result = await reportClassroomScreenHeartbeat({
@@ -107,10 +122,13 @@ router.get("/session", errors.catchAsync(async (req, res) => {
     const result = await listClassroomScreenTargets(res.locals.classroomScreen);
     return res.json(errors.createSuccessResponse({
         ...result, publicationReceiptLookup: true, publicationTerminalRejection: true, publicationEditReceiptLookup: true,
+        ...(trashEnabled() ? {publicationTrash: true, publicationTrashPages: true,
+            trashWorkspaceIds: result.workspaces.filter(w => screenTrashAllowed(res.locals.classroomScreen, w)).map(w => w.id)} : {}),
     }));
 }));
 
 router.get("/feed", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "no-store");
     const result = await listScreenPublishedFeed({
         screenBinding: res.locals.classroomScreen,
         boardDate: req.query.boardDate,
@@ -121,7 +139,7 @@ router.get("/feed", errors.catchAsync(async (req, res) => {
         limit: req.query.limit,
         skip: req.query.skip,
     });
-    return res.json(errors.createSuccessResponse(result));
+    return res.json(errors.createSuccessResponse({...result, banjianNoticeDelivery: true}));
 }));
 
 router.get("/feed/:id/corrections", errors.catchAsync(async (req, res) => {
@@ -129,6 +147,15 @@ router.get("/feed/:id/corrections", errors.catchAsync(async (req, res) => {
     res.set("Cache-Control", "no-store");
     return res.json(errors.createSuccessResponse(await listHomeworkCorrections({publicationId: req.params.id,
         workspaceIds: workspaces.map(w => w.id), date: req.query.date, beforeRevision: req.query.beforeRevision})));
+}));
+
+router.post("/notification-deliveries/banjian", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const rows = await acknowledgeScreenNotifications({
+        screenBinding: res.locals.classroomScreen, items: req.body?.items, banjian: true,
+    });
+    return res.json(errors.createSuccessResponse({items: rows.map(({publicationId, revision, displayedAt}) =>
+        ({publicationId, revision, displayed: Boolean(displayedAt)}))}));
 }));
 
 router.post("/notification-deliveries", errors.catchAsync(async (req, res) => {

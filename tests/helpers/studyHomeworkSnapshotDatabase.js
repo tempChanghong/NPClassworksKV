@@ -1,3 +1,4 @@
+import {trashHomework, restoreHomework} from '../../services/homeworkTrash.js';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -52,9 +53,9 @@ export async function verifyStudyHomeworkSnapshotDatabase(t, {fixture, request, 
     const version = configuration.data.version;
     const contextFor = session => ({identity: configuration.data.identity, runId: session.body.runId,
       sessionId: session.sessionId, statusEpoch: session.statusEpoch});
-    async function applied(context, sequence, active = false) {
+    async function applied(context, sequence, active = false, day = date) {
       const phase = active ? {phase: 'Active', reason: 'WINDOW_ACTIVE', clockReady: true,
-        schoolNow: `${date}T19:30:00.000`, window: {start: `${date}T19:15:00.000`, end: `${date}T21:30:00.000`}}
+        schoolNow: `${day}T19:30:00.000`, window: {start: `${day}T19:15:00.000`, end: `${day}T21:30:00.000`}}
         : {phase: 'Blocked', reason: 'SCHOOL_CLOCK_UNAVAILABLE', clockReady: false, schoolNow: null, window: null};
       const body = req({context, sequence, status: {version, policyState: 'APPLIED', presentationState: 'NOT_INTEGRATED',
         captureState: 'NOT_INTEGRATED', ...phase}});
@@ -78,12 +79,16 @@ export async function verifyStudyHomeworkSnapshotDatabase(t, {fixture, request, 
     assert.equal(first.status, 200, first.error?.code);
     assert.ok(first.data.count > 100);
     const chunks = [Buffer.from(first.data.data, 'base64')];
-    for (let index = 1; index < first.data.count; index++) {
-      if (index % 20 === 0) await applied(context, index + 1);
-      const next = await read(nextReplica, index, first.data.snapshotId);
-      assert.equal(next.status, 200, next.error?.code);
-      assert.equal(next.data.snapshotId, first.data.snapshotId);
-      chunks.push(Buffer.from(next.data.data, 'base64'));
+    for (let start = 1; start < first.data.count; start += 3) {
+      if (start % 18 === 1) await applied(context, start + 1);
+      const batch = await Promise.all(Array.from({length: Math.min(3, first.data.count - start)}, (_, offset) =>
+        read(offset === 1 ? firstReplica : nextReplica, start + offset, first.data.snapshotId)));
+      for (const [offset, next] of batch.entries()) {
+        assert.equal(next.status, 200, next.error?.code);
+        assert.equal(next.data.index, start + offset);
+        assert.equal(next.data.snapshotId, first.data.snapshotId);
+        chunks.push(Buffer.from(next.data.data, 'base64'));
+      }
     }
     const bytes = Buffer.concat(chunks);
     assert.equal(hash(bytes), first.data.snapshotId);
@@ -100,6 +105,11 @@ export async function verifyStudyHomeworkSnapshotDatabase(t, {fixture, request, 
     assert.equal((await read(firstReplica, 1, first.data.snapshotId)).status, 200);
     assert.equal((await read(firstReplica, 1, scheduled.data.snapshotId, context, false)).status, 200);
     assert.equal(count.full, 2, 'each purpose has its own bounded snapshot');
+
+    const nextDay = new Date(Date.parse(date) + 86400000).toISOString().slice(0, 10);
+    await applied(context, 201, true, nextDay);
+    assert.equal((await read(firstReplica, 1, scheduled.data.snapshotId, context, false)).error.code, 'STUDY_NOT_APPLIED');
+    await applied(context, 202, true);
 
     await prisma.subject.update({where: {id: subject.id}, data: {name: '新科目名'}});
     assert.equal((await read(nextReplica, 1, first.data.snapshotId)).error.code, 'HOMEWORK_CHANGED');
@@ -124,6 +134,45 @@ export async function verifyStudyHomeworkSnapshotDatabase(t, {fixture, request, 
     await prisma.$executeRaw`UPDATE "NpepStudyHomeworkSnapshot" SET "expiresAt"=clock_timestamp() - interval '1 second'
       WHERE "deviceId"=${device.deviceId}::uuid`;
     assert.equal((await read(nextReplica, 1, restored.data.snapshotId)).error.code, 'HOMEWORK_CHANGED');
+
+    await t.test('a trash and restore between batches each invalidate pending chunks', async () => {
+      const previous = process.env.HOMEWORK_TRASH_ENABLED;
+      const other = await prisma.subject.create({data: {schoolId: f.school.id, code: 'EXTRA', name: '数学'}});
+      await prisma.workspace.update({where: {id: f.workspace.id}, data: {
+        subjectRules: {create: {subjectId: other.id, deliveryMode: 'ADMIN_CLASS'}},
+      }});
+      const scope = {accountId: f.account.id, workspaceId: f.workspace.id};
+      try {
+        process.env.HOMEWORK_TRASH_ENABLED = 'true';
+        const row = await prisma.publication.create({data: {
+          type: 'ASSIGNMENT', status: 'PUBLISHED', title: '校对', content: '第八题', subjectId: other.id,
+          authorAccountId: f.account.id, boardDate: new Date(date), publishAt: new Date(Date.now() - 1000),
+          targets: {create: {workspaceId: f.workspace.id}},
+        }});
+        await applied(context, 203);
+        const before = await read(firstReplica);
+        const trash = await trashHomework({...scope, subjectId: other.id, boardDate: date, publicationId: row.id,
+          expectedRevision: row.revision, clientRequestId: randomUUID()});
+        const stale = async snapshot => {
+          const replies = await Promise.all([1, 2, 3].map(index => read(nextReplica, index, snapshot)));
+          for (const reply of replies) assert.equal(reply.error?.code, 'HOMEWORK_CHANGED');
+        };
+        await stale(before.data.snapshotId);
+        const removed = await read(firstReplica);
+        assert.equal(removed.data.snapshotId, restored.data.snapshotId, 'only the original large assignment remains');
+        await restoreHomework({...scope, trashId: trash.trashId, expectedRevision: trash.deletedRevision, clientRequestId: randomUUID()});
+        await stale(removed.data.snapshotId);
+        const refreshed = await read(nextReplica);
+        assert.notEqual(refreshed.data.snapshotId, before.data.snapshotId);
+        assert.notEqual(refreshed.data.snapshotId, removed.data.snapshotId);
+      } finally {
+        if (previous === undefined) delete process.env.HOMEWORK_TRASH_ENABLED;
+        else process.env.HOMEWORK_TRASH_ENABLED = previous;
+        await prisma.homeworkTrashReceipt.deleteMany({where: {workspaceId: f.workspace.id}});
+        await prisma.homeworkTrash.deleteMany({where: {schoolId: f.school.id}});
+        await prisma.publication.deleteMany({where: {subjectId: other.id}});
+      }
+    });
 
     const laterSession = await open(device, firstSession.statusEpoch), laterContext = contextFor(laterSession);
     await applied(laterContext, 1);
