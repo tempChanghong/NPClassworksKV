@@ -48,6 +48,8 @@ try {
         "tests/notificationDeliveryDatabase.integration.test.js",
         "tests/scheduledNoticePublisherDatabase.integration.test.js",
         "tests/publicationActionDatabase.integration.test.js",
+        "tests/teacherHistoryDatabase.integration.test.js",
+        "tests/studentFeedDatabase.integration.test.js",
         "tests/publicationWeekDatabase.integration.test.js",
         "tests/schoolManagementOverview.integration.test.js",
         "tests/currentTeachingAssignments.integration.test.js",

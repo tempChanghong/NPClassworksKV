@@ -60,6 +60,8 @@ router.get("/feed", errors.catchAsync(async (req, res) => {
         workspaceIds: parseWorkspaceIds(req.query),
         boardDate: req.query.boardDate,
         includePreparations: req.query.includePreparations === "true",
+        studentIndex: req.query.studentView === "summary",
+        detailIds: req.query.detailIds,
         weekStart: req.query.weekStart,
         weekView: req.query.weekView,
         afterId: req.query.afterId,
@@ -98,6 +100,7 @@ router.get("/", errors.catchAsync(async (req, res, next) => {
     }
     const result = await listPublications({
         accountId: res.locals.account.id,
+        teacherView: req.query.view === "teacher" ? req.query : null,
         workspaceId: typeof req.query.workspaceId === "string" ? req.query.workspaceId : undefined,
         status,
         type,
@@ -121,6 +124,7 @@ router.get("/action-required", errors.catchAsync(async (req, res, next) => {
     }
     const result = await listActionRequiredPublications({
         accountId: res.locals.account.id,
+        teacherView: req.query.view === "teacher" ? req.query : null,
         schoolId: typeof req.query.schoolId === "string" ? req.query.schoolId : undefined,
         workspaceId: typeof req.query.workspaceId === "string" ? req.query.workspaceId : undefined,
         subjectId: typeof req.query.subjectId === "string" ? req.query.subjectId : undefined,

@@ -34,6 +34,7 @@ test("action center paginates real PostgreSQL without loading off-page snapshots
     await prisma.publication.createMany({data: ids.map((id, i) => ({
         id, type: "ASSIGNMENT", subjectId: subjects[i % 2].id, content: "测试正文".repeat(1000), title: String(i),
         status: i % 17 === 0 ? "DRAFT" : "PUBLISHED", isCertified: i % 19 === 0,
+        boardDate: new Date(i % 2 ? "2099-06-06" : "2099-06-05"),
         publishAt: new Date(now.getTime() + (i % 23 === 0 ? 86400000 : -86400000)),
         revision: 2, latestActorType: i % 3 === 0 ? "CLASSROOM_SCREEN" : "ACCOUNT",
         priority: ["URGENT", "IMPORTANT", "NORMAL"][i % 3],
@@ -59,6 +60,14 @@ test("action center paginates real PostgreSQL without loading off-page snapshots
             .map(x => classifyActionRequiredPublication(x, {now})).sort(compareActionRequiredItems);
         return {all, filtered: reason ? all.filter(x => x.reason === reason) : all};
     }
+    const today = expected().all.filter(item => item.publication.boardDate.toISOString().startsWith("2099-06-06"));
+    const daily = await list({accountId: accounts[0].id, teacherView: {boardDate: "2099-06-06"},
+        reason: "CREATED_BY_SCREEN", now, limit: 20});
+    assert.equal(daily.view, "teacher");
+    assert.equal(daily.summary.total, today.length);
+    const todayByScreen = today.filter(item => item.reason === "CREATED_BY_SCREEN");
+    assert.equal(daily.total, todayByScreen.length);
+    assert.deepEqual(daily.items.map(item => item.id), todayByScreen.slice(0, 20).map(item => item.id));
     const original = prisma.publication.findMany;
     const materialized = [];
     prisma.publication.findMany = async function (...args) {

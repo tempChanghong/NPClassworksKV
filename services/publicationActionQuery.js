@@ -2,7 +2,7 @@ import {Prisma} from "../generated/prisma/client.ts";
 
 // Only IDs and aggregate counts cross the DB boundary. Body/snapshot hydration
 // happens for the requested page in the same repeatable-read transaction.
-export async function queryActionRequiredPage(tx, {scope, schoolId, workspaceId, subjectId, reason, limit, skip, now}) {
+export async function queryActionRequiredPage(tx, {scope, schoolId, workspaceId, subjectId, reason, boardDate, limit, skip, now}) {
     const inIds = (column, ids) => ids.length ? Prisma.sql`${column} IN (${Prisma.join(ids)})` : Prisma.sql`FALSE`;
     const assignments = JSON.stringify(scope.teachingAssignments || []);
     const full = inIds(Prisma.sql`t."workspaceId"`, scope.fullWorkspaceIds || []);
@@ -22,6 +22,7 @@ export async function queryActionRequiredPage(tx, {scope, schoolId, workspaceId,
                 CASE p."priority" WHEN 'URGENT' THEN 0 WHEN 'IMPORTANT' THEN 1 WHEN 'NORMAL' THEN 2 ELSE 3 END AS priority
             FROM "Publication" p
             WHERE p."status" = 'PUBLISHED' AND p."isCertified" = FALSE AND p."publishAt" <= ${now}
+                ${boardDate ? Prisma.sql`AND p."boardDate" = ${boardDate}::date` : Prisma.empty}
                 ${subjectId ? Prisma.sql`AND p."subjectId" = ${subjectId}` : Prisma.empty}
                 AND EXISTS (
                     SELECT 1 FROM "PublicationTarget" t

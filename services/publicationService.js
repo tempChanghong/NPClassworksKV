@@ -1,7 +1,9 @@
 import {withCorrection, withoutCorrection} from "../domain/homeworkInstructions.js";
 import {publicationWeekWindow} from "../domain/publicationWeek.js";
+import {parseStudentDetails, studentIndexPage} from "./studentFeedPage.js";
 import {withoutPreparation} from "../domain/homeworkPreparation.js";
 import {queryActionRequiredPage} from "./publicationActionQuery.js";
+import {teacherHistoryPage, teacherBoardDate} from "./teacherPublicationQuery.js";
 import {lockClassroomScreenWrite} from "./screenWriteAuthorization.js";
 import {prisma} from "../utils/prisma.js";
 import {Prisma} from "../generated/prisma/client.ts";
@@ -404,12 +406,15 @@ export async function getPublication({accountId, publicationId}) {
     return publication;
 }
 
-export async function listPublications({accountId, workspaceId, status, type, limit = 50, skip = 0}) {
+export async function listPublications({accountId, workspaceId, status, type, limit = 50, skip = 0,
+    teacherView = null, now = new Date()}) {
     const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
     const safeSkip = Math.max(Number(skip) || 0, 0);
     const where = {targets: {some: {}}};
 
-    if (workspaceId) {
+    // A history workspace filter must narrow the same global collection as the
+    // other filters, never switch to the single-workspace access model.
+    if (workspaceId && !teacherView) {
         const [workspace] = await loadPublicationWorkspaces([workspaceId]);
         if (!workspace) throw publicationError("教学空间不存在", "WORKSPACE_NOT_FOUND", 404);
         await assertCanReadWorkspace(accountId, workspace);
@@ -451,6 +456,12 @@ export async function listPublications({accountId, workspaceId, status, type, li
             getReadableWorkspaceIds(accountId, readableWorkspaceIds),
             getWritableWorkspaceIds(accountId, candidateWorkspaces),
         ]);
+        if (teacherView) {
+            return teacherHistoryPage(prisma, {
+                accountId, permittedReadableIds, permittedWritableIds, type, status, workspaceId, now,
+                limit: safeLimit, skip: safeSkip, filters: teacherView,
+            });
+        }
         where.OR = [
             {authorAccountId: accountId},
             ...(permittedWritableIds.length
@@ -507,6 +518,7 @@ async function getActionCenterScope(accountId) {
 
 export async function listActionRequiredPublications({
     accountId,
+    teacherView = null,
     schoolId,
     workspaceId,
     subjectId,
@@ -517,10 +529,12 @@ export async function listActionRequiredPublications({
 }) {
     const safeLimit = Math.min(Math.max(Math.trunc(Number(limit)) || 20, 1), 100);
     const safeSkip = Math.min(Math.max(Math.trunc(Number(skip)) || 0, 0), 2147483647);
+    const boardDate = teacherBoardDate(teacherView?.boardDate);
+    const view = teacherView ? {view: "teacher", boardDate} : {};
     const actionScope = await getActionCenterScope(accountId);
     if (!actionScope.candidateWorkspaceIds.length) {
         return {
-            items: [],
+            ...view, items: [],
             total: 0,
             limit: safeLimit,
             skip: safeSkip,
@@ -531,7 +545,7 @@ export async function listActionRequiredPublications({
 
     return prisma.$transaction(async tx => {
         const {ids, filteredTotal, ...summary} = await queryActionRequiredPage(tx, {
-            scope: actionScope, schoolId, workspaceId, subjectId, reason, limit: safeLimit, skip: safeSkip, now,
+            scope: actionScope, schoolId, workspaceId, subjectId, reason, boardDate, limit: safeLimit, skip: safeSkip, now,
         });
         const publications = ids.length ? await tx.publication.findMany({
             where: {id: {in: ids}},
@@ -547,7 +561,7 @@ export async function listActionRequiredPublications({
         }) : [];
         const byId = new Map(publications.map(publication => [publication.id, publication]));
         return {
-            items: ids.map(id => classifyActionRequiredPublication(byId.get(id), {now})),
+            ...view, items: ids.map(id => classifyActionRequiredPublication(byId.get(id), {now})),
             total: filteredTotal, limit: safeLimit, skip: safeSkip, summary, generatedAt: now,
         };
     }, {isolationLevel: "RepeatableRead", maxWait: 10000, timeout: 15000});
@@ -607,7 +621,7 @@ async function resolvePublicFeedTargets(workspaceIds) {
 }
 
 async function readPublishedFeed({boardDate, weekStart, weekView, includePreparations = false, limit = 50, skip = 0,
-    afterId, now = new Date()}, resolveTargets) {
+    afterId, studentIndex = false, detailIds, now = new Date()}, resolveTargets) {
     const week = publicationWeekWindow(weekStart, weekView);
     const cursorPage = afterId !== undefined;
     if (cursorPage && (week || typeof afterId !== "string" || afterId.length > 191)) {
@@ -630,18 +644,32 @@ async function readPublishedFeed({boardDate, weekStart, weekView, includePrepara
         OR: visibleForBoardDate,
         targets: {some: {workspaceId: {in: targetIds}}},
     };
+    if (detailIds !== undefined) {
+        const ids = parseStudentDetails(detailIds);
+        if (!ids || week || studentIndex || cursorPage || includePreparations) {
+            throw publicationError("无效的作业详情参数", "INVALID_FEED_DETAILS", 400);
+        }
+        const items = await prisma.publication.findMany({
+            where: {...where, id: {in: ids}}, include: publicFeedInclude,
+        });
+        return {items, boardDate: selectedBoardDate.toISOString().slice(0, 10), generatedAt: now};
+    }
     const includesPreparations = includePreparations === true && !week;
     if (includesPreparations) visibleForBoardDate.push({type: PUBLICATION_TYPES.ASSIGNMENT,
         contentJson: {path: ["preparation", "date"], gte: selectedBoardDate.toISOString().slice(0, 10)}});
+    const query = {
+        where: {...where, ...(cursorPage && afterId ? {id: {gt: afterId}} : {})},
+        orderBy: cursorPage ? [{id: "asc"}] : [{publishAt: "desc"}, {updatedAt: "desc"}, {id: "asc"}],
+        take: safeLimit + (cursorPage ? 1 : 0),
+        skip: cursorPage ? 0 : safeSkip,
+    };
+    const count = prisma.publication.count({where});
+    const fullPage = () => prisma.publication.findMany({...query, include: publicFeedInclude});
     const [rows, total, nextScheduled, nextExpiry] = await Promise.all([
-        prisma.publication.findMany({
-            where: {...where, ...(cursorPage && afterId ? {id: {gt: afterId}} : {})},
-            orderBy: cursorPage ? [{id: "asc"}] : [{publishAt: "desc"}, {updatedAt: "desc"}, {id: "asc"}],
-            take: safeLimit + (cursorPage ? 1 : 0),
-            skip: cursorPage ? 0 : safeSkip,
-            include: publicFeedInclude,
-        }),
-        prisma.publication.count({where}),
+        studentIndex && cursorPage
+            ? count.then(size => size > 24 ? studentIndexPage(prisma.publication, query) : fullPage())
+            : fullPage(),
+        count,
         prisma.publication.findFirst({
             where: {
                 status: PUBLICATION_STATUSES.PUBLISHED,
