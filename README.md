@@ -5,6 +5,8 @@
   </picture>
 </p>
 
+[27H1P · Distortion!!（失真）预览版说明](docs/release-27h1p-distortion.md)
+
 <h1 align="center">NPClassworksKV</h1>
 
 <p align="center">
