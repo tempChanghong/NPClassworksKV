@@ -511,3 +511,14 @@ export type NpepSoftwareUpdate = Prisma.NpepSoftwareUpdateModel
  * 
  */
 export type NpepEquipmentInventory = Prisma.NpepEquipmentInventoryModel
+/**
+ * Model HomeworkTrash
+ * A removal affects exactly one original delivery. Snapshot is erased on
+ * restoration or expiry. The remaining identifiers are not a content archive.
+ */
+export type HomeworkTrash = Prisma.HomeworkTrashModel
+/**
+ * Model HomeworkTrashReceipt
+ *
+ */
+export type HomeworkTrashReceipt = Prisma.HomeworkTrashReceiptModel

@@ -218,8 +218,38 @@ async function getPublicationOrThrow(id, client = prisma) {
         where: {id},
         include: publicationInclude,
     });
-    if (!publication) throw publicationError("发布内容不存在", "PUBLICATION_NOT_FOUND", 404);
+    if (!publication || (publication.type === "ASSIGNMENT" && !publication.targets.length)) {
+        throw publicationError("发布内容不存在", "PUBLICATION_NOT_FOUND", 404);
+    }
     return publication;
+}
+
+// A revision taken before a per-class removal must never reattach that class.
+// It may already have an independent restored copy.
+async function guardTrashTargets(tx, existing, normalized, expectedRevision) {
+    if (normalized.type !== PUBLICATION_TYPES.ASSIGNMENT) return;
+    if (existing.revision !== expectedRevision) {
+        throw publicationError("作业已变化，请刷新后核对", "PUBLICATION_REVISION_CONFLICT", 409,
+            {revision: existing.revision, updatedAt: existing.updatedAt});
+    }
+    // Lock both sides of date/target changes in the same order across writers.
+    const boards = new Map();
+    for (const {status, boardDate, targetWorkspaceIds} of [
+        currentPublicationInput(existing, existing.targets.map(t => t.workspaceId)), normalized,
+    ]) {
+        if (status !== PUBLICATION_STATUSES.PUBLISHED || !boardDate) continue;
+        const key = boardDate.toISOString();
+        boards.set(key, new Set([...(boards.get(key) || []), ...targetWorkspaceIds]));
+    }
+    for (const key of [...boards.keys()].sort()) {
+        await lockAssignmentDestinations(tx, new Date(key), boards.get(key));
+    }
+    const added = normalized.targetWorkspaceIds.filter(id => !existing.targets.some(t => t.workspaceId === id));
+    if (added.length && await tx.homeworkTrash.findFirst({
+        where: {publicationId: existing.id, workspaceId: {in: added}}, select: {id: true},
+    })) {
+        throw publicationError("请从回收站恢复已移除的班级，或单独发布新作业", "HOMEWORK_TRASH_HISTORY", 409);
+    }
 }
 
 async function assertNoDuplicateAssignment({normalized, input, excludePublicationId = null, client = prisma}) {
@@ -377,7 +407,7 @@ export async function getPublication({accountId, publicationId}) {
 export async function listPublications({accountId, workspaceId, status, type, limit = 50, skip = 0}) {
     const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
     const safeSkip = Math.max(Number(skip) || 0, 0);
-    const where = {};
+    const where = {targets: {some: {}}};
 
     if (workspaceId) {
         const [workspace] = await loadPublicationWorkspaces([workspaceId]);
@@ -732,6 +762,9 @@ export async function certifyPublication({accountId, publicationId, expectedRevi
 
     const certifiedAt = new Date();
     const publication = await prisma.$transaction(async (tx) => {
+        if (existing.type === PUBLICATION_TYPES.ASSIGNMENT && existing.boardDate) {
+            await lockAssignmentDestinations(tx, existing.boardDate, existing.targets.map(t => t.workspaceId));
+        }
         const result = await tx.publication.updateMany({
             where: {id: publicationId, revision: expectedRevision, isCertified: false},
             data: {isCertified: true, certifiedByAccountId: accountId, certifiedAt},
@@ -796,6 +829,7 @@ export async function restorePublicationRevision({
 
     const publication = await prisma.$transaction(async (tx) => {
         await lockReviewedCourseGroups(tx, workspaces, existing.targets.map(row => row.workspace));
+        await guardTrashTargets(tx, existing, normalized, expectedRevision);
         const certification = await accountCertification(accountId, normalized, workspaces, tx);
         const result = await tx.publication.updateMany({
             where: {id: publicationId, revision: expectedRevision},
@@ -1307,7 +1341,7 @@ async function applyScreenPublicationUpdate(tx, {screenBinding, publicationId, e
     const normalized = validation.normalized;
     await assertSubjectMatchesTargets(normalized.subjectId, workspaces, tx);
     await lockReviewedCourseGroups(tx, workspaces, existing.targets.map(row => row.workspace));
-    await lockAssignmentDestinations(tx, normalized.boardDate, normalized.targetWorkspaceIds);
+    await guardTrashTargets(tx, existing, normalized, expectedRevision);
     await assertNoDuplicateAssignment({normalized, input, excludePublicationId: publicationId, client: tx});
 
     const existingTargetIds = existing.targets.map((target) => target.workspaceId);
@@ -1525,6 +1559,7 @@ export async function restoreScreenPublicationRevision({
     const publication = await prisma.$transaction(async (tx) => {
         await lockClassroomScreenWrite(tx, screenBinding);
         await lockReviewedCourseGroups(tx, workspaces, existing.targets.map(row => row.workspace));
+        await guardTrashTargets(tx, existing, normalized, expectedRevision);
         const result = await tx.publication.updateMany({
             where: {id: publicationId, revision: expectedRevision},
             data: {
@@ -1612,10 +1647,11 @@ export async function updatePublication({accountId, publicationId, expectedRevis
     normalized.contentJson = withCorrection(normalized.contentJson, input?.correctionReason,
         existing.type === PUBLICATION_TYPES.ASSIGNMENT && existing.status === PUBLICATION_STATUSES.PUBLISHED);
     await assertSubjectMatchesTargets(normalized.subjectId, workspaces);
-    await assertNoDuplicateAssignment({normalized, input, excludePublicationId: publicationId});
 
     const publication = await prisma.$transaction(async (tx) => {
         await lockReviewedCourseGroups(tx, workspaces, existing.targets.map(row => row.workspace));
+        await guardTrashTargets(tx, existing, normalized, expectedRevision);
+        await assertNoDuplicateAssignment({normalized, input, excludePublicationId: publicationId, client: tx});
         const certification = await accountCertification(accountId, normalized, workspaces, tx);
         const updateResult = await tx.publication.updateMany({
             where: {id: publicationId, revision: expectedRevision},
@@ -1698,6 +1734,7 @@ export async function withdrawPublication({accountId, publicationId, expectedRev
     };
     const publication = await prisma.$transaction(async (tx) => {
         await lockReviewedCourseGroups(tx, [], workspaces);
+        await guardTrashTargets(tx, existing, normalized, expectedRevision);
         const certification = await accountCertification(accountId, normalized, workspaces, tx);
         const updateResult = await tx.publication.updateMany({
             where: {id: publicationId, revision: expectedRevision},
@@ -1763,4 +1800,7 @@ export async function clonePublication({accountId, publicationId, input = {}}) {
     });
 }
 
-export {publicationInclude};
+export {
+    currentPublicationInput, emitPublicationEvent, lockAssignmentDestinations, lockReviewedCourseGroups,
+    lockScreenPublicationScope, publicationInclude, revisionData, toPublicationData, toSnapshot,
+};

@@ -148,7 +148,9 @@ export const ModelName = {
   NpepManagementRequest: 'NpepManagementRequest',
   NpepEquipmentPolicy: 'NpepEquipmentPolicy',
   NpepSoftwareUpdate: 'NpepSoftwareUpdate',
-  NpepEquipmentInventory: 'NpepEquipmentInventory'
+  NpepEquipmentInventory: 'NpepEquipmentInventory',
+  HomeworkTrash: 'HomeworkTrash',
+  HomeworkTrashReceipt: 'HomeworkTrashReceipt'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -1496,6 +1498,40 @@ export const NpepEquipmentInventoryScalarFieldEnum = {
 } as const
 
 export type NpepEquipmentInventoryScalarFieldEnum = (typeof NpepEquipmentInventoryScalarFieldEnum)[keyof typeof NpepEquipmentInventoryScalarFieldEnum]
+
+
+export const HomeworkTrashScalarFieldEnum = {
+  id: 'id',
+  schoolId: 'schoolId',
+  termId: 'termId',
+  workspaceId: 'workspaceId',
+  subjectId: 'subjectId',
+  publicationId: 'publicationId',
+  boardDate: 'boardDate',
+  deletedRevision: 'deletedRevision',
+  lastTarget: 'lastTarget',
+  snapshot: 'snapshot',
+  peerHash: 'peerHash',
+  deletedBy: 'deletedBy',
+  deletedAt: 'deletedAt',
+  expiresAt: 'expiresAt',
+  restoredAt: 'restoredAt',
+  purgedAt: 'purgedAt'
+} as const
+
+export type HomeworkTrashScalarFieldEnum = (typeof HomeworkTrashScalarFieldEnum)[keyof typeof HomeworkTrashScalarFieldEnum]
+
+
+export const HomeworkTrashReceiptScalarFieldEnum = {
+  actor: 'actor',
+  clientRequestId: 'clientRequestId',
+  requestHash: 'requestHash',
+  workspaceId: 'workspaceId',
+  result: 'result',
+  createdAt: 'createdAt'
+} as const
+
+export type HomeworkTrashReceiptScalarFieldEnum = (typeof HomeworkTrashReceiptScalarFieldEnum)[keyof typeof HomeworkTrashReceiptScalarFieldEnum]
 
 
 export const SortOrder = {

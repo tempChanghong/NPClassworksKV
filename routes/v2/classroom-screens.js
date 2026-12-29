@@ -1,3 +1,5 @@
+import {mountHomeworkTrash} from "./homework-trash.js";
+import {trashEnabled} from "../../services/homeworkTrash.js";
 import {Router} from "express";
 import {listHomeworkCorrections} from "../../services/homeworkCorrectionService.js";
 import {rosterRevision} from "../../services/classroomToolsService.js";
@@ -80,6 +82,8 @@ router.use(createAuditMiddleware({
     }),
 }));
 
+mountHomeworkTrash(router, parseExpectedRevision, true);
+
 router.post("/heartbeat", errors.catchAsync(async (req, res) => {
     const result = await reportClassroomScreenHeartbeat({
         screenBinding: res.locals.classroomScreen,
@@ -107,6 +111,7 @@ router.get("/session", errors.catchAsync(async (req, res) => {
     const result = await listClassroomScreenTargets(res.locals.classroomScreen);
     return res.json(errors.createSuccessResponse({
         ...result, publicationReceiptLookup: true, publicationTerminalRejection: true, publicationEditReceiptLookup: true,
+        ...(trashEnabled() ? {publicationTrash: true} : {}),
     }));
 }));
 

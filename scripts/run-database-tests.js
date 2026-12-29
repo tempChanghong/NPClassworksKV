@@ -70,6 +70,7 @@ try {
         "tests/schoolSubjectCatalog.integration.test.js",
         "tests/schoolHomeworkSettings.integration.test.js",
         "tests/schoolTeacherAccounts.integration.test.js",
+        "tests/homeworkTrash.integration.test.js",
         "tests/publicationIdempotencyDatabase.integration.test.js",
         "tests/teacherPublicationIdempotencyDatabase.integration.test.js",
         "tests/screenOriginalReceiptDatabase.integration.test.js",

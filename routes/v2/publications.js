@@ -1,3 +1,4 @@
+import {mountHomeworkTrash} from "./homework-trash.js";
 import {Router} from "express";
 import {listHomeworkCorrections} from "../../services/homeworkCorrectionService.js";
 import {jwtAuth} from "../../middleware/jwt-auth.js";
@@ -74,6 +75,7 @@ router.get("/feed/:id/corrections", errors.catchAsync(async (req, res) => {
 }));
 
 router.use(jwtAuth);
+mountHomeworkTrash(router, parseExpectedRevision);
 
 router.get("/", errors.catchAsync(async (req, res, next) => {
     const status = typeof req.query.status === "string" ? req.query.status.toUpperCase() : undefined;

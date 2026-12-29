@@ -1594,3 +1594,39 @@ model NpepEquipmentInventory {
   deviceId String @id @db.Uuid
   data Json
 }
+
+/// A removal affects exactly one original delivery. Snapshot is erased on
+/// restoration or expiry. The remaining identifiers are not a content archive.
+model HomeworkTrash {
+  id                  String    @id @default(cuid()) @db.VarChar(191)
+  schoolId            String    @db.VarChar(191)
+  termId              String    @db.VarChar(191)
+  workspaceId         String    @db.VarChar(191)
+  subjectId           String    @db.VarChar(191)
+  publicationId       String    @db.VarChar(191)
+  boardDate           DateTime  @db.Date
+  deletedRevision     Int
+  lastTarget          Boolean
+  snapshot            Json?     @db.Json
+  peerHash            String    @db.VarChar(64)
+  deletedBy           String    @db.VarChar(255)
+  deletedAt           DateTime  @db.Timestamptz(6)
+  expiresAt           DateTime  @db.Timestamptz(6)
+  restoredAt          DateTime? @db.Timestamptz(6)
+  purgedAt            DateTime? @db.Timestamptz(6)
+
+  @@unique([publicationId, deletedRevision])
+  @@index([workspaceId, expiresAt])
+  @@index([purgedAt, restoredAt, expiresAt])
+}
+
+model HomeworkTrashReceipt {
+  actor           String   @db.VarChar(255)
+  clientRequestId String   @db.VarChar(100)
+  requestHash     String   @db.VarChar(64)
+  workspaceId     String   @db.VarChar(191)
+  result          Json     @db.Json
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
+
+  @@id([actor, clientRequestId])
+}
