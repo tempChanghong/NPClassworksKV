@@ -5,8 +5,6 @@
   </picture>
 </p>
 
-[27H1P · Distortion!!（失真）预览版说明](docs/release-27h1p-distortion.md)
-
 <h1 align="center">NPClassworksKV</h1>
 
 <p align="center">
@@ -20,7 +18,7 @@
 
 NPClassworksKV 是 [NPClassworks](https://github.com/tempChanghong/NPClassworks) 的配套后端，负责学校组织结构、账号与权限、作业和通知、历史版本、班级大屏设备以及 Socket.IO 实时同步。它源自 Classworks 后端体系，现已针对多行政班、选科定班和走班教学进行了扩展。
 
-当前源码版本：**v1.3.5 · Yamada（山田凉）**。更新范围见[本版说明](docs/release-v1.3.5.md)；配套 NPEduTools 源码为 v1.1.5 · EVA-02（二号机）。本轮仅更新本地源码，发布、部署及实机验收分别记录。
+当前源码为 [27H1P · Distortion!!（失真）预览版](docs/release-27h1p-distortion.md)，包版本为 `1.3.11-p.1`。
 
 ## 主要能力
 
