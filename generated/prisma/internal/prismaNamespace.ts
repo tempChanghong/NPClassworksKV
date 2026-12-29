@@ -465,6 +465,7 @@ export const ModelName = {
   AuditLog: 'AuditLog',
   ClassroomScreenCommand: 'ClassroomScreenCommand',
   ClassroomScreenManagementReceipt: 'ClassroomScreenManagementReceipt',
+  BanjianNoticeDelivery: 'BanjianNoticeDelivery',
   NotificationScreenDelivery: 'NotificationScreenDelivery',
   AdministrativeClassStudent: 'AdministrativeClassStudent',
   ClassAttendanceDay: 'ClassAttendanceDay',
@@ -499,7 +500,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "account" | "accountPreference" | "accountSession" | "appInstall" | "autoAuth" | "device" | "kVStore" | "school" | "npepWebsitePolicyState" | "npepClassroomActionState" | "schoolProfileReceipt" | "schoolStaffPolicyReceipt" | "classSubjectRuleReceipt" | "schoolHomeworkSettingsReceipt" | "instanceSetup" | "instanceSchoolTransfer" | "schoolMember" | "schoolManagementAuthority" | "schoolManagementLogin" | "schoolManagementAccountReceipt" | "academicTerm" | "administrativeClassCreation" | "administrativeClassBatchCreation" | "currentGradeCreation" | "schoolTeacherAccountReceipt" | "termPreparationReceipt" | "termDetailsReceipt" | "termActivationReceipt" | "gradeTeachingPlanReceipt" | "staffConfigurationReceipt" | "schoolTeacherAllocationReceipt" | "schoolOrganizationImportReceipt" | "termScreenPlacement" | "schoolTermActivation" | "currentCourseGroupReceipt" | "grade" | "schoolSubjectCreation" | "subject" | "workspace" | "workspaceSourceClass" | "administrativeClassSubject" | "workspaceMember" | "teachingAssignment" | "gradeLeadership" | "administrativeClassLeadership" | "workspaceMemberInvite" | "publication" | "publicationTarget" | "classroomScreenBinding" | "classroomScreenPublicationRejection" | "classroomScreenPublicationEditReceipt" | "npepNoiseDevice" | "npepStudyReport" | "npepNoiseScheduleDevice" | "npepExamPlanDevice" | "npepExamPlan" | "npepRuntimePolicy" | "npepRuntimeOperation" | "npepDeployment" | "npepPairing" | "npepScreenPairingTicket" | "npepDevice" | "npepManagedUninstallGrant" | "npepStudyDevice" | "npepStudyHomeworkSnapshot" | "npepFieldActionReceipt" | "npepSessionReceipt" | "npepAudit" | "npepNoiseSchedulePolicy" | "npepNoiseScheduleRequest" | "npepNoiseDisplaySetting" | "npepNoiseDisplayReturn" | "npepNoiseDisplaySettingRequest" | "npepNoiseDisplayPresence" | "npepNoiseManagementDevice" | "npepStudySetting" | "npepStudySettingRequest" | "npepRateLimit" | "auditLog" | "classroomScreenCommand" | "classroomScreenManagementReceipt" | "notificationScreenDelivery" | "administrativeClassStudent" | "classAttendanceDay" | "publicationRevision" | "npepNotificationSnapshot" | "npepNotificationExposure" | "npepNotificationReceipt" | "npepSeatingVersion" | "npepSeatingReceipt" | "npepStudyExitEvent" | "npepPhotoLease" | "npepStudyPhoto" | "npepClassManagement" | "npepManagementRequest" | "npepEquipmentPolicy" | "npepSoftwareUpdate" | "npepEquipmentInventory" | "homeworkTrash" | "homeworkTrashReceipt"
+    modelProps: "account" | "accountPreference" | "accountSession" | "appInstall" | "autoAuth" | "device" | "kVStore" | "school" | "npepWebsitePolicyState" | "npepClassroomActionState" | "schoolProfileReceipt" | "schoolStaffPolicyReceipt" | "classSubjectRuleReceipt" | "schoolHomeworkSettingsReceipt" | "instanceSetup" | "instanceSchoolTransfer" | "schoolMember" | "schoolManagementAuthority" | "schoolManagementLogin" | "schoolManagementAccountReceipt" | "academicTerm" | "administrativeClassCreation" | "administrativeClassBatchCreation" | "currentGradeCreation" | "schoolTeacherAccountReceipt" | "termPreparationReceipt" | "termDetailsReceipt" | "termActivationReceipt" | "gradeTeachingPlanReceipt" | "staffConfigurationReceipt" | "schoolTeacherAllocationReceipt" | "schoolOrganizationImportReceipt" | "termScreenPlacement" | "schoolTermActivation" | "currentCourseGroupReceipt" | "grade" | "schoolSubjectCreation" | "subject" | "workspace" | "workspaceSourceClass" | "administrativeClassSubject" | "workspaceMember" | "teachingAssignment" | "gradeLeadership" | "administrativeClassLeadership" | "workspaceMemberInvite" | "publication" | "publicationTarget" | "classroomScreenBinding" | "classroomScreenPublicationRejection" | "classroomScreenPublicationEditReceipt" | "npepNoiseDevice" | "npepStudyReport" | "npepNoiseScheduleDevice" | "npepExamPlanDevice" | "npepExamPlan" | "npepRuntimePolicy" | "npepRuntimeOperation" | "npepDeployment" | "npepPairing" | "npepScreenPairingTicket" | "npepDevice" | "npepManagedUninstallGrant" | "npepStudyDevice" | "npepStudyHomeworkSnapshot" | "npepFieldActionReceipt" | "npepSessionReceipt" | "npepAudit" | "npepNoiseSchedulePolicy" | "npepNoiseScheduleRequest" | "npepNoiseDisplaySetting" | "npepNoiseDisplayReturn" | "npepNoiseDisplaySettingRequest" | "npepNoiseDisplayPresence" | "npepNoiseManagementDevice" | "npepStudySetting" | "npepStudySettingRequest" | "npepRateLimit" | "auditLog" | "classroomScreenCommand" | "classroomScreenManagementReceipt" | "banjianNoticeDelivery" | "notificationScreenDelivery" | "administrativeClassStudent" | "classAttendanceDay" | "publicationRevision" | "npepNotificationSnapshot" | "npepNotificationExposure" | "npepNotificationReceipt" | "npepSeatingVersion" | "npepSeatingReceipt" | "npepStudyExitEvent" | "npepPhotoLease" | "npepStudyPhoto" | "npepClassManagement" | "npepManagementRequest" | "npepEquipmentPolicy" | "npepSoftwareUpdate" | "npepEquipmentInventory" | "homeworkTrash" | "homeworkTrashReceipt"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -6497,6 +6498,80 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         }
       }
     }
+    BanjianNoticeDelivery: {
+      payload: Prisma.$BanjianNoticeDeliveryPayload<ExtArgs>
+      fields: Prisma.BanjianNoticeDeliveryFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.BanjianNoticeDeliveryFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$BanjianNoticeDeliveryPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.BanjianNoticeDeliveryFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$BanjianNoticeDeliveryPayload>
+        }
+        findFirst: {
+          args: Prisma.BanjianNoticeDeliveryFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$BanjianNoticeDeliveryPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.BanjianNoticeDeliveryFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$BanjianNoticeDeliveryPayload>
+        }
+        findMany: {
+          args: Prisma.BanjianNoticeDeliveryFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$BanjianNoticeDeliveryPayload>[]
+        }
+        create: {
+          args: Prisma.BanjianNoticeDeliveryCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$BanjianNoticeDeliveryPayload>
+        }
+        createMany: {
+          args: Prisma.BanjianNoticeDeliveryCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.BanjianNoticeDeliveryCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$BanjianNoticeDeliveryPayload>[]
+        }
+        delete: {
+          args: Prisma.BanjianNoticeDeliveryDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$BanjianNoticeDeliveryPayload>
+        }
+        update: {
+          args: Prisma.BanjianNoticeDeliveryUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$BanjianNoticeDeliveryPayload>
+        }
+        deleteMany: {
+          args: Prisma.BanjianNoticeDeliveryDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.BanjianNoticeDeliveryUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.BanjianNoticeDeliveryUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$BanjianNoticeDeliveryPayload>[]
+        }
+        upsert: {
+          args: Prisma.BanjianNoticeDeliveryUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$BanjianNoticeDeliveryPayload>
+        }
+        aggregate: {
+          args: Prisma.BanjianNoticeDeliveryAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateBanjianNoticeDelivery>
+        }
+        groupBy: {
+          args: Prisma.BanjianNoticeDeliveryGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.BanjianNoticeDeliveryGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.BanjianNoticeDeliveryCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.BanjianNoticeDeliveryCountAggregateOutputType> | number
+        }
+      }
+    }
     NotificationScreenDelivery: {
       payload: Prisma.$NotificationScreenDeliveryPayload<ExtArgs>
       fields: Prisma.NotificationScreenDeliveryFieldRefs
@@ -9051,6 +9126,17 @@ export const ClassroomScreenManagementReceiptScalarFieldEnum = {
 export type ClassroomScreenManagementReceiptScalarFieldEnum = (typeof ClassroomScreenManagementReceiptScalarFieldEnum)[keyof typeof ClassroomScreenManagementReceiptScalarFieldEnum]
 
 
+export const BanjianNoticeDeliveryScalarFieldEnum = {
+  publicationId: 'publicationId',
+  screenBindingId: 'screenBindingId',
+  revision: 'revision',
+  receivedAt: 'receivedAt',
+  displayedAt: 'displayedAt'
+} as const
+
+export type BanjianNoticeDeliveryScalarFieldEnum = (typeof BanjianNoticeDeliveryScalarFieldEnum)[keyof typeof BanjianNoticeDeliveryScalarFieldEnum]
+
+
 export const NotificationScreenDeliveryScalarFieldEnum = {
   publicationId: 'publicationId',
   screenBindingId: 'screenBindingId',
@@ -9851,6 +9937,7 @@ export type GlobalOmitConfig = {
   auditLog?: Prisma.AuditLogOmit
   classroomScreenCommand?: Prisma.ClassroomScreenCommandOmit
   classroomScreenManagementReceipt?: Prisma.ClassroomScreenManagementReceiptOmit
+  banjianNoticeDelivery?: Prisma.BanjianNoticeDeliveryOmit
   notificationScreenDelivery?: Prisma.NotificationScreenDeliveryOmit
   administrativeClassStudent?: Prisma.AdministrativeClassStudentOmit
   classAttendanceDay?: Prisma.ClassAttendanceDayOmit

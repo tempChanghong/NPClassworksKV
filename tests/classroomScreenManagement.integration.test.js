@@ -369,9 +369,23 @@ test("classroom screen duty", {skip}, async (t) => {
         const session = data(await screenCall(login.token, "GET", path + "session"));
         assert.equal(session.binding.administrativeClassId, room.class1.id);
         assert.equal(session.binding.npepPairingEnabled, true);
+        const native = screenOf(data(await call(room.adminToken, "GET", screenPath(school, id))), id);
+        assert.ok(native.nativeScreenLoginAt);
+        assert.equal(native.browserState, "NOT_APPLICABLE");
+        assert.equal(native.browserBound, false);
+        assert.equal(native.firstLoginAt, null);
+        assert.equal(native.heartbeatAt, null);
+        const bound = await prisma.classroomScreenBinding.findUniqueOrThrow({where: {id}});
+        assert.equal(bound.webLoginCredentialVersion, null);
+        assert.equal(bound.firstWebLoginAt, null);
         assert.equal((await previewBrowserScreens(prisma, school)).counts.protected, 1);
         assert.equal((await apply()).counts.changed, 1);
         assert.equal((await screenCall(login.token, "GET", path + "session")).status, 200);
+        await prisma.classroomScreenBinding.update({where: {id}, data: {npepPairingRevision: {increment: 1}}});
+        const reviewed = (await previewBrowserScreens(prisma, school)).rows.find(row => row.id === id);
+        assert.equal(reviewed.status, "review");
+        assert.equal(screenOf(data(await call(room.adminToken, "GET", screenPath(school, id))), id).nativeScreenLoginAt, null);
+        assert.equal((await apply()).counts.changed, 1);
     });
 
     const f = await seed("A");
@@ -858,7 +872,7 @@ test("classroom screen duty", {skip}, async (t) => {
     await t.test("screen duty state separates disabled, offline and online screens", async () => {
         const all = data(await call(f.adminToken, "GET", dutyPath(f.school.id)));
         const first = screenOf(all, f.first.binding.id);
-        const known = ["ONLINE", "OFFLINE", "DEGRADED", "NOT_ACTIVATED", "DISABLED", "NEEDS_ACCOUNT", "AWAITING_LOGIN", "AWAITING_HEARTBEAT"];
+        const known = ["ONLINE", "OFFLINE", "DEGRADED", "NOT_ACTIVATED", "DISABLED", "NEEDS_ACCOUNT", "AWAITING_LOGIN", "AWAITING_HEARTBEAT", "NOT_APPLICABLE"];
         assert.ok(known.includes(first.browserState), `未知值守状态：${first.browserState}`);
         const spare = screenOf(all, f.spare.binding.id);
         assert.equal(spare.browserBound, true, "已经配过账号的屏仍显示未绑定");

@@ -132,6 +132,7 @@ export const ModelName = {
   AuditLog: 'AuditLog',
   ClassroomScreenCommand: 'ClassroomScreenCommand',
   ClassroomScreenManagementReceipt: 'ClassroomScreenManagementReceipt',
+  BanjianNoticeDelivery: 'BanjianNoticeDelivery',
   NotificationScreenDelivery: 'NotificationScreenDelivery',
   AdministrativeClassStudent: 'AdministrativeClassStudent',
   ClassAttendanceDay: 'ClassAttendanceDay',
@@ -1276,6 +1277,17 @@ export const ClassroomScreenManagementReceiptScalarFieldEnum = {
 } as const
 
 export type ClassroomScreenManagementReceiptScalarFieldEnum = (typeof ClassroomScreenManagementReceiptScalarFieldEnum)[keyof typeof ClassroomScreenManagementReceiptScalarFieldEnum]
+
+
+export const BanjianNoticeDeliveryScalarFieldEnum = {
+  publicationId: 'publicationId',
+  screenBindingId: 'screenBindingId',
+  revision: 'revision',
+  receivedAt: 'receivedAt',
+  displayedAt: 'displayedAt'
+} as const
+
+export type BanjianNoticeDeliveryScalarFieldEnum = (typeof BanjianNoticeDeliveryScalarFieldEnum)[keyof typeof BanjianNoticeDeliveryScalarFieldEnum]
 
 
 export const NotificationScreenDeliveryScalarFieldEnum = {

@@ -8,6 +8,19 @@ export function bindingSnapshot(row) {
     ])).digest("hex");
 }
 
+// Only for operator labels. A missing or stale event is never authority to release a device.
+export const latestNativeLogin = {
+    where: {action: "SCREEN_NATIVE_LOGIN", entityType: "ClassroomScreenBinding", success: true},
+    select: {entityId: true, schoolId: true, metadata: true, createdAt: true},
+    orderBy: [{createdAt: "desc"}, {id: "desc"}], take: 1,
+};
+
+export function currentNativeLogin(row) {
+    const event = row.auditLogs?.[0];
+    return event && event.schoolId === row.schoolId && event.entityId === row.id &&
+        event.metadata?.snapshot === bindingSnapshot(row) ? event.createdAt : null;
+}
+
 // Transport compatibility filter for deployed browsers. This is not device attestation.
 // Native clients still have to pass the existing PIN, fingerprint and token checks.
 export function browserScreenRequest(headers = {}) {

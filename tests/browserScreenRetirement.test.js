@@ -31,6 +31,17 @@ test("old web cannot acquire or reuse a screen, local recovery issues no token, 
         const instance = app.listen(0, "127.0.0.1", () => resolve(instance));
     });
     t.after(() => server.close());
+    const proxy = http.createServer((req, res) => {
+        const upstream = http.request({host: "127.0.0.1", port: server.address().port,
+            method: req.method, path: req.url, headers: req.headers}, reply => {
+            res.writeHead(reply.statusCode, reply.headers);
+            reply.pipe(res);
+        });
+        upstream.on("error", () => res.destroy());
+        req.pipe(upstream);
+    });
+    await new Promise(resolve => proxy.listen(0, "127.0.0.1", resolve));
+    t.after(() => proxy.close());
     const input = {schoolCode: "ABC", loginCode: "ROOM", pin: "1234", deviceFingerprint: "device-legacy"};
     const row = {id: "room", schoolId: "school", administrativeClassId: "class", deviceFingerprint: input.deviceFingerprint,
         loginCode: "ROOM", pinHash: await bcrypt.hash(input.pin, 4), tokenHash: "original",
@@ -60,10 +71,15 @@ test("old web cannot acquire or reuse a screen, local recovery issues no token, 
         Object.assign(row, data, {credentialVersion: version + data.credentialVersion.increment});
         return {count: 1};
     });
-    for (const headers of [web, {Origin: "null"}, {"Sec-Fetch-Site": "same-origin"}, {"User-Agent": "Mozilla/5.0"}]) {
-        assert.equal((await request(server, "/login", {...input, deviceFingerprint: native}, headers)).status, 410);
-        assert.equal((await request(server, "/session", undefined, headers)).status, 410);
-        assert.equal((await request(server, "/publications", {}, headers)).status, 410);
+    for (const headers of [web, {Origin: "null"}, {"Sec-Fetch-Site": "same-origin"},
+        {"Sec-Fetch-Dest": "empty"}, {"User-Agent": "Mozilla/5.0"}]) {
+        const login = await request(proxy, "/login", {...input, deviceFingerprint: native}, headers);
+        assert.equal(login.status, 410);
+        assert.equal(login.body.code, "BROWSER_SCREEN_RETIRED");
+        assert.equal((await request(proxy, "/session", undefined, headers)).status, 410);
+        assert.equal((await request(proxy, "/publications", {}, headers)).status, 410);
+        assert.equal((await request(proxy, "/notification-deliveries", {}, headers)).status, 410);
+        assert.equal((await request(proxy, "/notification-deliveries/banjian", {}, headers)).status, 410);
     }
     assert.equal((await request(server, "/login", input)).status, 410);
     assert.equal(prisma.school.findUnique.mock.calls.length, 0);
@@ -93,10 +109,11 @@ test("old web cannot acquire or reuse a screen, local recovery issues no token, 
     assert.notEqual(row.tokenHash, "original");
     assert.equal(row.credentialVersion, 3);
     assert.deepEqual((await apply()).counts, {"missing-or-released": 1});
-    const login = await request(server, "/login", {...input, deviceFingerprint: native});
+    const login = await request(proxy, "/login", {...input, deviceFingerprint: native}, {"User-Agent": "Banjian"});
     assert.equal(login.status, 200);
     assert.ok(login.body.data.token);
-    const session = await request(server, "/session", undefined, {"X-Classworks-Screen-Token": login.body.data.token});
+    const session = await request(proxy, "/session", undefined,
+        {"X-Classworks-Screen-Token": login.body.data.token, "User-Agent": "Banjian"});
     assert.equal(session.status, 200);
     assert.equal(session.body.data.workspaces[0].id, "class");
     assert.equal((await request(server, "/session", undefined, {"X-Classworks-Screen-Token": "old"})).status, 401);

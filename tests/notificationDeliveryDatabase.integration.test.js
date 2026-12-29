@@ -7,7 +7,7 @@ test("notification receipts remain monotonic in PostgreSQL", {skip: process.env.
     assert.ok(["127.0.0.1", "localhost", "[::1]"].includes(url.hostname));
     assert.match(url.pathname, /^\/npclassworks_test(?:_[a-z0-9_]+)?$/);
     const {prisma} = await import("../utils/prisma.js");
-    const {acknowledgeScreenNotifications: acknowledge} = await import("../services/notificationDeliveryService.js");
+    const {acknowledgeScreenNotifications: acknowledge, listNotificationScreenDeliveries: list} = await import("../services/notificationDeliveryService.js");
     const suffix = randomUUID();
     const account = await prisma.account.create({data: {provider: "integration-test", providerId: suffix}});
     const school = await prisma.school.create({data: {code: `RECEIPT-${suffix}`, name: "回执测试"}});
@@ -17,7 +17,7 @@ test("notification receipts remain monotonic in PostgreSQL", {skip: process.env.
         schoolId: school.id, administrativeClassId: workspace.id, name: "测试屏", tokenHash: suffix, createdByAccountId: account.id,
     }, include: {administrativeClass: {include: {subjectRules: true}}}});
     const notice = await prisma.publication.create({data: {
-        type: "NOTICE", content: "测试通知", status: "PUBLISHED", targets: {create: {workspaceId: workspace.id}},
+        type: "NOTICE", content: "测试通知", authorAccountId: account.id, status: "PUBLISHED", targets: {create: {workspaceId: workspace.id}},
     }});
     const key = {publicationId: notice.id, screenBindingId: binding.id};
     const get = () => prisma.notificationScreenDelivery.findUnique({where: {publicationId_screenBindingId: key}});
@@ -99,11 +99,51 @@ test("notification receipts remain monotonic in PostgreSQL", {skip: process.env.
     });
     await t.test("duplicate items in one batch retain the strongest acknowledgement", async () => {
         await reset();
-        await acknowledge({screenBinding: binding, items: [
+        const rows = await acknowledge({screenBinding: binding, items: [
             {publicationId: notice.id, revision: 1, acknowledged: true},
             {publicationId: notice.id, revision: 1},
         ]});
+        assert.equal(rows.length, 1);
         assert.ok((await get()).acknowledgedAt);
+    });
+
+    await t.test("Banjian reports the current version independently of web confirmation and Tools", async () => {
+        await reset();
+        const read = () => list({accountId: account.id, publicationId: notice.id});
+        const report = (...items) => acknowledge({screenBinding: binding, banjian: true, items});
+        const item = {publicationId: notice.id, revision: 1, displayed: false};
+        await assert.rejects(report({...item, acknowledged: true}), {code: "INVALID_NOTICE_DELIVERIES"});
+        await send(1, {acknowledged: true});
+        assert.equal((await read()).screens[0].banjianDelivery, null);
+        const [first] = await report(item);
+        assert.equal(first.displayedAt, null);
+        const second = await report({...item, displayed: true}, item);
+        assert.equal(second.length, 1);
+        assert.ok(second[0].displayedAt);
+        assert.deepEqual(await report(item), second);
+        const {screens, npepDevices} = await read();
+        assert.deepEqual(npepDevices, []);
+        assert.ok(screens[0].delivery.acknowledgedAt);
+        assert.equal(screens[0].banjianDelivery.acknowledgedAt, undefined);
+        assert.deepEqual(screens[0].banjianDelivery.receivedAt, first.receivedAt);
+        await prisma.publication.update({where: {id: notice.id}, data: {revision: 2}});
+        assert.deepEqual(await report(item), []);
+        const changed = (await read()).screens[0];
+        assert.equal(changed.delivery, null);
+        assert.equal(changed.banjianDelivery, null);
+        assert.equal((await report({...item, revision: 2}))[0].displayedAt, null);
+    });
+
+    await t.test("scheduled and expired notices cannot gain a receipt", async () => {
+        await reset();
+        const past = new Date(Date.now() - 60000);
+        const future = new Date(Date.now() + 60000);
+        await prisma.publication.update({where: {id: notice.id}, data: {publishAt: future}});
+        assert.deepEqual(await send(1), []);
+        await prisma.publication.update({where: {id: notice.id}, data: {publishAt: past, expiresAt: past}});
+        assert.deepEqual(await send(1, {acknowledged: true}), []);
+        assert.equal(await get(), null);
+        await prisma.publication.update({where: {id: notice.id}, data: {expiresAt: null}});
     });
 
     await t.test("revocation before transaction entry rejects a previously authenticated binding", async () => {

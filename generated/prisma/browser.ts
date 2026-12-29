@@ -427,6 +427,11 @@ export type ClassroomScreenCommand = Prisma.ClassroomScreenCommandModel
  */
 export type ClassroomScreenManagementReceipt = Prisma.ClassroomScreenManagementReceiptModel
 /**
+ * Model BanjianNoticeDelivery
+ * 班级大屏对通知当前版本的接收与展示回执，不跟踪个人学生阅读状态。
+ */
+export type BanjianNoticeDelivery = Prisma.BanjianNoticeDeliveryModel
+/**
  * Model NotificationScreenDelivery
  * 班级大屏对通知当前版本的接收与展示回执，不跟踪个人学生阅读状态。
  */

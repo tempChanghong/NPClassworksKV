@@ -96,7 +96,9 @@ try {
   console.log(`Native isolated NPEP PostgreSQL ready on loopback port ${port}.`);
   if (process.argv.includes('--screen-retirement')) {
     run(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy'], env);
-    run(process.execPath, ['--test', ...reporterArguments, 'tests/classroomScreenManagement.integration.test.js'], env);
+    run(process.execPath, ['--test', ...reporterArguments, '--test-concurrency=1',
+      'tests/classroomScreenManagement.integration.test.js', 'tests/notificationDeliveryDatabase.integration.test.js',
+      'tests/schoolManagementOverview.integration.test.js'], env);
   } else if (process.argv.includes('--screen-edit-receipt')) {
     run(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy'], env);
     run(process.execPath, ['--test', ...reporterArguments, 'tests/screenEditReceiptDatabase.integration.test.js'], env);

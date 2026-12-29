@@ -846,6 +846,7 @@ model Publication {
   targets             PublicationTarget[]
   revisions           PublicationRevision[]
   screenDeliveries    NotificationScreenDelivery[]
+  banjianDeliveries   BanjianNoticeDelivery[]
 
   @@index([authorAccountId, updatedAt])
   @@unique([creationScreenBindingId, creationRequestId])
@@ -909,6 +910,7 @@ model ClassroomScreenBinding {
   publicationRejections  ClassroomScreenPublicationRejection[]
   publicationEditReceipts ClassroomScreenPublicationEditReceipt[]
   notificationDeliveries NotificationScreenDelivery[]
+  banjianDeliveries      BanjianNoticeDelivery[]
   attendanceDaysUpdated  ClassAttendanceDay[]         @relation("ClassAttendanceScreenUpdater")
   auditLogs              AuditLog[]                    @relation("AuditLogScreenActor")
   commands               ClassroomScreenCommand[]
@@ -1364,6 +1366,21 @@ model ClassroomScreenManagementReceipt {
   result    Json   @db.JsonB
 
   @@id([schoolId, requestId])
+}
+
+/// 班级大屏对通知当前版本的接收与展示回执，不跟踪个人学生阅读状态。
+model BanjianNoticeDelivery {
+  publicationId   String    @db.VarChar(191)
+  screenBindingId String    @db.VarChar(191)
+  revision        Int
+  receivedAt      DateTime  @default(now()) @db.Timestamptz(6)
+  displayedAt     DateTime? @db.Timestamptz(6)
+
+  publication   Publication            @relation(fields: [publicationId], references: [id], onDelete: Cascade)
+  screenBinding ClassroomScreenBinding @relation(fields: [screenBindingId], references: [id], onDelete: Cascade)
+
+  @@id([publicationId, screenBindingId])
+  @@index([screenBindingId])
 }
 
 /// 班级大屏对通知当前版本的接收与展示回执，不跟踪个人学生阅读状态。

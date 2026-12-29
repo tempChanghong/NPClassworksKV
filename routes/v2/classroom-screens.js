@@ -139,7 +139,7 @@ router.get("/feed", errors.catchAsync(async (req, res) => {
         limit: req.query.limit,
         skip: req.query.skip,
     });
-    return res.json(errors.createSuccessResponse(result));
+    return res.json(errors.createSuccessResponse({...result, banjianNoticeDelivery: true}));
 }));
 
 router.get("/feed/:id/corrections", errors.catchAsync(async (req, res) => {
@@ -147,6 +147,15 @@ router.get("/feed/:id/corrections", errors.catchAsync(async (req, res) => {
     res.set("Cache-Control", "no-store");
     return res.json(errors.createSuccessResponse(await listHomeworkCorrections({publicationId: req.params.id,
         workspaceIds: workspaces.map(w => w.id), date: req.query.date, beforeRevision: req.query.beforeRevision})));
+}));
+
+router.post("/notification-deliveries/banjian", errors.catchAsync(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const rows = await acknowledgeScreenNotifications({
+        screenBinding: res.locals.classroomScreen, items: req.body?.items, banjian: true,
+    });
+    return res.json(errors.createSuccessResponse({items: rows.map(({publicationId, revision, displayedAt}) =>
+        ({publicationId, revision, displayed: Boolean(displayedAt)}))}));
 }));
 
 router.post("/notification-deliveries", errors.catchAsync(async (req, res) => {

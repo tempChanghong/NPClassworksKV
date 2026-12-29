@@ -2,6 +2,20 @@
 
 范围仅限原 NPClassworks 网页大屏。学生、教师、学校管理员、班笺和 NPEduTools 设备授权分别保留。安装、构建和数据库迁移都不会触发解绑。
 
+## 班笺与旧网页的区别
+
+班笺使用原生登录和大屏令牌。新版发送 `User-Agent: Banjian`，旧版可不带此头。代理须保留 `X-Classworks-Screen-Token`、`If-Match`、`X-Classworks-Publication-Terminality` 和浏览器原有的 `Origin`、`Sec-Fetch-*`、`User-Agent`。不要统一补写、删除或改写来源头。客户端名称仅用于识别请求，不能代替登录校验。班笺收到 `410 BROWSER_SCREEN_RETIRED` 时先检查代理，勿清空本地资料或直接解绑。
+
+管理端 `nativeScreenLoginAt` 取自与当前绑定快照一致的原生登录审计。登录不产生网页心跳，也不能证明 NPEduTools 已上报。原生登录不再设置 `firstWebLoginAt` 和 `webLoginCredentialVersion`，保留旧值。缺少证据或配对代次变化后按清点结果人工复核。班笺不接管网页远程命令。
+
+## 班笺通知回执
+
+先应用 `20261230000000_banjian_notice_delivery` 并更新 Prisma 客户端，再部署 KV、教师端和班笺。核对作业相关迁移及开关，通知不依赖回收站开关。用原生会话验证 `feed` 返回 `banjianNoticeDelivery: true`，缺少该字段的旧 KV 不触发上报。回退时保留表，旧客户端可继续读通知。
+
+班笺向 `POST /api/v2/classroom-screens/notification-deliveries/banjian` 发送 `items`，每项只含 `publicationId`、`revision`、`displayed`。仅在当前绑定、目标范围和有效版本均匹配时记入。按绑定和通知保留当前版本的首次收到和首次展示时间，均取服务器接收时间。新版重新统计，迟到的旧版本不能覆盖新版。班笺不提交手动确认。历史网页回执和 NPEduTools 设备记录各自独立。
+
+在教师端核对通知前后台切换、改版和断网恢复。标题或正文在班笺前台可见才计展示，不代表个人已读。未收到回执不能据此判定离线。班笺回执属于运行记录，现有跨校迁移包不含此表。
+
 ## 上线前
 
 1. 确认学校、部署环境、授权操作人和数据库备份。先在隔离环境测试同版本班笺与 Web。用 `node --test tests/browserScreenRetirement.test.js` 可运行模拟回归。安装 PostgreSQL 后可用 `node scripts/run-native-npep-tests.js --skip-desktop --screen-retirement` 验证隔离库的并发释放和班笺兼容请求。

@@ -1,5 +1,5 @@
 export function normalizeNotificationDeliveryItems(items, limit = 100) {
-    return (Array.isArray(items) ? items : []).map((item) => {
+    const normalized = (Array.isArray(items) ? items : []).map((item) => {
         const acknowledged = item?.acknowledged === true;
         return {
             publicationId: typeof item?.publicationId === "string" ? item.publicationId : "",
@@ -9,5 +9,15 @@ export function normalizeNotificationDeliveryItems(items, limit = 100) {
         };
     }).filter((item) => (
         item.publicationId && Number.isInteger(item.revision) && item.revision > 0
-    )).slice(0, limit);
+    ));
+    const merged = new Map();
+    for (const item of normalized) {
+        const key = JSON.stringify([item.publicationId, item.revision]);
+        const previous = merged.get(key);
+        if (previous) {
+            previous.displayed ||= item.displayed;
+            previous.acknowledged ||= item.acknowledged;
+        } else if (merged.size < limit) merged.set(key, item);
+    }
+    return [...merged.values()];
 }

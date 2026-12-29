@@ -34,6 +34,8 @@ function actionFor(method, routePath) {
         [/\/term-preparation\/screen-placements\//, "TERM_SCREEN_PLACEMENT"],
         [/\/transition$|\/term-preparation$/, "TERM_DRAFT_CREATED"],
         [/\/status$/, "TERM_STATUS_CHANGED"],
+        [/\/notification-deliveries\/banjian\/?$/, "BANJIAN_NOTICE_DELIVERY"],
+        [/\/notification-deliveries\/?$/, "SCREEN_NOTIFICATION_DELIVERY"],
         [/classroom-screens.*commands/, "SCREEN_COMMAND_ISSUED"],
         [/reset-device/, "SCREEN_DEVICE_RESET"],
         [/classroom-screen-accounts/, "SCREEN_ACCOUNT_CREATED"],
@@ -63,6 +65,8 @@ function actionFor(method, routePath) {
 }
 
 const ACTION_SUMMARIES = {
+    SCREEN_NOTIFICATION_DELIVERY: "记录大屏通知送达状态",
+    BANJIAN_NOTICE_DELIVERY: "记录班笺通知送达状态",
     ADMIN_ROSTER_CHANGED: "管理员修改班级名单",
     CLASS_ROSTER_SAVED: "保存班级名单与变更记录",
     SCHOOL_PROFILE_UPDATED: "修改学校基础设置",

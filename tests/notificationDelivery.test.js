@@ -2,6 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {normalizeNotificationDeliveryItems} from "../domain/notificationDelivery.js";
 
+test("duplicate stages merge per revision without upgrading display to confirmation", () => {
+    const base = {publicationId: "n", revision: 1};
+    assert.deepEqual(normalizeNotificationDeliveryItems([base, base, {...base, revision: 2},
+        {...base, displayed: true}, {...base, revision: 3}], 2), [
+        {...base, displayed: true, acknowledged: false},
+        {...base, revision: 2, displayed: false, acknowledged: false},
+    ]);
+});
+
 test("notification delivery acknowledgement also implies display", () => {
     assert.deepEqual(normalizeNotificationDeliveryItems([{
         publicationId: "notice-a",

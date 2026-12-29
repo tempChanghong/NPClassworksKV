@@ -320,8 +320,6 @@ export async function loginClassroomScreen(input) {
                 loginFailures: 0,
                 lockedUntil: null,
                 activatedAt: current.activatedAt ?? now,
-                firstWebLoginAt: current.firstWebLoginAt ?? now,
-                webLoginCredentialVersion: current.credentialVersion,
                 lastUsedAt: now,
             },
             include: screenInclude,
