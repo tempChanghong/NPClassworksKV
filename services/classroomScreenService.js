@@ -1,4 +1,4 @@
-import {recordScreenSource} from "./browserScreenRetirement.js";
+import {currentNativeLogin, latestNativeLogin, recordScreenSource} from "./browserScreenRetirement.js";
 import {createHash, randomBytes} from "node:crypto";
 import bcrypt from "bcrypt";
 import {prisma} from "../utils/prisma.js";
@@ -480,6 +480,7 @@ export async function listClassroomScreens({managerAccountId, schoolId}) {
         where: {schoolId},
         include: {
             ...screenInclude,
+            auditLogs: latestNativeLogin,
             commands: {
                 orderBy: {createdAt: "desc"},
                 take: 3,
@@ -488,10 +489,12 @@ export async function listClassroomScreens({managerAccountId, schoolId}) {
         },
         orderBy: [{isActive: "desc"}, {name: "asc"}],
     });
-    return bindings.map((binding) => ({
-        ...publicScreenBinding(binding),
-        dutyState: classroomScreenDutyState(binding),
-    }));
+    return bindings.map(binding => {
+        const nativeScreenLoginAt = currentNativeLogin(binding);
+        const {auditLogs: _evidence, ...screen} = publicScreenBinding(binding);
+        return {...screen, nativeScreenLoginAt,
+            dutyState: binding.isActive && nativeScreenLoginAt ? "NATIVE_LOGIN" : classroomScreenDutyState(binding)};
+    });
 }
 
 export async function setClassroomScreenActive({managerAccountId, schoolId, bindingId, isActive}) {

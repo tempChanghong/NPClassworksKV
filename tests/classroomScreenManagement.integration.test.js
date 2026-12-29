@@ -375,6 +375,11 @@ test("classroom screen duty", {skip}, async (t) => {
         assert.equal(native.browserBound, false);
         assert.equal(native.firstLoginAt, null);
         assert.equal(native.heartbeatAt, null);
+        const accounts = data(await call(room.adminToken, "GET", `/api/v2/admin/schools/${school}/classroom-screens`));
+        const account = accounts.find(row => row.id === id);
+        assert.equal(account.dutyState, "NATIVE_LOGIN");
+        assert.equal(account.nativeScreenLoginAt, native.nativeScreenLoginAt);
+        assert.equal(Object.hasOwn(account, "auditLogs"), false);
         const bound = await prisma.classroomScreenBinding.findUniqueOrThrow({where: {id}});
         assert.equal(bound.webLoginCredentialVersion, null);
         assert.equal(bound.firstWebLoginAt, null);
