@@ -94,7 +94,10 @@ try {
   await admin.connect();
   try { await admin.query('CREATE DATABASE npclassworks_test'); } finally { await admin.end(); }
   console.log(`Native isolated NPEP PostgreSQL ready on loopback port ${port}.`);
-  if (process.argv.includes('--screen-edit-receipt')) {
+  if (process.argv.includes('--screen-retirement')) {
+    run(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy'], env);
+    run(process.execPath, ['--test', ...reporterArguments, 'tests/classroomScreenManagement.integration.test.js'], env);
+  } else if (process.argv.includes('--screen-edit-receipt')) {
     run(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy'], env);
     run(process.execPath, ['--test', ...reporterArguments, 'tests/screenEditReceiptDatabase.integration.test.js'], env);
   } else {

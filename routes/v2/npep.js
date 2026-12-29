@@ -1,5 +1,6 @@
 import {createNpepSeatingRouter} from './npepSeating.js';
 import {createNpepPhotoRouter} from './npepPhotos.js';
+import {browserScreenClosed} from '../../services/browserScreenRetirement.js';
 import express from 'express';
 import {prisma} from '../../utils/prisma.js';
 import {verifyAccessToken} from '../../utils/tokenManager.js';
@@ -259,6 +260,7 @@ export function createNpepRouter({client = prisma, deployment = readDeployment, 
     return managedUninstall.redeem(req.body);
   }));
   const noiseBody = name => (req, _res, next) => next(validateNoise(name, req.body) ? undefined : new NpepError(400, 'INVALID_REQUEST'));
+  router.use('/screen', browserScreenClosed);
   const screenToken = req => req.get('X-Classworks-Screen-Token') || '';
   router.get('/screen/pairing', noQuery, send(req => service.screenPairingStatus(screenToken(req))));
   router.post('/screen/pairing', noQuery, body('issueScreenPairing'), send(async req => {

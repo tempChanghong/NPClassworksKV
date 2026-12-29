@@ -8,6 +8,7 @@ import errors from "../../utils/errors.js";
 import {
     authenticateClassroomScreen,
     loginClassroomScreen,
+    verifyRetiredBrowser,
     listClassroomScreenTargets,
     resolveClassroomScreenWorkspaces,
     verifyClassroomScreenPin,
@@ -36,6 +37,8 @@ import {
 } from "../../services/classroomScreenDutyService.js";
 import {createAuditMiddleware} from "../../services/auditLogService.js";
 
+import {browserScreenClosed, browserScreenRequest} from "../../services/browserScreenRetirement.js";
+
 const router = Router();
 const screenLoginLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -60,6 +63,14 @@ function parseExpectedRevision(req) {
     return match ? Number(match[1]) : null;
 }
 
+// Local draft recovery issues no session and never changes a device binding.
+router.post("/recover-local", screenLoginLimiter, errors.catchAsync(async (req, res) => {
+    if (!browserScreenRequest(req.headers)) return res.sendStatus(403);
+    const result = await verifyRetiredBrowser(req.body || {});
+    res.set("Cache-Control", "no-store").json(errors.createSuccessResponse(result));
+}));
+
+router.use(browserScreenClosed);
 router.post("/login", screenLoginLimiter, errors.catchAsync(async (req, res) => {
     const result = await loginClassroomScreen({
         schoolCode: req.body?.schoolCode,
