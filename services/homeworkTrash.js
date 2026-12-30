@@ -14,7 +14,6 @@ import {
     lockScreenPublicationScope, publicationInclude, revisionData, toPublicationData, toSnapshot,
 } from "./publicationService.js";
 
-export const trashEnabled = () => process.env.HOMEWORK_TRASH_ENABLED === "true";
 const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const missing = () => error("未找到该作业或回收记录", "HOMEWORK_TRASH_NOT_FOUND", 404);
 const expired = () => error("已过恢复期限", "HOMEWORK_TRASH_EXPIRED", 410);
@@ -28,8 +27,7 @@ export function nextMidnight(now) {
     return new Date(local.setUTCHours(24, 0, 0, 0) - offset);
 }
 
-async function identity(tx, {screenBinding, accountId}, receiptOnly = false) {
-    if (!receiptOnly && !trashEnabled()) throw missing();
+async function identity(tx, {screenBinding, accountId}) {
     if (screenBinding) {
         const screen = await lockScreenPublicationScope(tx, screenBinding);
         const actor = "screen:" + hash([screen.id, screen.schoolId, screen.administrativeClassId,
@@ -80,7 +78,7 @@ async function prior(tx, actor, clientRequestId) {
 
 export function trashReceipt(input) {
     return prisma.$transaction(async tx => {
-        const actor = await identity(tx, input, true);
+        const actor = await identity(tx, input);
         const row = await prior(tx, actor, input.clientRequestId);
         if (!row) throw missing();
         await destination(tx, actor, row.workspaceId);

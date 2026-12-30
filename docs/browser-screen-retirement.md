@@ -10,7 +10,7 @@
 
 ## 班笺通知回执
 
-先应用 `20261230000000_banjian_notice_delivery` 并更新 Prisma 客户端，再部署 KV、教师端和班笺。核对作业相关迁移及开关，通知不依赖回收站开关。用原生会话验证 `feed` 返回 `banjianNoticeDelivery: true`，缺少该字段的旧 KV 不触发上报。回退时保留表，旧客户端可继续读通知。
+先应用 `20261230000000_banjian_notice_delivery` 并更新 Prisma 客户端，再部署 KV、教师端和班笺。核对作业相关迁移，通知回执与回收站独立运行。用原生会话验证 `feed` 返回 `banjianNoticeDelivery: true`，缺少该字段的旧 KV 不触发上报。回退时保留表，旧客户端可继续读通知。
 
 班笺向 `POST /api/v2/classroom-screens/notification-deliveries/banjian` 发送 `items`，每项只含 `publicationId`、`revision`、`displayed`。仅在当前绑定、目标范围和有效版本均匹配时记入。按绑定和通知保留当前版本的首次收到和首次展示时间，均取服务器接收时间。新版重新统计，迟到的旧版本不能覆盖新版。班笺不提交手动确认。历史网页回执和 NPEduTools 设备记录各自独立。
 

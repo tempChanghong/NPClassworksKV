@@ -43,9 +43,11 @@ test("homework trash isolates deliveries, serializes conflicting writes and expi
         const list = () => listTrash({...device, workspaceId: a.id});
         t.mock.timers.enable({apis: ["Date"], now: new Date("2026-12-29T15:59:30Z")});
         assert.equal(nextMidnight(new Date()).toISOString(), "2026-12-29T16:00:00.000Z");
+        delete process.env.HOMEWORK_TRASH_ENABLED;
+        assert.deepEqual(await list(), []);
+        // A stale deployment setting must not disable any part of the trash lifecycle.
         process.env.HOMEWORK_TRASH_ENABLED = "false";
-        await assert.rejects(list(), {statusCode: 404});
-        process.env.HOMEWORK_TRASH_ENABLED = "true";
+        assert.deepEqual(await list(), []);
         const {default: router} = await import("../routes/v2/classroom-screens.js");
         const {default: errorHandler} = await import("../middleware/errorHandler.js");
         const server = express().use(express.json(), router, errorHandler).listen(0, "127.0.0.1");
@@ -184,8 +186,7 @@ test("homework trash isolates deliveries, serializes conflicting writes and expi
         const sharedHistory = await prisma.publicationRevision.findFirst({where: {publicationId: shared.id, revision: 1}});
         assert.equal(sharedHistory.snapshot.content, "另一条共享作业");
         assert.equal((await pub.getPublication({...teacher, publicationId: other.id})).content, "并发删除");
-        process.env.HOMEWORK_TRASH_ENABLED = "false";
-        assert.equal((await page()).status, 404);
+        assert.equal((await page()).status, 200);
         assert.equal(await purgeTrash(), 0);
         assert.deepEqual(await trashReceipt({...device, clientRequestId: expiring.clientRequestId}), expiring);
         assert.equal((await pub.getScreenPublicationReceipt({...device, clientRequestId: input.clientRequestId})).publicationId, first.id);

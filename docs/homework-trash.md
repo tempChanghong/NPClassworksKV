@@ -1,10 +1,12 @@
 # 作业删除与当日回收站
 
-## 开放顺序
+## 部署与兼容
 
-1. 所有 KV 实例先应用 `20261229000000_homework_trash` 迁移、更新 Prisma 客户端并部署支持回收站的版本。旧实例没有历史恢复限制，请勿在混布时开放。
-2. `HOMEWORK_TRASH_ENABLED` 默认关闭。先在隔离环境设为 `true`，联验班笺原生登录、教师端和学生作业板。旧网页大屏应返回 410，见[退役与接管验收](browser-screen-retirement.md)。生产开放另行安排。大屏仅在 `GET /api/v2/classroom-screens/session` 返回 `publicationTrash: true` 时显示入口。教师端以同一开关控制的 `GET /api/v2/publications` 发布列表中的 `publicationTrash: true` 为准。
-3. 回退时先关开关。保留迁移及新版 KV 处理回执、拦截旧版本重新附加目标、清理到期内容。关闭期间无法移入、列举或恢复，到期时间照常计算。还有待恢复项时应先通知教师。
+所有学校始终支持作业删除与当日回收站。旧部署中残留的 `HOMEWORK_TRASH_ENABLED=false` 不再生效。无需逐校修改数据。操作仍需校验身份、班组、作业来源和版本。
+
+- 先应用 `20261229000000_homework_trash` 迁移并更新 Prisma 客户端。所有 KV 实例升级后再更新网页，避免新旧实例对删除和历史恢复的处理不一致。
+- 教师发布列表和班笺原生会话始终返回 `publicationTrash: true`，兼容已有客户端。班笺可管理范围仍由服务端筛选。旧网页大屏入口保持[退役](browser-screen-retirement.md)。
+- 回退时保留迁移，使用支持回执、历史恢复限制与到期清理的兼容版本，确保已删除的作业仍可在期限内恢复。
 
 ## 调用
 

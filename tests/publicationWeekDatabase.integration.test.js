@@ -165,12 +165,6 @@ test("the authenticated classroom feed includes every linked teaching group whil
         return {status: response.status, ...(await response.json())};
     }
 
-    const previousTrash = process.env.HOMEWORK_TRASH_ENABLED;
-    t.after(() => {
-        if (previousTrash === undefined) delete process.env.HOMEWORK_TRASH_ENABLED;
-        else process.env.HOMEWORK_TRASH_ENABLED = previousTrash;
-    });
-    process.env.HOMEWORK_TRASH_ENABLED = "true";
     const readScreen = async path => {
         const response = await fetch(base + "/classroom-screens/" + path, {headers: {"X-Classworks-Screen-Token": token}});
         assert.equal(response.status, 200);
@@ -183,6 +177,7 @@ test("the authenticated classroom feed includes every linked teaching group whil
         const targetIds = [room.id, ...groupIds];
         if ([1, 10, 30].includes(count)) {
             const session = await readScreen("session");
+            assert.equal(session.publicationTrash, true);
             assert.equal(session.publicationTrashPages, true);
             assert.deepEqual(new Set(session.trashWorkspaceIds), new Set(targetIds));
             const start = performance.now();

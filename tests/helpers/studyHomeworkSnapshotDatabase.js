@@ -136,14 +136,12 @@ export async function verifyStudyHomeworkSnapshotDatabase(t, {fixture, request, 
     assert.equal((await read(nextReplica, 1, restored.data.snapshotId)).error.code, 'HOMEWORK_CHANGED');
 
     await t.test('a trash and restore between batches each invalidate pending chunks', async () => {
-      const previous = process.env.HOMEWORK_TRASH_ENABLED;
       const other = await prisma.subject.create({data: {schoolId: f.school.id, code: 'EXTRA', name: '数学'}});
       await prisma.workspace.update({where: {id: f.workspace.id}, data: {
         subjectRules: {create: {subjectId: other.id, deliveryMode: 'ADMIN_CLASS'}},
       }});
       const scope = {accountId: f.account.id, workspaceId: f.workspace.id};
       try {
-        process.env.HOMEWORK_TRASH_ENABLED = 'true';
         const row = await prisma.publication.create({data: {
           type: 'ASSIGNMENT', status: 'PUBLISHED', title: '校对', content: '第八题', subjectId: other.id,
           authorAccountId: f.account.id, boardDate: new Date(date), publishAt: new Date(Date.now() - 1000),
@@ -166,8 +164,6 @@ export async function verifyStudyHomeworkSnapshotDatabase(t, {fixture, request, 
         assert.notEqual(refreshed.data.snapshotId, before.data.snapshotId);
         assert.notEqual(refreshed.data.snapshotId, removed.data.snapshotId);
       } finally {
-        if (previous === undefined) delete process.env.HOMEWORK_TRASH_ENABLED;
-        else process.env.HOMEWORK_TRASH_ENABLED = previous;
         await prisma.homeworkTrashReceipt.deleteMany({where: {workspaceId: f.workspace.id}});
         await prisma.homeworkTrash.deleteMany({where: {schoolId: f.school.id}});
         await prisma.publication.deleteMany({where: {subjectId: other.id}});
