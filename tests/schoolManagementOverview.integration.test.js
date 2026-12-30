@@ -343,15 +343,18 @@ test("school management overview reflects real PostgreSQL state without false po
         assert.equal(taskFor(overview, "SCREEN_AWAITING_PAIRING", native.id), undefined);
         assert.equal(taskFor(overview, "SCREEN_REPAIR_REQUIRED", native.id), undefined);
 
-        // The browser state must react to web evidence (login code / activation / heartbeat).
+        // Legacy activation and heartbeat must never establish a Banjian login.
         // A login code alone is web intent, not a native pairing, so the native side stays out of it.
         const pending = await makeScreen(f, workspace, {name: "仅填登录码大屏", loginCode: "3917"});
         const contrast = await current(f);
         const pendingRow = contrast.screens.find((screen) => screen.screenId === pending.id);
         assert.ok(pendingRow);
         assert.equal(pendingRow.native.state, "NOT_APPLICABLE");
-        assert.notEqual(pendingRow.browser.state, webRow.browser.state,
-            "browser state must be derived from loginCode / activatedAt / lastHeartbeatAt");
+        for (const screen of [webRow, pendingRow]) {
+            assert.deepEqual(screen.browser, {state: "NOT_APPLICABLE", lastReportedAt: null});
+            assert.equal(screen.banjian.lastReportedAt, null);
+            assert.notEqual(screen.banjian.state, "LOGIN_RECORDED");
+        }
     });
 
     await t.test("browser login and heartbeat are never native report evidence", async () => {
@@ -423,10 +426,10 @@ test("school management overview reflects real PostgreSQL state without false po
 
         const after = await current(f);
         const second = (id) => after.screens.find((item) => item.screenId === id);
-        assert.equal(second(unproven.id).browser.state, "AWAITING_LOGIN");
+        assert.equal(second(unproven.id).browser.state, "NOT_APPLICABLE");
         assert.equal(second(unproven.id).native.state, "NOT_APPLICABLE");
         assert.equal(second(passwordOnly.id).native.state, "AWAITING_PAIRING");
-        assert.equal(second(prepared.id).browser.state, "AWAITING_LOGIN");
+        assert.equal(second(prepared.id).browser.state, "NOT_APPLICABLE");
         assert.equal(second(prepared.id).native.state, "AWAITING_PAIRING",
             "a web login code must never substitute for the missing device");
         assert.equal(taskFor(after, "SCREEN_AWAITING_PAIRING", unproven.id), undefined);
@@ -606,14 +609,15 @@ test("school management overview reflects real PostgreSQL state without false po
             managerAccountId: f.account.id, schoolId: f.school.id, deployment,
         });
         assert.equal(implicit.term.id, activeTerm.id, "no termId still means the ACTIVE term");
-        const metricsFrom = ({courseGroups, teachers, onlineScreens, browserScreens, errors, warnings}) =>
-            ({courseGroups, teachers, onlineScreens, browserScreens, errors, warnings});
+        const metricsFrom = ({courseGroups, teachers, onlineScreens, browserScreens, banjianLoginScreens, errors, warnings}) =>
+            ({courseGroups, teachers, onlineScreens, browserScreens, banjianLoginScreens, errors, warnings});
         const active = await getCurrentSchoolManagementOverview({managerAccountId: f.account.id, schoolId: f.school.id,
             deployment, screenDuty: true});
         assert.deepEqual(active.metrics, metricsFrom(implicit.summary));
         assert.deepEqual([active.metrics.courseGroups, active.metrics.teachers, active.metrics.onlineScreens, active.metrics.browserScreens],
-            [1, 1, 1, 2], "only active spaces count, shared teacher counts once, and native-only screens do not count as browser duty");
-        assert.ok(active.tasks.some(task => task.code === "SCREEN_WEB_ACCOUNT_REQUIRED"));
+            [1, 1, 0, 0], "retired browser screens never count as online or in use");
+        assert.equal(active.metrics.banjianLoginScreens, 0);
+        assert.ok(!active.tasks.some(task => /^SCREEN_(WEB_|OFFLINE|DEGRADED|NOT_ACTIVATED)/.test(task.code)));
         const scoped = await getScopedSchoolManagementOverview({managerAccountId: f.account.id, schoolId: f.school.id,
             termId: oldTerm.id, deployment});
         assert.equal(scoped.term.id, oldTerm.id);
@@ -660,7 +664,7 @@ test("school management overview reflects real PostgreSQL state without false po
 
         const webRow = overview.screens.find((item) => item.screenId === webScreen.id);
         assert.equal(webRow.native.state, "NOT_APPLICABLE", "a web-only screen gets no native verdict");
-        assert.notEqual(webRow.browser.state, "NOT_APPLICABLE", "its web evidence still counts");
+        assert.equal(webRow.browser.state, "NOT_APPLICABLE");
         for (const code of ["SCREEN_AWAITING_PAIRING", "SCREEN_AWAITING_REPORT", "SCREEN_NEEDS_VERIFICATION",
             "SCREEN_REPAIR_REQUIRED"]) {
             assert.equal(taskFor(overview, code, webScreen.id), undefined,

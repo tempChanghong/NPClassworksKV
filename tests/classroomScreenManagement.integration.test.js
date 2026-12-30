@@ -373,6 +373,9 @@ test("classroom screen duty", {skip}, async (t) => {
         assert.ok(native.nativeScreenLoginAt);
         assert.equal(native.browserState, "NOT_APPLICABLE");
         assert.equal(native.browserBound, false);
+        assert.equal(native.deviceBound, true);
+        assert.equal(native.banjian.state, "LOGIN_RECORDED");
+        assert.equal(native.banjian.lastReportedAt, native.nativeScreenLoginAt);
         assert.equal(native.firstLoginAt, null);
         assert.equal(native.heartbeatAt, null);
         const accounts = data(await call(room.adminToken, "GET", `/api/v2/admin/schools/${school}/classroom-screens`));
@@ -445,7 +448,7 @@ test("classroom screen duty", {skip}, async (t) => {
             failure(await preview({action, commandType: "REFRESH_DATA", loginCode: `${PREFIX}-OTHER`}), 409, "SCREEN_DUTY_CLASS_CHANGED");
         const before = await bindingRow(bindingId), adjacent = await bindingRow(f.first.binding.id);
         const unlink = await prepared(f, {...source, action: "UNBIND_BROWSER"});
-        assert.match(unlink.previewed.impact.browser, /归档期间无法网页登录/);
+        assert.match(unlink.previewed.impact.browser, /归档期间无法登录班笺/);
         assert.doesNotMatch(unlink.previewed.impact.native, /继续使用/);
         data(await apply(f, unlink));
         const unlinked = await bindingRow(bindingId);
@@ -461,7 +464,7 @@ test("classroom screen duty", {skip}, async (t) => {
         assert.equal(await receiptRow(f.school.id, stale.requestId), null);
         data(await apply(f, await prepared(f, {...source, action: "DISABLE"})));
         const restore = await prepared(f, {...source, action: "ENABLE"});
-        assert.match(restore.previewed.impact.browser, /仅恢复原绑定.*归档期间无法网页登录/);
+        assert.match(restore.previewed.impact.browser, /仅恢复原绑定.*归档期间无法登录班笺/);
         data(await apply(f, restore));
         failure(await call(null, "POST", "/api/v2/classroom-screens/login", {schoolCode: f.school.code,
             loginCode: `${PREFIX}-HISTORY`, pin: PIN, deviceFingerprint: `browser-${randomUUID()}`}), 409, "SCREEN_BINDING_INACTIVE");

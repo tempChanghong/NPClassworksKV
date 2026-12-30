@@ -21,6 +21,14 @@ export function currentNativeLogin(row) {
         event.metadata?.snapshot === bindingSnapshot(row) ? event.createdAt : null;
 }
 
+// Login evidence only. Neither the device binding nor this event is a live heartbeat.
+export function banjianObservation(row, now) {
+    const login = currentNativeLogin(row);
+    if (login && login <= now) return {state: "LOGIN_RECORDED", lastReportedAt: login};
+    if (row.deviceFingerprint) return {state: "BOUND", lastReportedAt: null};
+    return {state: row.loginCode && row.pinHash ? "CONFIGURED" : "NOT_CONFIGURED", lastReportedAt: null};
+}
+
 // Transport compatibility filter for deployed browsers. This is not device attestation.
 // Native clients still have to pass the existing PIN, fingerprint and token checks.
 export function browserScreenRequest(headers = {}) {

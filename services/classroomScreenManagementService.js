@@ -1,5 +1,5 @@
 import {prisma} from "../utils/prisma.js";
-import {currentNativeLogin, latestNativeLogin} from "./browserScreenRetirement.js";
+import {banjianObservation, latestNativeLogin} from "./browserScreenRetirement.js";
 import {readDeployment} from "../domain/npep/deployment.js";
 import {normalizeScreenLoginCode, validateScreenLoginCode, validateScreenPin} from "../domain/classroomScreenAccount.js";
 import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
@@ -7,7 +7,7 @@ import {activationHash, lockTermActivation, termActivationTransaction} from "./a
 import {createClassroomScreenAccount, configureClassroomScreenAccount, resetClassroomScreenDevice,
     updateClassroomScreenAccount} from "./classroomScreenService.js";
 import {classroomScreenCommandTypes, enqueueClassroomScreenCommand, observeClassroomScreenCommand} from "./classroomScreenDutyService.js";
-import {browserObservation, nativeObservation, verifiedDeployment} from "./schoolManagementOverviewService.js";
+import {nativeObservation, verifiedDeployment} from "./schoolManagementOverviewService.js";
 import {currentTermActivation, retainedTermScreens} from "./termActivationReceipts.js";
 
 const actions = new Set(["CREATE", "CONFIGURE", "RENAME", "CHANGE_LOGIN", "RESET_PIN", "UNBIND_BROWSER", "MOVE", "DISABLE", "ENABLE", "COMMAND"]);
@@ -15,7 +15,7 @@ const pinActions = new Set(["CREATE", "CONFIGURE", "RESET_PIN"]);
 const requestIdValid = value => typeof value === "string" && /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(value);
 const idValid = value => typeof value === "string" && value.length > 0 && value.length <= 191 && value.trim() === value;
 const fail = (message, code, status = 409) => authorizationError(message, code, status);
-const stale = () => fail("大屏、网页凭据或目标班级已有变化，请重新核对。本次未写入。", "SCREEN_DUTY_STALE");
+const stale = () => fail("大屏、班笺凭据或目标班级已有变化，请重新核对。本次未写入。", "SCREEN_DUTY_STALE");
 const unchangedLoginCode = "SCREEN_DUTY_LOGIN_UNCHANGED";
 const missing = () => fail("未找到该大屏绑定。", "SCREEN_BINDING_NOT_FOUND", 404);
 const readOptions = {isolationLevel: "RepeatableRead", timeout: 20000};
@@ -63,31 +63,31 @@ const versionFields = row => [basic(row), row.credentialVersion, row.npepBinding
 function describeImpact(plan, binding, roomActive) {
     const blocked = roomActive ? "绑定停用期间" : binding?.administrativeClass.term.status === "ARCHIVED" ? "原学期归档期间" :
         binding?.administrativeClass.term.status === "DRAFT" ? "原学期为草稿期间" : "原班停用期间";
-    const webBlocked = `${blocked}无法网页登录。`;
+    const webBlocked = `${blocked}无法登录班笺。`;
     const credentialImpact = "尚未完成的配对、换机或受保护操作可能需要重新发起。";
     const credentialNative = roomActive && binding?.isActive ? `已配对的 NPEduTools 可继续使用。${credentialImpact}` :
-        `这项网页操作不恢复原生授权。${credentialImpact}`;
+        `这项账号操作不恢复原生授权。${credentialImpact}`;
     switch (plan.action) {
-    case "CREATE": return {browser: "为目标班新建一台屏及网页账号，第一次登录时绑定浏览器。", native: "这台新屏可按既有流程在现场接入。"};
+    case "CREATE": return {browser: "为目标班新建一台屏及班笺账号，首次登录时绑定设备。", native: "这台新屏可按既有流程在现场接入。"};
     case "CONFIGURE": case "CHANGE_LOGIN": case "RESET_PIN":
-        return {browser: "网页会话立即失效，原浏览器绑定保留。" + (binding.isActive ? "请用保存后的账号和 PIN 重新登录。" : webBlocked),
+        return {browser: "原班笺会话立即失效，原设备绑定保留。" + (binding.isActive ? "请用保存后的账号和 PIN 重新登录。" : webBlocked),
             native: credentialNative};
     case "UNBIND_BROWSER":
-        return {browser: "浏览器绑定会解除，原网页会话失效。" + (roomActive && binding.isActive ?
-            binding.loginCode && binding.pinHash ? "可用原账号与 PIN 在目标浏览器重新登录。" : "可按原网页登录方式重新绑定。" : webBlocked),
+        return {browser: "设备绑定会解除，原班笺会话失效。" + (roomActive && binding.isActive ?
+            binding.loginCode && binding.pinHash ? "可用原账号与 PIN 在新设备登录班笺。" : "请先配置班笺账号。" : webBlocked),
             native: credentialNative};
     case "MOVE":
-        return {browser: "旧网页会话立即失效。账号、PIN 与浏览器绑定保留，请重新登录后核对新班。",
+        return {browser: "旧班笺会话立即失效。账号、PIN 与设备绑定保留，请重新登录后核对新班。",
             native: "若已有原生配对，授权会失效。请在教室按新班和同一大屏编号重新配对。"};
     case "DISABLE":
-        return {browser: roomActive ? "停用期间网页不能值守。账号、PIN 和浏览器绑定保留，恢复后可用原账号与 PIN 登录。" :
-            `将原绑定设为停用，保留网页账号、PIN 与浏览器绑定。${webBlocked}`,
+        return {browser: roomActive ? "停用期间无法登录班笺。账号、PIN 和设备绑定保留，恢复后可用原账号与 PIN 登录。" :
+            `将原绑定设为停用，保留班笺账号、PIN 与设备绑定。${webBlocked}`,
             native: "若已有原生配对，授权会失效。恢复后需到教室重新配对。"};
     case "ENABLE":
-        return {browser: roomActive ? "按原账号与浏览器绑定恢复网页值守。若网页已退出，请重新登录。" :
+        return {browser: roomActive ? "恢复原账号与设备绑定。请在班笺中核对登录状态。" :
             `仅恢复原绑定的启用状态。${webBlocked}`,
             native: "先前已失效的原生授权仍然失效。具备接入条件后需按原流程现场重新配对。"};
-    case "RENAME": return {browser: "网页账号、PIN、浏览器绑定和会话继续有效。", native: "原有 NPEduTools 配对可继续使用。"};
+    case "RENAME": return {browser: "班笺账号、PIN、设备绑定和会话继续有效。", native: "原有 NPEduTools 配对可继续使用。"};
     default: return {browser: plan.commandType === "REFRESH_DATA" ? "收到网页实际刷新数据的回执后才显示已刷新。" :
         "网页空闲时接收重载指令。接收回执不证明页面已重载。", native: "此指令只发给该屏的网页值守。"};
     }
@@ -110,12 +110,12 @@ async function buildPreview(tx, schoolId, plan) {
         !["ENABLE", "RENAME"].includes(plan.action)))
         throw fail("大屏已停用，请先核对是否恢复。", "SCREEN_DUTY_INACTIVE");
     if (plan.action === "CONFIGURE" && binding.loginCode && binding.pinHash)
-        throw fail("网页账号已配置，可修改账号或单独重置 PIN。", "SCREEN_DUTY_ACCOUNT_EXISTS");
+        throw fail("班笺账号已配置，可修改账号或单独重置 PIN。", "SCREEN_DUTY_ACCOUNT_EXISTS");
     if (["CHANGE_LOGIN", "RESET_PIN", "UNBIND_BROWSER", "COMMAND"].includes(plan.action) && (!binding.loginCode || !binding.pinHash)
         && !(binding.deviceFingerprint && (plan.action === "COMMAND" || plan.sourceTermId && plan.action === "UNBIND_BROWSER")))
-        throw fail("请先为这台屏配置网页账号。", "SCREEN_DUTY_ACCOUNT_REQUIRED");
+        throw fail("请先为这台屏配置班笺账号。", "SCREEN_DUTY_ACCOUNT_REQUIRED");
     if (plan.sourceTermId && plan.action === "UNBIND_BROWSER" && !binding.deviceFingerprint)
-        throw fail("这台屏没有待解除的浏览器绑定。", "SCREEN_DUTY_BROWSER_NOT_BOUND");
+        throw fail("这台屏没有待解除的设备绑定。", "SCREEN_DUTY_BROWSER_NOT_BOUND");
     if (plan.action === "CHANGE_LOGIN" && plan.loginCode === normalizeScreenLoginCode(binding.loginCode))
         throw fail("短账号未变，无需保存。", unchangedLoginCode, 422);
     if (plan.action === "MOVE" && binding.administrativeClassId === target.id)
@@ -128,7 +128,7 @@ async function buildPreview(tx, schoolId, plan) {
     if (plan.loginCode) {
         const duplicate = await tx.classroomScreenBinding.findFirst({where: {schoolId, loginCode: plan.loginCode,
             ...(binding ? {NOT: {id: binding.id}} : {})}, select: {id: true}});
-        if (duplicate) throw fail("本校已使用该网页账号，请换一个短账号。", "SCREEN_LOGIN_CODE_EXISTS");
+        if (duplicate) throw fail("本校已使用该班笺账号，请换一个短账号。", "SCREEN_LOGIN_CODE_EXISTS");
     }
     const otherScreens = target ? await tx.classroomScreenBinding.findMany({where: {schoolId, administrativeClassId: target.id},
         select: {id: true, name: true, isActive: true}, orderBy: {id: "asc"}}) : [];
@@ -267,12 +267,10 @@ export function getScreenDuty({managerAccountId, schoolId, bindingId, includeHis
         const round = includeHistorical ? await currentTermActivation(tx, schoolId, term?.id) : null;
         const awaitingPlacement = new Set(round ? (await retainedTermScreens(tx, schoolId, term.id, round)).map(row => row.bindingId) : []);
         const screens = bindings.map(row => {
-            const browser = browserObservation(row, now);
+            const banjian = banjianObservation(row, now);
             const enabled = row.isActive && roomLabel(row.administrativeClass).active;
-            const heartbeatAt = enabled ? browser.lastReportedAt : null;
-            const nativeScreenLoginAt = currentNativeLogin(row);
-            const browserState = !enabled ? "DISABLED" : nativeScreenLoginAt ? "NOT_APPLICABLE" :
-                browser.state === "NOT_APPLICABLE" ? "NEEDS_ACCOUNT" : browser.state;
+            const nativeScreenLoginAt = banjian.lastReportedAt;
+            const browserState = enabled ? "NOT_APPLICABLE" : "DISABLED";
             const nativeDevices = byScreen.get(row.id) ?? [];
             const native = nativeObservation(row, nativeDevices, config, now);
             const current = enabled && config && nativeDevices.find(device => device.state === "ACTIVE" && device.bindingRevision === row.npepBindingRevision &&
@@ -280,13 +278,11 @@ export function getScreenDuty({managerAccountId, schoolId, bindingId, includeHis
                 device.serverInstanceId === config.serverInstanceId && device.credentialExpiresAt > now);
             return {...basic(row), ...(includeHistorical ? {room: scopedRoom(row.administrativeClass),
                 ...(awaitingPlacement.has(row.id) ? {placementTermId: term.id, activationRequestId: round.requestId} : {})} : {}),
-                credentialVersion: row.credentialVersion, browserState, nativeScreenLoginAt,
+                credentialVersion: row.credentialVersion, browserState, nativeScreenLoginAt, banjian, deviceBound: Boolean(row.deviceFingerprint),
                 browserBound: !nativeScreenLoginAt && Boolean(row.deviceFingerprint),
                 firstLoginAt: nativeScreenLoginAt ? null : row.firstWebLoginAt,
-                heartbeatAt, previousHeartbeatAt: heartbeatAt === null && row.lastHeartbeatAt && row.lastHeartbeatAt <= now ? row.lastHeartbeatAt : null,
-                pendingUploads: heartbeatAt && Number.isInteger(row.runtimeStatus?.pendingUploads) ? row.runtimeStatus.pendingUploads : null,
-                syncProblem: heartbeatAt && (row.runtimeStatus?.lastError || row.runtimeStatus?.online === false ||
-                    row.runtimeStatus?.realtimeConnected === false) ? true : false,
+                heartbeatAt: null, previousHeartbeatAt: row.lastHeartbeatAt && row.lastHeartbeatAt <= now ? row.lastHeartbeatAt : null,
+                pendingUploads: null, syncProblem: false,
                 nativeState: native.state, nativeReportedAt: native.lastReportedAt, nativePairedAt: current?.createdAt ?? null,
                 commands: row.commands.map(command => ({id: command.id, type: command.type,
                     state: observeClassroomScreenCommand(command, row, now), createdAt: command.createdAt,

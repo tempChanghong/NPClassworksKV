@@ -1,12 +1,11 @@
 import {prisma} from "../utils/prisma.js";
-import {currentNativeLogin, latestNativeLogin} from "./browserScreenRetirement.js";
+import {banjianObservation, latestNativeLogin} from "./browserScreenRetirement.js";
 import {assertSchoolManager, authorizationError} from "./academicAuthorizationService.js";
 import {getTeachingRelationshipOverview} from "./teachingRelationshipService.js";
 import {getStaffResponsibilityOverview} from "./staffResponsibilityService.js";
 import {retainedTermScreens} from "./termActivationReceipts.js";
 import {teacherScope} from "./schoolTeacherAccountsService.js";
 import {localProviderId} from "../domain/localAccount.js";
-import {classroomScreenDutyState, currentBrowserHeartbeat} from "../domain/classroomScreenDuty.js";
 import {assertDeployment, readDeployment} from "../domain/npep/deployment.js";
 import {NpepError} from "../domain/npep/wire.js";
 
@@ -35,31 +34,6 @@ export function schoolManagementAdminUrl() {
 
 function seenAt(value, now) {
     return value instanceof Date && Number.isFinite(value.getTime()) && value.getTime() <= now.getTime() ? value : null;
-}
-
-export function browserObservation(screen, now) {
-    if (currentNativeLogin(screen)) return noObservation("NOT_APPLICABLE");
-    const legacyBinding = !screen.loginCode && Boolean(screen.deviceFingerprint);
-    if (!legacyBinding && !screen.loginCode && !screen.activatedAt && !screen.lastHeartbeatAt)
-        return noObservation("NOT_APPLICABLE");
-    const current = currentBrowserHeartbeat(screen);
-    const lastReportedAt = seenAt(current, now);
-    const activatedAt = seenAt(screen.activatedAt, now);
-    if (!legacyBinding && !activatedAt) {
-        return {state: screen.loginCode && !screen.activatedAt ? "AWAITING_LOGIN" : "UNKNOWN", lastReportedAt};
-    }
-    if (screen.loginCode && !lastReportedAt && (screen.webLoginCredentialVersion != null
-        ? screen.webLoginCredentialVersion !== screen.credentialVersion : screen.credentialVersion > 1))
-        return noObservation("AWAITING_LOGIN");
-    if (current && !lastReportedAt) return noObservation("UNKNOWN");
-    if (!lastReportedAt || activatedAt && lastReportedAt < activatedAt)
-        return {state: "AWAITING_HEARTBEAT", lastReportedAt};
-    // Fingerprint-bound browser tokens predate the account activation timestamp.
-    const dutyState = classroomScreenDutyState({...screen, activatedAt: activatedAt ?? lastReportedAt}, now.getTime());
-    const runtime = screen.runtimeStatus;
-    const verified = dutyState === "OFFLINE" ||
-        typeof runtime?.online === "boolean" && typeof runtime.realtimeConnected === "boolean";
-    return {state: verified ? dutyState : "UNKNOWN", lastReportedAt};
 }
 
 function acceptedReport(device, now) {
@@ -109,8 +83,8 @@ async function readTerm(client, scope, term, deployment, now, includeCourseGroup
             where: {schoolId: scope.schoolId, administrativeClass: {termId: term.id, type: "ADMIN_CLASS", isActive: true}},
             select: {id: true, administrativeClassId: true, name: true, isActive: true, loginCode: true, deviceFingerprint: true, activatedAt: true,
                 schoolId: true, tokenHash: true, npepPairingRevision: true, auditLogs: latestNativeLogin,
-                lastHeartbeatAt: true, runtimeStatus: true, npepPrepared: true, npepPairingEnabled: true, npepBindingRevision: true,
-                credentialVersion: true, webLoginCredentialVersion: true, heartbeatBindingRevision: true, heartbeatCredentialVersion: true},
+                pinHash: true, npepPrepared: true, npepPairingEnabled: true, npepBindingRevision: true,
+                credentialVersion: true},
             orderBy: [{name: "asc"}, {id: "asc"}],
         }),
     ]);
@@ -147,14 +121,14 @@ async function readTerm(client, scope, term, deployment, now, includeCourseGroup
                 {workspaceId: room.id, workspaceName: room.name, targetTab: "screens", action: "PREPARE_SCREEN"}));
         }
         for (const binding of active) {
-            const browser = browserObservation(binding, now);
+            const banjian = banjianObservation(binding, now);
             const devices = groupedDevices.get(binding.id) ?? [];
             const native = term.status === "ACTIVE" ? nativeObservation(binding, devices, config, now) : noObservation("NOT_APPLICABLE");
             const screenName = sharedNames.get(binding.name).length > 1 ? `${binding.name}（编号 ${binding.id}）` : binding.name;
-            const screen = {classId: room.id, className: room.name, screenId: binding.id, screenName, browser, native,
-                nativeScreenLoginAt: currentNativeLogin(binding)};
+            const screen = {classId: room.id, className: room.name, screenId: binding.id, screenName, banjian, native,
+                browser: noObservation("NOT_APPLICABLE"), nativeScreenLoginAt: banjian.lastReportedAt};
             screens.push(screen);
-            appendScreenDiagnostics(diagnostics, screen, binding.runtimeStatus);
+            appendScreenDiagnostics(diagnostics, screen);
         }
     }
 
@@ -183,21 +157,14 @@ async function readTerm(client, scope, term, deployment, now, includeCourseGroup
             courseGroups: teaching.courseGroups.filter(item => item.isActive).length,
             teachers: assignedAccountIds.size, teachingAssignments: teaching.summary.teachingAssignments, screens: screens.length,
             activatedScreens: screenRows.filter(item => item.activatedAt).length,
-            browserScreens: screens.filter(item => item.browser.state !== "NOT_APPLICABLE").length,
-            onlineScreens: screens.filter(item => item.browser.state === "ONLINE").length,
-            attentionScreens: screens.filter(item => ["OFFLINE", "DEGRADED"].includes(item.browser.state)).length,
+            // Compatibility counters for clients that still decode the retired channel.
+            browserScreens: 0, onlineScreens: 0, attentionScreens: 0,
+            banjianLoginScreens: screens.filter(item => item.banjian.state === "LOGIN_RECORDED").length,
             errors, warnings, healthy: errors === 0 && warnings === 0,
         },
     };
 }
 
-const browserIssues = {
-    AWAITING_LOGIN: ["SCREEN_NOT_ACTIVATED", "网页大屏等待首次登录"],
-    AWAITING_HEARTBEAT: ["SCREEN_WEB_AWAITING_HEARTBEAT", "网页大屏已接入，等待值守心跳"],
-    OFFLINE: ["SCREEN_OFFLINE", "网页大屏近期未收到值守心跳"],
-    DEGRADED: ["SCREEN_DEGRADED", "网页大屏心跳显示运行异常"],
-    UNKNOWN: ["SCREEN_WEB_NEEDS_VERIFICATION", "网页大屏值守证据不足，待核对"],
-};
 const nativeIssues = {
     AWAITING_PAIRING: ["SCREEN_AWAITING_PAIRING", "等待现场接入 NPEduTools"],
     AWAITING_REPORT: ["SCREEN_AWAITING_REPORT", "NPEduTools 已配对，等待首次有效上报"],
@@ -205,15 +172,9 @@ const nativeIssues = {
     UNKNOWN: ["SCREEN_NEEDS_VERIFICATION", "NPEduTools 上报或配对状态待核对"],
 };
 
-function appendScreenDiagnostics(diagnostics, screen, runtimeStatus) {
-    const {screenId, screenName, classId, className, browser, native} = screen;
+function appendScreenDiagnostics(diagnostics, screen) {
+    const {screenId, screenName, classId, className, native} = screen;
     const details = {screenId, screenName, workspaceId: classId, workspaceName: className, targetTab: "screens"};
-    if (browserIssues[browser.state]) {
-        const [code, message] = browserIssues[browser.state];
-        diagnostics.push(diagnostic("SCREEN", "WARNING", code, `${className} · ${screenName}：${message}`,
-            {...details, action: "OPEN_WEB", lastReportedAt: browser.lastReportedAt, lastHeartbeatAt: browser.lastReportedAt,
-                ...(browser.state === "DEGRADED" ? {runtimeStatus} : {})}));
-    }
     if (nativeIssues[native.state]) {
         const [code, message] = nativeIssues[native.state];
         diagnostics.push(diagnostic("SCREEN", "WARNING", code, `${className} · ${screenName}：${message}`,
@@ -250,12 +211,6 @@ export async function getCurrentSchoolManagementOverview({managerAccountId, scho
         const {grades, administrativeClasses, screens} = result.summary;
         const tasks = await overviewTasks(client, result, {staffActions, staffReview, teacherAccountActions, managementAccountActions,
             courseGroupActions, screenDuty, structureActions, teacherAccessActions});
-        if (screenDuty) for (const screen of result.screens.filter(row => !row.nativeScreenLoginAt && row.browser.state === "NOT_APPLICABLE")) {
-            const {classId, className, screenId, screenName} = screen;
-            tasks.push(diagnostic("SCREEN", "WARNING", "SCREEN_WEB_ACCOUNT_REQUIRED",
-                `${className} · ${screenName}：网页账号待配置`,
-                {classId, screenId, action: "OPEN_SCREEN_DUTY", targetTab: "screens"}));
-        }
         if (termPreparation) {
             for (const row of await retainedTermScreens(client, schoolId, term.id)) {
                 tasks.push(diagnostic("SCREEN", "WARNING", "TERM_SCREEN_RETAINED_ORIGINAL",
@@ -289,8 +244,8 @@ export async function getScopedSchoolManagementOverview({managerAccountId, schoo
     }, {isolationLevel: "RepeatableRead", timeout: 15000});
 }
 
-function overviewMetrics({courseGroups, teachers, onlineScreens, browserScreens, errors, warnings}) {
-    return {courseGroups, teachers, onlineScreens, browserScreens, errors, warnings};
+function overviewMetrics({courseGroups, teachers, onlineScreens, browserScreens, banjianLoginScreens, errors, warnings}) {
+    return {courseGroups, teachers, onlineScreens, browserScreens, banjianLoginScreens, errors, warnings};
 }
 
 async function overviewTasks(client, result, options) {
