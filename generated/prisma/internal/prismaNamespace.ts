@@ -484,7 +484,8 @@ export const ModelName = {
   NpepSoftwareUpdate: 'NpepSoftwareUpdate',
   NpepEquipmentInventory: 'NpepEquipmentInventory',
   HomeworkTrash: 'HomeworkTrash',
-  HomeworkTrashReceipt: 'HomeworkTrashReceipt'
+  HomeworkTrashReceipt: 'HomeworkTrashReceipt',
+  TeachingBatchReceipt: 'TeachingBatchReceipt'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -500,7 +501,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "account" | "accountPreference" | "accountSession" | "appInstall" | "autoAuth" | "device" | "kVStore" | "school" | "npepWebsitePolicyState" | "npepClassroomActionState" | "schoolProfileReceipt" | "schoolStaffPolicyReceipt" | "classSubjectRuleReceipt" | "schoolHomeworkSettingsReceipt" | "instanceSetup" | "instanceSchoolTransfer" | "schoolMember" | "schoolManagementAuthority" | "schoolManagementLogin" | "schoolManagementAccountReceipt" | "academicTerm" | "administrativeClassCreation" | "administrativeClassBatchCreation" | "currentGradeCreation" | "schoolTeacherAccountReceipt" | "termPreparationReceipt" | "termDetailsReceipt" | "termActivationReceipt" | "gradeTeachingPlanReceipt" | "staffConfigurationReceipt" | "schoolTeacherAllocationReceipt" | "schoolOrganizationImportReceipt" | "termScreenPlacement" | "schoolTermActivation" | "currentCourseGroupReceipt" | "grade" | "schoolSubjectCreation" | "subject" | "workspace" | "workspaceSourceClass" | "administrativeClassSubject" | "workspaceMember" | "teachingAssignment" | "gradeLeadership" | "administrativeClassLeadership" | "workspaceMemberInvite" | "publication" | "publicationTarget" | "classroomScreenBinding" | "classroomScreenPublicationRejection" | "classroomScreenPublicationEditReceipt" | "npepNoiseDevice" | "npepStudyReport" | "npepNoiseScheduleDevice" | "npepExamPlanDevice" | "npepExamPlan" | "npepRuntimePolicy" | "npepRuntimeOperation" | "npepDeployment" | "npepPairing" | "npepScreenPairingTicket" | "npepDevice" | "npepManagedUninstallGrant" | "npepStudyDevice" | "npepStudyHomeworkSnapshot" | "npepFieldActionReceipt" | "npepSessionReceipt" | "npepAudit" | "npepNoiseSchedulePolicy" | "npepNoiseScheduleRequest" | "npepNoiseDisplaySetting" | "npepNoiseDisplayReturn" | "npepNoiseDisplaySettingRequest" | "npepNoiseDisplayPresence" | "npepNoiseManagementDevice" | "npepStudySetting" | "npepStudySettingRequest" | "npepRateLimit" | "auditLog" | "classroomScreenCommand" | "classroomScreenManagementReceipt" | "banjianNoticeDelivery" | "notificationScreenDelivery" | "administrativeClassStudent" | "classAttendanceDay" | "publicationRevision" | "npepNotificationSnapshot" | "npepNotificationExposure" | "npepNotificationReceipt" | "npepSeatingVersion" | "npepSeatingReceipt" | "npepStudyExitEvent" | "npepPhotoLease" | "npepStudyPhoto" | "npepClassManagement" | "npepManagementRequest" | "npepEquipmentPolicy" | "npepSoftwareUpdate" | "npepEquipmentInventory" | "homeworkTrash" | "homeworkTrashReceipt"
+    modelProps: "account" | "accountPreference" | "accountSession" | "appInstall" | "autoAuth" | "device" | "kVStore" | "school" | "npepWebsitePolicyState" | "npepClassroomActionState" | "schoolProfileReceipt" | "schoolStaffPolicyReceipt" | "classSubjectRuleReceipt" | "schoolHomeworkSettingsReceipt" | "instanceSetup" | "instanceSchoolTransfer" | "schoolMember" | "schoolManagementAuthority" | "schoolManagementLogin" | "schoolManagementAccountReceipt" | "academicTerm" | "administrativeClassCreation" | "administrativeClassBatchCreation" | "currentGradeCreation" | "schoolTeacherAccountReceipt" | "termPreparationReceipt" | "termDetailsReceipt" | "termActivationReceipt" | "gradeTeachingPlanReceipt" | "staffConfigurationReceipt" | "schoolTeacherAllocationReceipt" | "schoolOrganizationImportReceipt" | "termScreenPlacement" | "schoolTermActivation" | "currentCourseGroupReceipt" | "grade" | "schoolSubjectCreation" | "subject" | "workspace" | "workspaceSourceClass" | "administrativeClassSubject" | "workspaceMember" | "teachingAssignment" | "gradeLeadership" | "administrativeClassLeadership" | "workspaceMemberInvite" | "publication" | "publicationTarget" | "classroomScreenBinding" | "classroomScreenPublicationRejection" | "classroomScreenPublicationEditReceipt" | "npepNoiseDevice" | "npepStudyReport" | "npepNoiseScheduleDevice" | "npepExamPlanDevice" | "npepExamPlan" | "npepRuntimePolicy" | "npepRuntimeOperation" | "npepDeployment" | "npepPairing" | "npepScreenPairingTicket" | "npepDevice" | "npepManagedUninstallGrant" | "npepStudyDevice" | "npepStudyHomeworkSnapshot" | "npepFieldActionReceipt" | "npepSessionReceipt" | "npepAudit" | "npepNoiseSchedulePolicy" | "npepNoiseScheduleRequest" | "npepNoiseDisplaySetting" | "npepNoiseDisplayReturn" | "npepNoiseDisplaySettingRequest" | "npepNoiseDisplayPresence" | "npepNoiseManagementDevice" | "npepStudySetting" | "npepStudySettingRequest" | "npepRateLimit" | "auditLog" | "classroomScreenCommand" | "classroomScreenManagementReceipt" | "banjianNoticeDelivery" | "notificationScreenDelivery" | "administrativeClassStudent" | "classAttendanceDay" | "publicationRevision" | "npepNotificationSnapshot" | "npepNotificationExposure" | "npepNotificationReceipt" | "npepSeatingVersion" | "npepSeatingReceipt" | "npepStudyExitEvent" | "npepPhotoLease" | "npepStudyPhoto" | "npepClassManagement" | "npepManagementRequest" | "npepEquipmentPolicy" | "npepSoftwareUpdate" | "npepEquipmentInventory" | "homeworkTrash" | "homeworkTrashReceipt" | "teachingBatchReceipt"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -7978,6 +7979,80 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         }
       }
     }
+    TeachingBatchReceipt: {
+      payload: Prisma.$TeachingBatchReceiptPayload<ExtArgs>
+      fields: Prisma.TeachingBatchReceiptFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.TeachingBatchReceiptFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TeachingBatchReceiptPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.TeachingBatchReceiptFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TeachingBatchReceiptPayload>
+        }
+        findFirst: {
+          args: Prisma.TeachingBatchReceiptFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TeachingBatchReceiptPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.TeachingBatchReceiptFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TeachingBatchReceiptPayload>
+        }
+        findMany: {
+          args: Prisma.TeachingBatchReceiptFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TeachingBatchReceiptPayload>[]
+        }
+        create: {
+          args: Prisma.TeachingBatchReceiptCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TeachingBatchReceiptPayload>
+        }
+        createMany: {
+          args: Prisma.TeachingBatchReceiptCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.TeachingBatchReceiptCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TeachingBatchReceiptPayload>[]
+        }
+        delete: {
+          args: Prisma.TeachingBatchReceiptDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TeachingBatchReceiptPayload>
+        }
+        update: {
+          args: Prisma.TeachingBatchReceiptUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TeachingBatchReceiptPayload>
+        }
+        deleteMany: {
+          args: Prisma.TeachingBatchReceiptDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.TeachingBatchReceiptUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.TeachingBatchReceiptUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TeachingBatchReceiptPayload>[]
+        }
+        upsert: {
+          args: Prisma.TeachingBatchReceiptUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$TeachingBatchReceiptPayload>
+        }
+        aggregate: {
+          args: Prisma.TeachingBatchReceiptAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateTeachingBatchReceipt>
+        }
+        groupBy: {
+          args: Prisma.TeachingBatchReceiptGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.TeachingBatchReceiptGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.TeachingBatchReceiptCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.TeachingBatchReceiptCountAggregateOutputType> | number
+        }
+      }
+    }
   }
 } & {
   other: {
@@ -9393,6 +9468,17 @@ export const HomeworkTrashReceiptScalarFieldEnum = {
 export type HomeworkTrashReceiptScalarFieldEnum = (typeof HomeworkTrashReceiptScalarFieldEnum)[keyof typeof HomeworkTrashReceiptScalarFieldEnum]
 
 
+export const TeachingBatchReceiptScalarFieldEnum = {
+  schoolId: 'schoolId',
+  requestId: 'requestId',
+  actorId: 'actorId',
+  result: 'result',
+  digest: 'digest'
+} as const
+
+export type TeachingBatchReceiptScalarFieldEnum = (typeof TeachingBatchReceiptScalarFieldEnum)[keyof typeof TeachingBatchReceiptScalarFieldEnum]
+
+
 export const SortOrder = {
   asc: 'asc',
   desc: 'desc'
@@ -9957,6 +10043,7 @@ export type GlobalOmitConfig = {
   npepEquipmentInventory?: Prisma.NpepEquipmentInventoryOmit
   homeworkTrash?: Prisma.HomeworkTrashOmit
   homeworkTrashReceipt?: Prisma.HomeworkTrashReceiptOmit
+  teachingBatchReceipt?: Prisma.TeachingBatchReceiptOmit
 }
 
 /* Types for Logging */

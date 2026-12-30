@@ -151,7 +151,8 @@ export const ModelName = {
   NpepSoftwareUpdate: 'NpepSoftwareUpdate',
   NpepEquipmentInventory: 'NpepEquipmentInventory',
   HomeworkTrash: 'HomeworkTrash',
-  HomeworkTrashReceipt: 'HomeworkTrashReceipt'
+  HomeworkTrashReceipt: 'HomeworkTrashReceipt',
+  TeachingBatchReceipt: 'TeachingBatchReceipt'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -1544,6 +1545,17 @@ export const HomeworkTrashReceiptScalarFieldEnum = {
 } as const
 
 export type HomeworkTrashReceiptScalarFieldEnum = (typeof HomeworkTrashReceiptScalarFieldEnum)[keyof typeof HomeworkTrashReceiptScalarFieldEnum]
+
+
+export const TeachingBatchReceiptScalarFieldEnum = {
+  schoolId: 'schoolId',
+  requestId: 'requestId',
+  actorId: 'actorId',
+  result: 'result',
+  digest: 'digest'
+} as const
+
+export type TeachingBatchReceiptScalarFieldEnum = (typeof TeachingBatchReceiptScalarFieldEnum)[keyof typeof TeachingBatchReceiptScalarFieldEnum]
 
 
 export const SortOrder = {

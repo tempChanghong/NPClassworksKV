@@ -1647,3 +1647,13 @@ model HomeworkTrashReceipt {
 
   @@id([actor, clientRequestId])
 }
+
+model TeachingBatchReceipt {
+  schoolId  String @db.VarChar(191)
+  requestId String @db.Uuid
+  actorId   String @db.VarChar(191)
+  result    Json   @db.JsonB
+  digest    String @db.Char(64)
+
+  @@id([schoolId, requestId])
+}

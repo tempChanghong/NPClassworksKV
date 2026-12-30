@@ -5,6 +5,7 @@ import {randomUUID} from "node:crypto";
 import {prisma} from "../utils/prisma.js";
 import {
     commitCurrentTeachingAssignments,
+    previewTeachingBatch, commitTeachingBatch, getTeachingBatchReceipt,
     getCurrentTeachingAssignments,
     previewCurrentTeachingAssignments,
 } from "../services/currentTeachingAssignmentsService.js";
@@ -605,5 +606,90 @@ test("current teaching assignments never overwrite an existing primary teacher",
         const aWithSpaceMember = await get(a, aClass.id, aTerm.id);
         assert.equal(aWithSpaceMember.teachers.some((row) => row.id === spaceOnly.id), true,
             "本校空间成员应出现在候选里");
+    });
+});
+
+test("cross-grade teaching batches are atomic and receipts belong to the original manager", {
+    skip: !enabled, timeout: 120000,
+}, async (t) => {
+    const f = await makeSchool();
+    const term = await makeTerm(f);
+    const a = await makeGrade(term), b = await makeGrade(term, {code: "G2"});
+    const one = await makeAdminClass(term, a), two = await makeAdminClass(term, b);
+    const math = await makeSubject(f), physics = await makeSubject(f, {name: "物理"});
+    await makeClassSubject(one, math);
+    await makeClassSubject(one, physics);
+    await makeClassSubject(two, physics);
+    const teacher = await makeTeacher(f), other = await makeTeacher(f);
+    const actor = {schoolId: f.school.id, managerAccountId: f.account.id};
+    const assign = (room, subject) => ({gradeId: room.gradeId, classId: room.id, subjectId: subject.id,
+        accountId: teacher.id, action: "ASSIGN", position: "PRIMARY"});
+    const items = [assign(one, math), assign(two, physics)];
+    const review = async entries => {
+        const input = {termId: term.id, items: entries};
+        const {rows} = await previewTeachingBatch({...actor, input});
+        return {rows, input: {...input, requestId: randomUUID(),
+            items: entries.map((item, i) => ({...item, version: rows[i].version}))}};
+    };
+    const save = input => commitTeachingBatch({...actor, input});
+
+    await t.test("one stale or blocked row prevents every assignment, membership and receipt", async () => {
+        const {input} = await review(items);
+        const incumbent = await makeAssignment(two, physics, other);
+        assert.equal((await save(input)).state, "STALE");
+        assert.equal((await save((await review(items)).input)).state, "BLOCKED");
+        assert.deepEqual(await activeAssignments(one, math), []);
+        assert.equal(await prisma.workspaceMember.count({where: {accountId: teacher.id}}), 0);
+        assert.equal(await prisma.teachingBatchReceipt.count({where: {schoolId: f.school.id}}), 0);
+        await prisma.teachingAssignment.update({where: {id: incumbent.id}, data: {isActive: false}});
+    });
+
+    await t.test("simultaneous requests, normalized replay, request collision and receipt isolation", async () => {
+        const {input} = await review(items);
+        const args = {...actor, requestId: input.requestId};
+        await assert.rejects(getTeachingBatchReceipt(args), {code: "TEACHING_RECEIPT_NOT_FOUND"});
+        const [left, right] = await Promise.all([save(input), save(input)]);
+        assert.equal(left.state, "APPLIED");
+        assert.deepEqual(left, right);
+        assert.deepEqual(await save({...input, items: input.items.map(i => ({...i, assignmentId: null}))}), left);
+        assert.deepEqual(await getTeachingBatchReceipt(args), left);
+        assert.equal(await prisma.teachingBatchReceipt.count({where: {schoolId: f.school.id}}), 1);
+        await assert.rejects(save({...input, items: input.items.slice().reverse()}), {code: "TEACHING_BATCH_MISMATCH"});
+        await assert.rejects(getTeachingBatchReceipt({...args, managerAccountId: other.id}), {code: "SCHOOL_ADMIN_REQUIRED"});
+        await prisma.schoolMember.update({where: {schoolId_accountId: {schoolId: f.school.id, accountId: other.id}},
+            data: {role: "ADMIN"}});
+        await assert.rejects(getTeachingBatchReceipt({...args, managerAccountId: other.id}), {code: "TEACHING_RECEIPT_NOT_FOUND"});
+        await assert.rejects(commitTeachingBatch({...actor, input, managerAccountId: other.id}), {code: "TEACHING_BATCH_MISMATCH"});
+    });
+
+    await t.test("two subjects in one class share membership upgrades, changes and removals retain access", async () => {
+        const first = await activeAssignmentFor(one, math, teacher);
+        const second = await activeAssignmentFor(two, physics, teacher);
+        const {input, rows} = await review([
+            {...items[0], action: "CHANGE", assignmentId: first.id, accountId: other.id, position: "CO_TEACHER"},
+            {...assign(one, physics), accountId: other.id},
+            {...items[1], action: "REMOVE", assignmentId: second.id},
+        ]);
+        assert.deepEqual(rows.map(r => [r.memberRole, r.nextRole]), [[null, "ASSISTANT"], ["ASSISTANT", "TEACHER"], [null, null]]);
+        assert.equal((await save(input)).state, "APPLIED");
+        assert.equal((await activeAssignmentFor(one, math, other)).position, "CO_TEACHER");
+        assert.deepEqual(await activeAssignments(two, physics), []);
+        assert.equal(await prisma.workspaceMember.count({where: {workspaceId: one.id, accountId: other.id, role: "TEACHER"}}), 1);
+        assert.equal(await prisma.workspaceMember.count({where: {accountId: teacher.id, role: "TEACHER"}}), 2);
+    });
+
+    await t.test("accept 64 distinct edits, reject a 65th before writes", async () => {
+        const entries = [];
+        for (let n = 0; n < 64; n++) {
+            const room = await makeAdminClass(term, n % 2 ? a : b);
+            await makeClassSubject(room, math);
+            entries.push(assign(room, math));
+        }
+        await assert.rejects(review([...entries, items[0]]), {code: "TEACHING_DRAFT_INVALID"});
+        const {input} = await review(entries);
+        const result = await save(input);
+        assert.equal(result.changes.length, 64);
+        assert.equal(await prisma.teachingAssignment.count({where: {workspaceId: {in: entries.map(i => i.classId)},
+            accountId: teacher.id, isActive: true}}), 64);
     });
 });

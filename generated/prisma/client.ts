@@ -549,3 +549,8 @@ export type HomeworkTrash = Prisma.HomeworkTrashModel
  *
  */
 export type HomeworkTrashReceipt = Prisma.HomeworkTrashReceiptModel
+/**
+ * Model TeachingBatchReceipt
+ *
+ */
+export type TeachingBatchReceipt = Prisma.TeachingBatchReceiptModel

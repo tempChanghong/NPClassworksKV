@@ -102,6 +102,7 @@ import {
     upsertTeachingAssignmentBatch,
 } from "../../services/teachingRelationshipService.js";
 import {
+    commitTeachingBatch, previewTeachingBatch, getTeachingBatchReceipt,
     commitCurrentTeachingAssignments,
     getCurrentTeachingAssignments,
     previewCurrentTeachingAssignments,
@@ -774,6 +775,23 @@ function currentClassOperation(operation, courseGroup = false) {
         return sendReviewedResult(res, result);
     });
 }
+const teachingBatchPath = "/schools/:schoolId/current-term/teaching-batches";
+function teachingBatchOperation(operation) {
+    return errors.catchAsync(async (req, res) => {
+        res.set("Cache-Control", "private, no-store");
+        res.vary("Authorization");
+        const schoolId = req.params.schoolId;
+        res.locals.auditEntity = {entityType: "SCHOOL", entityId: schoolId};
+        res.locals.auditMetadata = {};
+        const result = await operation({managerAccountId: res.locals.account.id, schoolId, input: req.body, requestId: req.params.requestId});
+        res.locals.auditMetadata = {requestId: result.requestId, count: result.changes?.length ?? result.rows.length};
+        return sendReviewedResult(res, result);
+    });
+}
+router.get(teachingBatchPath + "/receipts/:requestId", teachingBatchOperation(getTeachingBatchReceipt));
+router.post(teachingBatchPath + "/preview", teachingBatchOperation(previewTeachingBatch));
+router.post(teachingBatchPath, teachingBatchOperation(commitTeachingBatch));
+
 router.get(currentTeachingPath, currentClassOperation(getCurrentTeachingAssignments));
 router.post(currentTeachingPath + "/preview", currentClassOperation(previewCurrentTeachingAssignments));
 router.post(currentTeachingPath, currentClassOperation(commitCurrentTeachingAssignments));

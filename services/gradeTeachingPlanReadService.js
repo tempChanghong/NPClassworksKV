@@ -102,6 +102,12 @@ export function viewGroup(row) {
 export function getGradeTeachingPlan(args) {
     return prisma.$transaction(async tx => {
         await assertSchoolManager(args.managerAccountId, args.schoolId, tx);
-        return (await readGradePlan(tx, args)).result;
+        const {result} = await readGradePlan(tx, args);
+        // A rolling deployment may expose this route before receipt storage is ready.
+        if (result.termId && (!args.termScope || result.term?.status === "ACTIVE" && result.activeTerm?.id === result.termId)) {
+            const [schema] = await tx.$queryRaw`SELECT to_regclass('"TeachingBatchReceipt"') IS NOT NULL AS ready`;
+            result.supportsTeachingBatches = schema.ready;
+        }
+        return result;
     }, readGradePlanOptions);
 }
